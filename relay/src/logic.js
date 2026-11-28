@@ -470,3 +470,16 @@ export function trackerDigest(rows) {
   });
   return `**Trackers heard on the phones (24 h)** - ${rows.length} alert(s) from ${Object.keys(by).length} tracker(s)\n` + lines.join("\n");
 }
+
+// ------------------------------------------------------------------------------------------------ a restock is not a scalper's listing
+// (the owner's report, 2026-11-28: "dozens of restocks and nothing had been bought" - the sightings behind them were offers at 1.3 to
+// 4.4 times the regular price: FINAL FANTASY Collector Booster Box "in stock" at $1999.98, regular price $455.88.) A device says "for
+// sale" at ANY price (its owner may have no price limit at all), and until now every such sighting was handed to every other device
+// and, seen by two, announced on Discord as IN STOCK. The project exists to get these products to players at a fair price, not to
+// advertise resellers: when the central list knows a product's regular price (MSRP) and the offer is more than OVERPRICED times that,
+// it is not a restock - not handed on, not announced, not counted. No regular price known, or no price in the sighting: as before.
+export const OVERPRICED = 1.5;
+export function overpriced(price, msrp) {
+  const p = Number(price), m = Number(msrp);
+  return Number.isFinite(p) && Number.isFinite(m) && m > 0 && p > m * OVERPRICED + 0.005;
+}

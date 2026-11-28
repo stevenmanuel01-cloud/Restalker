@@ -290,3 +290,12 @@ test("a tracker heard on a phone: what is taken, and its distance to our own fir
   assert.ok(d.includes("Discord: 1 alert(s) - 1 near a sighting of ours, middle 5 s BEFORE")); assert.ok(d.includes("X: 1 alert(s) - none near"));
   assert.equal(L.trackerDigest([]), null);
 });
+
+test("a reseller's price is not a restock", () => {
+  assert.equal(L.overpriced(1999.98, 455.88), true);            // 4.4 times the regular price
+  assert.equal(L.overpriced(599.0, 323.88), true);              // 1.85 times
+  assert.equal(L.overpriced(113.13, 89.99), false);             // 1.26 times: handed on (each device decides by its own price limit)
+  assert.equal(L.overpriced(99.99, 99.99), false); assert.equal(L.overpriced(149.98, 99.99), false); assert.equal(L.overpriced(150.0, 99.99), true);
+  assert.equal(L.overpriced(500, null), false); assert.equal(L.overpriced(500, undefined), false); assert.equal(L.overpriced(500, 0), false);   // no regular price known: as before
+  assert.equal(L.overpriced(null, 100), false); assert.equal(L.overpriced(undefined, 100), false); assert.equal(L.overpriced("x", 100), false); // no price in the sighting: as before
+});
