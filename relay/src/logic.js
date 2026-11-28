@@ -457,6 +457,21 @@ export function trackerLag(at, firstAt) {
   const d = at - firstAt;
   return Math.abs(d) <= TRACKER_LAG_MS ? d : null;
 }
+// Trackers POOLED (owner, 2026-11-28: "absolutely we should be using trackalackers alerts ... pooling as many resources as possible is
+// the entire point of this program. we want to crowdsource from apps, computers, pages, trackers, everything we can"). Until now a
+// tracker's alert made only the device that heard it look. Now it is handed on at once, on the crowd's line, to every Restalker that
+// watches the product: each looks ITSELF and buys only what it sees itself at or under its own cap (a hint never buys anything, is
+// not a sighting, is not announced and not counted as one). Guards: a product of the central list only; not a reseller's price
+// (OVERPRICED); the same product at most once in TRACKER_HINT_GAP_MS; the 120-a-day limit of the device that heard it.
+export const TRACKER_HINT_GAP_MS = 60_000;
+export function trackerPrice(b) {
+  const p = Number(b && b.p);
+  return b && b.p != null && Number.isFinite(p) && p > 0 && p < 20000 ? Math.round(p * 100) / 100 : null;
+}
+export function trackerHint(now, lastAt, known, price, msrp) {
+  if (!known || overpriced(price, msrp)) return false;
+  return !(Number(lastAt) > 0 && now - Number(lastAt) < TRACKER_HINT_GAP_MS);
+}
 /** The day's trackers for the staff channel -> text or null. rows: [{src, lag}] */
 export function trackerDigest(rows) {
   if (!rows.length) return null;
@@ -469,4 +484,17 @@ export function trackerDigest(rows) {
       ` - ${n} near a sighting of ours, middle ${Math.abs(Math.round(m / 1000))} s ${m >= 0 ? "AFTER" : "BEFORE"} our first sighting`);
   });
   return `**Trackers heard on the phones (24 h)** - ${rows.length} alert(s) from ${Object.keys(by).length} tracker(s)\n` + lines.join("\n");
+}
+
+// ------------------------------------------------------------------------------------------------ a restock is not a scalper's listing
+// (the owner's report, 2026-11-28: "dozens of restocks and nothing had been bought" - the sightings behind them were offers at 1.3 to
+// 4.4 times the regular price: FINAL FANTASY Collector Booster Box "in stock" at $1999.98, regular price $455.88.) A device says "for
+// sale" at ANY price (its owner may have no price limit at all), and until now every such sighting was handed to every other device
+// and, seen by two, announced on Discord as IN STOCK. The project exists to get these products to players at a fair price, not to
+// advertise resellers: when the central list knows a product's regular price (MSRP) and the offer is more than OVERPRICED times that,
+// it is not a restock - not handed on, not announced, not counted. No regular price known, or no price in the sighting: as before.
+export const OVERPRICED = 1.5;
+export function overpriced(price, msrp) {
+  const p = Number(price), m = Number(msrp);
+  return Number.isFinite(p) && Number.isFinite(m) && m > 0 && p > m * OVERPRICED + 0.005;
 }

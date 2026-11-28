@@ -191,7 +191,18 @@ export class Hub {
           const ev = this.sql.exec("SELECT first_at FROM events WHERE a = ? AND first_at > ? ORDER BY ABS(first_at - ?) LIMIT 1", t.a, now - L.TRACKER_LAG_MS, now).toArray()[0];
           const lag = L.trackerLag(now, ev ? Number(ev.first_at) : NaN);
           this.sql.exec("INSERT INTO tracker_hits(at, a, src, lag) VALUES(?, ?, ?, ?)", now, t.a, t.src, lag);
-          return json({ ok: true, lag });
+          // handed on to every Restalker that watches it (logic.js: trackers pooled) - each looks itself; nothing is announced
+          let hint = false;
+          try {
+            const prod = (await this.products()).find(x => x.a === t.a) || null, pr = L.trackerPrice(b), pk = "trk|" + t.a;
+            if (L.trackerHint(now, this.pushed.get(pk), !!prod, pr, prod && prod.ms)) {
+              this.pushed.set(pk, now);
+              const sg = { c, a: t.a, s: "Amazon", t: now, p: pr };
+              const made = this.sql.exec("INSERT OR IGNORE INTO msgs(ch, at, m, k) VALUES(?, ?, ?, ?) RETURNING id", L.CH_CROWD, now, L.crowdMsg(sg), "trk|" + L.crowdKey(sg)).toArray()[0];
+              if (made) { this.push(L.CH_CROWD, { id: made.id, at: now, m: L.crowdMsg(sg) }); hint = true; }
+            }
+          } catch (e) { this.note("! tracker hint: " + String(e).slice(0, 120)); }
+          return json({ ok: true, lag, hint });
         }
         if (u.pathname === "/v1/report") {     // (owner: reports from everyone go to Discord, compiled once a day)
           if (this.rateHit("rep:" + c, 6 * 24)) return json({ ok: false, error: "too many" }, 429);
@@ -449,13 +460,15 @@ export class Hub {
   async ingest(list, now, src) {
     const prods = await this.products();
     const known = prods.length ? new Set(prods.map(p => p.a)) : null;
-    let took = 0, dropped = 0, posted = 0;
+    let took = 0, dropped = 0, posted = 0, dear = 0;
+    const msrp = new Map(prods.filter(p => p.ms).map(p => [p.a, p.ms]));
     for (const m of list) {
       const s = L.clean(m, known, now);
       if (!s) { dropped++; continue; }
       this.sql.exec(`INSERT INTO seen(c, at, first, sightings) VALUES(?, ?, ?, 0)
         ON CONFLICT(c) DO UPDATE SET at = MAX(at, excluded.at)`, s.c, s.t || now, s.t || now);
       if (s.hello) { took++; continue; }
+      if (L.overpriced(s.p, msrp.get(s.a))) { dear++; continue; }      // (a reseller's price is not a restock - logic.js)
       // (a device from v147 / 1.0.6 posts its sighting here AND on the old crowd channel - the second copy, read there a minute later,
       // is the same sighting: counted once)
       if (this.sql.exec("SELECT 1 FROM msgs WHERE ch = ? AND k = ?", L.CH_CROWD, L.crowdKey(s)).toArray().length) { took++; continue; }
@@ -486,7 +499,7 @@ export class Hub {
       if (r.confirmedNow) { await this.post(ev); posted++; }
       else if (r.grew && ev.msg) await this.edit(ev);
     }
-    if (took || dropped) this.note(`${src}: ${took} taken, ${dropped} dropped, ${posted} posted`);
+    if (took || dropped || dear) this.note(`${src}: ${took} taken, ${dropped} dropped, ${posted} posted` + (dear ? `, ${dear} not a restock (over ${L.OVERPRICED} x the regular price)` : ""));
     return { took, dropped, posted };
   }
 

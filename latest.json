@@ -1,8 +1,8 @@
 {
- "version": "v160",
- "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v160_update.zip",
- "sha256": "d452ad6c832e7df8adbf6056afae80072ca0da1647c22617ad6da386905cf363",
- "size": 833994,
- "notes": "v160: price-drop alerts on the PC (a watched product for sale that gets at least 5 % and $5 cheaper - one message, nothing is bought by it; the page's 'Price drops' box switches it). The buttons of the PC's messages (Approve shipping / Do not buy / Buy one more) now also work on the Restalker app's own notifications. Notices: Restalker can tell every device something important, shown once. Everything of v159 is in it (fastest way first; rests end at new evidence; Target asked the way its own page asks).",
+ "version": "v161",
+ "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v161_update.zip",
+ "sha256": "5847c4183edf78f8ab990f1f8adc2b39f35f58ea4074c26399879af9191b8566",
+ "size": 838095,
+ "notes": "v161: a repair. v159 and v160 had lost a piece of the store sweepers: the light, fast readers of all five stores did not run, the heavy page readers did all the work (slow looks, far too much memory). They are back. The phone link is no longer dropped when its file cannot be read for a moment - and a link that was dropped that way comes back by itself at the start. New: Restalker comes back by itself after a crash or a PC restart while it was watching (a tick on the page switches it; Stop means stop). Everything of v160 is in it.",
  "files": 89
 }
