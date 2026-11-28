@@ -1,3 +1,13 @@
+# Restalker Mobile 1.1.9 (2026-11-28)
+- Stopping cannot happen by accident any more: "Stop watching" asks once more. While watching is stopped a notice says so
+  ("Restalker is NOT watching") with a Start watching button, and Activity shows when it was stopped and started.
+- A linked PC that goes silent is said: after 30 minutes without a word from the PC's Restalker (off, asleep, offline or stuck) you get
+  one message and a line in Activity, once more each day it stays silent, and one when it is back.
+- Another Restalker's sighting at a price over YOUR cap is no longer looked at (other people's price limits are not yours): fewer
+  pointless looks, less data.
+- Less data again: "for sale over your cap" ends a look the moment the price and the buy box are in the page, like "buyable" does.
+- Settings says it right when your devices buy together ("This phone and your other phone / tablet buy together").
+
 # Restalker Mobile 1.1.8 (2026-11-25)
 - Trackers on this phone (Settings): if you already get restock alerts from another app - a Discord server, a tracker app, a channel -
   Restalker can listen to them. You allow it once in Android's "Notification access" and choose which apps are your trackers. When

@@ -85,7 +85,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         data class BuyNow(val id: String) : Cmd()          // the "Buy now" button on a restock message: set to buy, then look at once
         data class Practice(val id: String) : Cmd()        // a practice checkout of this product now (stops before Place your order)
         data class PracticeAny(val asin: String) : Cmd()   // 2.0: a practice checkout of ANY Amazon item that is in stock (nothing is bought)
-        data class Crowd(val asin: String) : Cmd()          // 2.6: another Restalker saw it in stock on Amazon - look now
+        data class Crowd(val asin: String, val price: Double? = null) : Cmd()   // 2.6: another Restalker saw it in stock on Amazon - look now (1.1.9: with the price it saw)
         data class Go(val asin: String) : Cmd()             // 2.2: the PC saw it in stock under the cap (Who buys: phone / both) - look now
         data class Baseline(val id: String) : Cmd()         // 2.15: the first look when the app starts (prices to set a cap by)
         object Wake : Cmd()
@@ -215,6 +215,16 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // under your cap; the crowd's word alone never buys anything)
                 val p = store.products().firstOrNull { it.asin == c.asin && it.watch } ?: return
                 if (!s().watching || !inHours() || now() < s().cooldownUntil) return
+                // 1.1.9 (the owner's report, 2026-11-28: 61 looks "because another Restalker saw it in stock" - every one found "for sale over
+                // your cap"): other people's price limits are not this phone's. A sighting at a price over THIS phone's cap cannot be
+                // bought here, so it is not looked at (the phone's own regular look goes on as always). No price in the sighting, or no
+                // cap here: looked at, as before.
+                val cp = c.price
+                if (cp != null && p.cap > 0 && cp > p.cap + 0.001) {
+                    val k = p.asin; val last = crowdOver[k] ?: 0L
+                    if (now() - last > 3_600_000L) { crowdOver[k] = now(); detail("${p.label}: another Restalker saw it for sale at \$${money(cp)} - over your cap (\$${money(p.cap)}), not looked at for that.") }
+                    return
+                }
                 detail("${p.label}: another Restalker saw it in stock - looking now.")
                 tipFor = p.id to "another Restalker spotted it first"
                 check(p, manual = false)
@@ -300,6 +310,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
             // to be read on a suspicion (pages without the product on the PC after early presses); now that is measured and decided
             // by the numbers - see PressLadder. It never waits for pictures and scripts, or a fixed pause, as it did until 1.1.4.
             if (r == null || r["limited"] == true || (r["eligible"] == true && (ready != "loading" || ladder.early()))) { lastEarly = r?.get("eligible") == true && ready == "loading"; break }
+            // 1.1.9 (data; the owner's report: 606 KB a look where most products were "for sale over your cap", 223 KB on a phone whose
+            // products were buyable): a price over the cap is as final as "buyable" the moment the price and the complete buy box are
+            // in the page - the rest of the page cannot change it, so the look ends here too (and the page is stopped)
+            if (r["reason"] == "price above cap" && r["box"] == true) break
             if (ready == null) break                                   // (a page part that does not say how far the page is: one look, as before)
             val read = ready == "interactive" || ready == "complete"
             if (read && (r["reason"].asStr() ?: "") == "price above cap") break
@@ -366,6 +380,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         }
     }
 
+    private val crowdOver = HashMap<String, Long>()
     private var restEnded: String? = null
     private fun setSeen(p: Product, text: String, price: Double?, buyable: Boolean) {
         val t = now()

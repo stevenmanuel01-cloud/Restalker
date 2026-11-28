@@ -200,8 +200,9 @@ class MainActivity : ComponentActivity() {
     private fun setWatching(on: Boolean) {
         val store = RkApp.store()
         store.setSettings { it.copy(watching = on) }
-        store.log("Watching switched ${if (on) "ON" else "OFF"}.")
+        store.log(if (on) "Watching started on this phone." else "Watching STOPPED on this phone (the Stop watching button) - nothing is watched or bought here until it is started again.")
         try { if (on) WatchService.start(this) else WatchService.stop(this) } catch (e: Exception) { store.log("! Could not start watching: ${e.message}") }
+        try { if (on) Notifier.watchingOffGone(this) else Notifier.watchingOff(this) } catch (e: Exception) { }
         Thread { try { DeskLink.get().touched() } catch (e: Exception) { } }.start()     // (2.0: the other phones / tablets learn whether this one may buy)
     }
 
@@ -220,6 +221,8 @@ class MainActivity : ComponentActivity() {
         var openId by remember { mutableStateOf<String?>(null) }
         var editing by remember { mutableStateOf<Product?>(null) }
         var confirmReal by remember { mutableStateOf(false) }
+        // 1.1.9 (the owner's report, 2026-11-28: one tap on "Stop watching" on a Wednesday - and nothing was watched or bought on this
+        // phone for 57 hours, with nothing to say so): stopping is asked once more; while it is off a notice says so (Notifier.watchingOff)
         if (shared.value != null && !adding) adding = true
         val open = openId?.let { id -> products.firstOrNull { it.id == id } }
         BackHandler(enabled = open != null) { openId = null }
@@ -285,6 +288,10 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Desktop link") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
                 confirmButton = { TextButton(onClick = { linkMsg.value = null }) { Text("OK") } })
         }
+        if (confirmStop.value) AlertDialog(onDismissRequest = { confirmStop.value = false }, title = { Text("Stop watching?") },
+            text = { Text("While it is stopped this phone watches nothing and buys nothing. It stays stopped until you start it again.") },
+            confirmButton = { Button(colors = Look.btn(), onClick = { confirmStop.value = false; setWatching(false) }, modifier = Modifier.testTag("watching-stop-yes")) { Text("Stop watching") } },
+            dismissButton = { TextButton(onClick = { confirmStop.value = false }, modifier = Modifier.testTag("watching-stop-no")) { Text("Keep watching") } })
         if (confirmReal) AlertDialog(onDismissRequest = { confirmReal = false }, title = { Text("Make real purchases?") },
             text = { Text("Products set to Buy are then really ordered on Amazon when they are in stock at or under their cap. Practice (off) stops every checkout right before \"Place your order\".") },
             confirmButton = { Button(colors = Look.btn(), onClick = {
@@ -520,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                 // program works should be located on the settings tab"): the line about what it is doing right now, the
                                 // linked-desktop line and the explanation moved to Settings > "Amazon, buying and this phone"
                             }
-                            Button(onClick = { setWatching(!st.watching) },
+                            Button(onClick = { if (st.watching) confirmStop.value = true else setWatching(true) },
                                 colors = if (st.watching) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Look.Ink) else Look.btn(),
                                 contentPadding = PaddingValues(horizontal = 14.dp),
                                 modifier = Modifier.padding(start = 8.dp).heightIn(min = 44.dp).semantics { stateDescription = if (st.watching) "on" else "off" }.testTag("watching")) {
@@ -635,6 +642,8 @@ class MainActivity : ComponentActivity() {
     }
 
     // the folded groups (kept in the app's folder, so they stay folded)
+    /** 1.1.9: "Stop watching?" is open (the Watch tab's button asks once more). */
+    private val confirmStop = mutableStateOf(false)
     private val folded = mutableStateListOf<String>().apply {
         try { MiniJson.read(RkApp.store().readFile("folded.json") ?: "[]").let { (it as? List<*>)?.mapNotNull { x -> x as? String }?.let { l -> addAll(l) } } } catch (e: Exception) { }
     }

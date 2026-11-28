@@ -22,6 +22,12 @@ class ActionReceiver : BroadcastReceiver() {
                 store.log("Restock messages snoozed for 3 hours (purchases and problems are still sent).")
                 NotificationManagerCompat.from(ctx).cancel(Notifier.idFor("r", id))
             }
+            WATCH_ON -> {
+                store.setSettings { it.copy(watching = true) }
+                store.log("Watching started on this phone.")
+                try { Notifier.watchingOffGone(ctx); WatchService.start(ctx) } catch (e: Exception) { store.log("! Could not start watching: ${e.message} - open Restalker and press Start watching.") }
+                Thread { try { DeskLink.get().touched() } catch (e: Exception) { } }.start()
+            }
             PC_ACT -> {
                 // 1.1.8: a button of one of the PC's messages - its one-time ticket goes back to the PC (sealed, on the fast channel)
                 val nid = intent.getIntExtra("nid", 0)
@@ -47,8 +53,9 @@ class ActionReceiver : BroadcastReceiver() {
             }
             STOP -> {
                 store.setSettings { it.copy(watching = false) }
-                store.log("Watching switched off from the notification.")
+                store.log("Watching STOPPED on this phone (from the notification) - nothing is watched or bought here until it is started again.")
                 WatchService.stop(ctx)
+                try { Notifier.watchingOff(ctx) } catch (e: Exception) { }
             }
         }
     }
@@ -59,6 +66,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val STOP = "com.restalker.mobile.STOP"
         const val HIDDEN = "com.restalker.mobile.HIDDEN"
         const val PC_ACT = "com.restalker.mobile.PC_ACT"
+        const val WATCH_ON = "com.restalker.mobile.WATCH_ON"
         const val BUY_MORE = "com.restalker.mobile.BUY_MORE"
         const val BUY_MORE_YES = "com.restalker.mobile.BUY_MORE_YES"
         const val DISMISS = "com.restalker.mobile.DISMISS"

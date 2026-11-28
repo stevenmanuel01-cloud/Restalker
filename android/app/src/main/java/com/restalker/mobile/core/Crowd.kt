@@ -92,6 +92,7 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
 
     /** ntfy's json lines -> contributors counted; a fresh in-stock sighting on Amazon by another contributor, of a product in [mine],
      *  makes [look](asin) run (once per product in LOOK_GAP_MS, LOOKS_PER_HOUR in all). -> the products looked at. */
+    val lastPrice = HashMap<String, Double?>()
     fun take(lines: List<String>, mine: Set<String>, look: (String) -> Boolean): List<String> = takeEvents(lines.mapNotNull { MiniJson.obj(it) }, mine, false, look)
 
     /** 1.0.6: the crowd's new lines from the Restalker relay (the same messages, read there with the device's round) - taken the same
@@ -113,6 +114,7 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
             hour.removeAll { now - it > 3_600_000L }
             if (now - (looked[m.a] ?: 0L) < Crowd.LOOK_GAP_MS || hour.size >= Crowd.LOOKS_PER_HOUR) continue
             looked[m.a] = now; hour += now
+            lastPrice[m.a] = m.p                                  // (1.1.9: the price the other Restalker saw - CrowdNet hands it on)
             if (look(m.a)) out += m.a
         }
         save()

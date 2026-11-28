@@ -89,7 +89,7 @@ object CrowdNet {
         val mine = RkApp.store().products().filter { it.watch }.map { it.asin }.toSet()
         val looked = cs.take(body.lines(), mine) { a ->
             val e = WatchService.instance?.engine ?: return@take false
-            e.send(Engine.Cmd.Crowd(a)); true
+            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
         }
         looks += looked.size
     }
@@ -97,9 +97,10 @@ object CrowdNet {
     /** 1.0.6: the crowd's new lines from the relay (Relay.sync) - taken like the old channel's. */
     fun relayTake(events: List<Map<String, Any?>>) {
         val mine = RkApp.store().products().filter { it.watch }.map { it.asin }.toSet()
-        val looked = state().takeRelay(events, mine) { a ->
+        val cs = state()
+        val looked = cs.takeRelay(events, mine) { a ->
             val e = WatchService.instance?.engine ?: return@takeRelay false
-            e.send(Engine.Cmd.Crowd(a)); true
+            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
         }
         looks += looked.size; relayHeard += events.size
     }

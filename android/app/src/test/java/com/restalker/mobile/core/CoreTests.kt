@@ -2128,6 +2128,49 @@ object CoreTests {
             w3.check("B0TEST0001")                                                   // set to Buy and buyable: the page is needed whole - bought
             watchOnly && soldOut && w3.amz.stops == 0 && w3.amz.places == 1
         }
+        t("232_a_linked_pc_that_goes_silent_is_told_once_then_daily_and_when_it_is_back") {
+            val t0 = 1_800_000_000_000L; val S = PcSilence.SILENT_MS
+            val fresh = PcSilence.decide(true, t0 - 5 * 60_000, false, 0, t0)                    // heard 5 minutes ago: nothing
+            val first = PcSilence.decide(true, t0 - S - 1, false, 0, t0)                         // 30 minutes without a word: told
+            val again = PcSilence.decide(true, t0 - S - 60_000, false, first.second, t0 + 60_000)   // a minute later: not again
+            val day = PcSilence.decide(true, t0 - S, false, first.second, t0 + PcSilence.AGAIN_MS)  // a day later, still silent: once more
+            val back = PcSilence.decide(true, t0 + 100, false, first.second, t0 + 200)           // heard again: "back", and forgotten
+            val bye = PcSilence.decide(true, t0 - 10 * S, true, 0, t0)                           // stopped at the PC on purpose: nothing
+            val unlinked = PcSilence.decide(false, t0 - 10 * S, false, 5, t0); val never = PcSilence.decide(true, null, false, 0, t0)
+            fresh == (null to 0L) && first == ("silent" to t0) && again == (null to t0) && day.first == "silent" && back == ("back" to 0L) && bye == (null to 0L) &&
+                unlinked == (null to 0L) && never == (null to 0L) && PcSilence.words(74 * 3_600_000L).contains("not been heard for 3 days") &&
+                PcSilence.words(45 * 60_000L).contains("for 45 minutes") && ActivityLog.important("11-28 10:00:00  " + PcSilence.words(45 * 60_000L))
+        }
+        t("233_a_crowd_sighting_over_this_phones_own_cap_is_not_looked_at") {
+            val w = World(); w.add("B0TEST0001", 80.0, true, price = 113.13)
+            w.engine.send(Engine.Cmd.Crowd("B0TEST0001", 113.13)); w.engine.step()
+            val skipped = w.amz.gotoCount == 0 && w.store.log().any { it.contains("another Restalker saw it for sale at \$113.13 - over your cap (\$80.00), not looked at") }
+            w.engine.send(Engine.Cmd.Crowd("B0TEST0001", 113.13)); w.engine.step()
+            val once = w.store.log().count { it.contains("not looked at for that") } == 1         // (said once an hour, not 61 times)
+            w.engine.send(Engine.Cmd.Crowd("B0TEST0001", 79.99)); w.engine.step()
+            val under = w.amz.gotoCount == 1                                                     // at or under the cap: looked at
+            w.engine.send(Engine.Cmd.Crowd("B0TEST0001")); w.engine.step()
+            val noPrice = w.amz.gotoCount == 2                                                   // no price in the sighting: looked at, as before
+            val w2 = World(); w2.add("B0TEST0002", 0.0, false, price = 500.0); w2.engine.send(Engine.Cmd.Crowd("B0TEST0002", 500.0)); w2.engine.step()
+            skipped && once && under && noPrice && w2.amz.gotoCount == 1                         // no cap here: looked at
+        }
+        t("234_over_the_cap_ends_the_look_the_moment_price_and_buy_box_are_in") {
+            val w = World(); w.add("B0TEST0002", 50.0, true, price = 99.99)
+            w.amz.arriving.add(mapOf("ok" to true, "eligible" to false, "ready" to "loading", "box" to false, "reason" to "the page is still arriving"))
+            w.amz.arriving.add(mapOf("ok" to true, "eligible" to false, "ready" to "loading", "box" to false, "price" to 99.99, "reason" to "price above cap"))   // the box is not complete yet: not believed
+            w.amz.arriving.add(mapOf("ok" to true, "eligible" to false, "ready" to "loading", "box" to true, "price" to 99.99, "reason" to "price above cap", "title" to "Magic: The Gathering Test Product B0TEST0002 Collector Booster Box"))
+            repeat(5) { w.amz.arriving.add(mapOf("ok" to true, "eligible" to false, "ready" to "loading", "box" to true, "price" to 99.99, "reason" to "price above cap")) }
+            w.check("B0TEST0002")
+            w.amz.eligibleAsks == 3 && w.amz.stops == 1 && w.amz.begins == 0 && w.p("B0TEST0002").status.startsWith("for sale over your cap (\$99.99)")
+        }
+        t("235_activity_shows_watching_stopped_and_started_and_still_not_the_small_switches") {
+            ActivityLog.important("11-25 08:27:13  Watching STOPPED on this phone (the Stop watching button) - nothing is watched or bought here until it is started again.") &&
+                ActivityLog.important("11-27 17:32:36  Watching started on this phone.") && ActivityLog.important("11-28 09:00:00  Your PC's Restalker is back (it is heard again).") &&
+                !ActivityLog.important("11-25 08:27:13  Watching switched OFF.") && !ActivityLog.important("11-25 08:27:13  Practice mode switched ON (nothing is bought).") &&
+                !ActivityLog.important("11-25 05:43:23  From the desktop: Star Trek Collector Booster: Buy 1.") &&
+                ActivityLog.events(listOf("11-25 08:27:13  Watching STOPPED on this phone (the Stop watching button) - nothing is watched or bought here until it is started again.",
+                    "11-27 17:32:36  Watching started on this phone.")).let { e -> e.size == 2 && e.any { it.text.contains("Watching STOPPED") } }
+        }
         t("209_ws_base64_is_right") {
             fun ok(sx: String) = Ws.b64(sx.toByteArray()) == java.util.Base64.getEncoder().encodeToString(sx.toByteArray())
             listOf("", "a", "ab", "abc", "abcd", "the sample nonce", "ünïcödé ✓ \u0000\u00ff").all { ok(it) } &&

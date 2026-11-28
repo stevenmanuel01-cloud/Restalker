@@ -68,6 +68,7 @@ class WatchService : Service() {
                 GoListener.check()                          // 2.2: the fast channel with the PC (Who buys: phone / both)
                 Updater.tick(this@WatchService)            // 1.7: the app updates itself (checks every 3 hours)
                 CrowdNet.tick()                             // 2.6: the Restalker crowd (read every 2 minutes while watching)
+                pcSilenceCheck()                            // 1.1.9: the linked PC went silent / is back - said once
                 Relay.wsCheck()                             // 1.1.2: the relay's held-open connection (lines are pushed, not asked for)
                 Relay.heartbeat()                           // 2.15: "active now" (every 15 minutes)
                 hoursCheck()                                // 1.0.4: the watch hours began / ended
@@ -121,6 +122,22 @@ class WatchService : Service() {
     /** 2.0 (owner: "The app does seem to use the battery fairly quickly"): while the PC (or another phone) buys, this phone looks only
      *  every 30 minutes - then the phone may sleep between looks (no wake lock) and the notice has no icon. When this phone is the buyer:
      *  the wake lock (looks every minute or so even with the screen off). */
+    /** 1.1.9: the linked PC went silent without a goodbye / is heard again - said once (a notification and a line in Activity). */
+    private fun pcSilenceCheck() {
+        try {
+            val s = RkApp.store()
+            val (linked, at, bye) = DeskLink.get().pcHeard()
+            val told = s.readFile("pc_silent_told.txt")?.trim()?.toLongOrNull() ?: 0L
+            val now = System.currentTimeMillis()
+            val (what, told2) = com.restalker.mobile.core.PcSilence.decide(linked, at, bye, told, now)
+            if (told2 != told) s.writeFile("pc_silent_told.txt", told2.toString())
+            when (what) {
+                "silent" -> { val w = com.restalker.mobile.core.PcSilence.words(now - (at ?: now)); s.log(w); Notifier.pcSilent(this, "Your PC is not being heard", w) }
+                "back" -> { s.log("Your PC's Restalker is back (it is heard again)."); Notifier.pcSilent(this, "Your PC is back", "Your PC's Restalker is heard again.") }
+            }
+        } catch (e: Exception) { }
+    }
+
     fun standbyCheck() {
         val sb = try { standsBy() } catch (e: Exception) { false }
         // 1.0.4: outside the watch hours the phone may sleep too (no looks until they begin); the 15-minute alarm wakes it to begin on time

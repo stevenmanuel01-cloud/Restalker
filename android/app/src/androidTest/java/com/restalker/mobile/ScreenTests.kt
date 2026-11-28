@@ -965,7 +965,16 @@ class ScreenTests {
         assertEquals("no hint in the banner", 0, compose.onAllNodesWithTag("watch-hint", useUnmergedTree = true).fetchSemanticsNodes().size)
         Thread.sleep(400); shot("t40_watch")
         compose.onNodeWithTag("watching").performClick()
+        // 1.1.9: stopping is asked once more - "Keep watching" keeps it on, "Stop watching" stops it
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("watching-stop-no").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("watching-stop-no").performClick()
+        Thread.sleep(400); assertTrue("Keep watching keeps it on", s.settings().watching)
+        compose.onNodeWithTag("watching").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("watching-stop-yes").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(300); shot("t40_stop_ask")
+        compose.onNodeWithTag("watching-stop-yes").performClick()
         compose.waitUntil(5_000) { !s.settings().watching }
+        assertTrue("it is in Activity", s.log().any { it.contains("Watching STOPPED on this phone") })
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Start watching").fetchSemanticsNodes().isNotEmpty() }
         // the same bar - logo, the tab's name, the version - on Bought, Activity and Settings
         for ((i, name) in listOf(1 to "Bought", 2 to "Activity", 3 to "Settings")) {
@@ -1190,7 +1199,9 @@ class ScreenTests {
             ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             live(4_000)
             toList(hasTestTag("watching")); live(2_500)
-            compose.onNodeWithTag("watching").performClick()                 // Stop: watching ends, the notice goes
+            compose.onNodeWithTag("watching").performClick()                 // Stop: asked once more (1.1.9), then watching ends, the notice goes
+            live(1_500)
+            runCatching { compose.onNodeWithTag("watching-stop-yes").performClick() }
             live(4_000)
             dev.openNotification(); Thread.sleep(3_500); dev.pressBack(); live(1_500)
         } finally {

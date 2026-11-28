@@ -803,6 +803,14 @@ class Link(private val store: Store, private val net: LinkNet,
         Triple("$ch-go", sec, s.dev)
     }
 
+    /** 1.1.9: (linked, when the PC was last heard in ms or null, its last word was a goodbye) - for PcSilence. */
+    fun pcHeard(): Triple<Boolean, Long?, Boolean> {
+        val sn = snap ?: return Triple(false, null, false)
+        if (!sn.first) return Triple(false, null, false)
+        val at = sn.second["at"].asDouble()
+        return Triple(true, at?.let { (it * 1000).toLong() }, sn.second["bye"].asBool())
+    }
+
     /** For the screen: (linked, a short line). */
     fun state(): Pair<Boolean, String> {
         val sn = snap ?: return false to "Not linked"
@@ -814,7 +822,10 @@ class Link(private val store: Store, private val net: LinkNet,
         val heard = if (min <= 1) "just now" else "$min min ago"
         val others = otherPhones()
         val also = if (others > 0) " ($others other phone${if (others == 1) "" else "s"} / tablet linked)" else ""
-        val mine = if (otherPhoneBuys()) "Another phone / tablet buys; this one stands by." else "This phone buys."
+        // 1.1.9: with the shared lock on, "another phone buys" is not "this one stands by" - they buy together (the owner's report said
+        // "this one stands by" while this phone was checking out)
+        val mine = if (otherPhoneBuys() && raceReady() && store.settings().buyMode != "pc") "This phone and your other phone / tablet buy together (the first at Place your order orders)."
+            else if (otherPhoneBuys()) "Another phone / tablet buys; this one stands by." else "This phone buys."
         val behind = pcSyncBehindS()
         return true to when {
             // 1.0.4: the PC IS running (the relay heard it) - only its product updates are not arriving on the link channel
