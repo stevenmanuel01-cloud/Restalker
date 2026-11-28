@@ -2,9 +2,9 @@
 
 Every version that was released to everyone, newest first, and what changed in it. (Test versions that only the owner's devices ran are not listed on their own: their changes are under the version that first brought them to everyone.)
 
-## Restalker for Windows (PC) - v160
+## Restalker for Windows (PC) - v161
 
-v160: price-drop alerts on the PC (a watched product for sale that gets at least 5 % and $5 cheaper - one message, nothing is bought by it; the page's 'Price drops' box switches it). The buttons of the PC's messages (Approve shipping / Do not buy / Buy one more) now also work on the Restalker app's own notifications. Notices: Restalker can tell every device something important, shown once. Everything of v159 is in it (fastest way first; rests end at new evidence; Target asked the way its own page asks).
+v161: a repair. v159 and v160 had lost a piece of the store sweepers: the light, fast readers of all five stores did not run, the heavy page readers did all the work (slow looks, far too much memory). They are back. The phone link is no longer dropped when its file cannot be read for a moment - and a link that was dropped that way comes back by itself at the start. New: Restalker comes back by itself after a crash or a PC restart while it was watching (a tick on the page switches it; Stop means stop). Everything of v160 is in it.
 
 The PC program updates itself; its title bar shows the version that is running.
 
