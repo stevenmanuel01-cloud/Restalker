@@ -457,6 +457,21 @@ export function trackerLag(at, firstAt) {
   const d = at - firstAt;
   return Math.abs(d) <= TRACKER_LAG_MS ? d : null;
 }
+// Trackers POOLED (owner, 2026-11-28: "absolutely we should be using trackalackers alerts ... pooling as many resources as possible is
+// the entire point of this program. we want to crowdsource from apps, computers, pages, trackers, everything we can"). Until now a
+// tracker's alert made only the device that heard it look. Now it is handed on at once, on the crowd's line, to every Restalker that
+// watches the product: each looks ITSELF and buys only what it sees itself at or under its own cap (a hint never buys anything, is
+// not a sighting, is not announced and not counted as one). Guards: a product of the central list only; not a reseller's price
+// (OVERPRICED); the same product at most once in TRACKER_HINT_GAP_MS; the 120-a-day limit of the device that heard it.
+export const TRACKER_HINT_GAP_MS = 60_000;
+export function trackerPrice(b) {
+  const p = Number(b && b.p);
+  return b && b.p != null && Number.isFinite(p) && p > 0 && p < 20000 ? Math.round(p * 100) / 100 : null;
+}
+export function trackerHint(now, lastAt, known, price, msrp) {
+  if (!known || overpriced(price, msrp)) return false;
+  return !(Number(lastAt) > 0 && now - Number(lastAt) < TRACKER_HINT_GAP_MS);
+}
 /** The day's trackers for the staff channel -> text or null. rows: [{src, lag}] */
 export function trackerDigest(rows) {
   if (!rows.length) return null;

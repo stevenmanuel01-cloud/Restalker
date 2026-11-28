@@ -191,7 +191,18 @@ export class Hub {
           const ev = this.sql.exec("SELECT first_at FROM events WHERE a = ? AND first_at > ? ORDER BY ABS(first_at - ?) LIMIT 1", t.a, now - L.TRACKER_LAG_MS, now).toArray()[0];
           const lag = L.trackerLag(now, ev ? Number(ev.first_at) : NaN);
           this.sql.exec("INSERT INTO tracker_hits(at, a, src, lag) VALUES(?, ?, ?, ?)", now, t.a, t.src, lag);
-          return json({ ok: true, lag });
+          // handed on to every Restalker that watches it (logic.js: trackers pooled) - each looks itself; nothing is announced
+          let hint = false;
+          try {
+            const prod = (await this.products()).find(x => x.a === t.a) || null, pr = L.trackerPrice(b), pk = "trk|" + t.a;
+            if (L.trackerHint(now, this.pushed.get(pk), !!prod, pr, prod && prod.ms)) {
+              this.pushed.set(pk, now);
+              const sg = { c, a: t.a, s: "Amazon", t: now, p: pr };
+              const made = this.sql.exec("INSERT OR IGNORE INTO msgs(ch, at, m, k) VALUES(?, ?, ?, ?) RETURNING id", L.CH_CROWD, now, L.crowdMsg(sg), "trk|" + L.crowdKey(sg)).toArray()[0];
+              if (made) { this.push(L.CH_CROWD, { id: made.id, at: now, m: L.crowdMsg(sg) }); hint = true; }
+            }
+          } catch (e) { this.note("! tracker hint: " + String(e).slice(0, 120)); }
+          return json({ ok: true, lag, hint });
         }
         if (u.pathname === "/v1/report") {     // (owner: reports from everyone go to Discord, compiled once a day)
           if (this.rateHit("rep:" + c, 6 * 24)) return json({ ok: false, error: "too many" }, 429);

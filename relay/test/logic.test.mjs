@@ -299,3 +299,18 @@ test("a reseller's price is not a restock", () => {
   assert.equal(L.overpriced(500, null), false); assert.equal(L.overpriced(500, undefined), false); assert.equal(L.overpriced(500, 0), false);   // no regular price known: as before
   assert.equal(L.overpriced(null, 100), false); assert.equal(L.overpriced(undefined, 100), false); assert.equal(L.overpriced("x", 100), false); // no price in the sighting: as before
 });
+
+test("trackers pooled: a tracker's alert is handed on - a listed product, not a reseller's price, at most once a minute", () => {
+  const now = 1_800_000_000_000;
+  assert.equal(L.trackerPrice({ p: "455.88" }), 455.88); assert.equal(L.trackerPrice({ p: 0 }), null); assert.equal(L.trackerPrice({}), null);
+  assert.equal(L.trackerPrice({ p: "abc" }), null); assert.equal(L.trackerPrice({ p: 99999 }), null);
+  assert.equal(L.trackerHint(now, undefined, true, 455.88, 455.88), true);           // the Hobbit box at its regular price
+  assert.equal(L.trackerHint(now, undefined, true, null, 455.88), true);             // no price in the alert: handed on (each phone's own look decides)
+  assert.equal(L.trackerHint(now, undefined, true, 698, 455.88), false);             // a reseller's price is not a restock
+  assert.equal(L.trackerHint(now, undefined, true, 698, null), true);                // no regular price known: as before
+  assert.equal(L.trackerHint(now, undefined, false, 455.88, 455.88), false);         // not a product of the central list
+  assert.equal(L.trackerHint(now, now - 20_000, true, 455.88, 455.88), false);       // the same product 20 s ago: not again
+  assert.equal(L.trackerHint(now, now - 61_000, true, 455.88, 455.88), true);
+  const line = JSON.parse(L.crowdMsg({ c: "0123456789ab", a: "B0GXC89N66", s: "Amazon", t: now, p: 455.88 }));
+  assert.deepEqual([line.k, line.a, line.s, line.st, line.p], ["s", "B0GXC89N66", "Amazon", "in", 455.88]);   // (the line every app since 1.0.6 understands)
+});
