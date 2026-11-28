@@ -24,13 +24,32 @@ class FakeAmazonSite {
     @Volatile var signinAtCheckout = false             // Amazon asks to sign in after Buy Now
     @Volatile var noOrderNumber = false                // the thank-you page shows no order number (the order IS placed)
     val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+    // 1.1.9: Amazon's list of all offers per product (the light look asks for it), and the product's page with Amazon chosen as the seller
+    val lists = java.util.concurrent.ConcurrentHashMap<String, String>()
+    val pinItems = java.util.concurrent.ConcurrentHashMap<String, Item>()
+
+    /** An offers list as Amazon sends it: the first offer is the featured one, the others follow. Each: (seller, price, new?). */
+    fun aod(vararg offers: Triple<String, Double, Boolean>): String {
+        fun one(i: Int, o: Triple<String, Double, Boolean>): String {
+            val whole = o.second.toLong(); val frac = "%02d".format(Math.round((o.second - whole) * 100))
+            return "<div id=\"${if (i == 0) "aod-pinned-offer" else "aod-offer"}\" class=\"a-section\"><div id=\"aod-offer-heading\"><h5> ${if (o.third) "New" else "Used - Like New"} </h5></div>" +
+                "<div id=\"aod-offer-price\"><span class=\"a-price a-text-price\"><span class=\"a-offscreen\">\$999.99</span></span>" +
+                "<span class=\"a-price\"><span class=\"a-offscreen\">\$${"%,.2f".format(o.second)}</span><span aria-hidden=\"true\"><span class=\"a-price-symbol\">\$</span>" +
+                "<span class=\"a-price-whole\">$whole<span class=\"a-price-decimal\">.</span></span><span class=\"a-price-fraction\">$frac</span></span></span></div>" +
+                "<div id=\"aod-offer-shipsFrom\"><span>Ships from</span><span>${esc(o.first)}</span></div>" +
+                "<div id=\"aod-offer-soldBy\"><span>Sold by</span><a href=\"/gp/aag/main?seller=A1TEST$i\">${esc(o.first)}</a>" +
+                (if (o.first.startsWith("Amazon")) "" else "<span>(1,234 ratings)</span><span>98% positive over last 12 months</span>") + "</div></div>"
+        }
+        return "<div id=\"aod-container\"><div id=\"aod-total-offer-count\">${offers.size} options</div>" + (offers.firstOrNull()?.let { one(0, it) } ?: "") +
+            "<div id=\"aod-offer-list\">" + offers.drop(1).mapIndexed { i, o -> one(i + 1, o) }.joinToString("") + "</div></div>"
+    }
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")
     private fun page(body: String, title: String = "Amazon.com") = "<!doctype html><html><head><meta charset=\"utf-8\"><title>${esc(title)}</title></head><body>$body</body></html>"
     private fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 
-    private fun pdp(asin: String): String {
-        val it = items[asin] ?: return page("<h1>Looking for something?</h1><p>We're sorry. The Web address you entered is not a functioning page on our site.</p>")
+    private fun pdp(asin: String, pin: Boolean = false): String {
+        val it = (if (pin) pinItems[asin] else null) ?: items[asin] ?: return page("<h1>Looking for something?</h1><p>We're sorry. The Web address you entered is not a functioning page on our site.</p>")
         if (it.captcha) return page("<h4>Enter the characters you see below</h4><p>Sorry, we just need to make sure you're not a robot.</p><form><input name=\"field-keywords\"></form>")
         val buy = if (it.stock) "<div id=\"desktop_qualifiedBuyBox\"><span class=\"a-button\"><input id=\"buy-now-button\" name=\"submit.buy-now\" type=\"submit\" value=\"Buy Now\" " +
             "onclick=\"location.href='${if (signinAtCheckout) "/ap/signin?openid.return_to=checkout" else "/checkout/p/p-106-1234567-7654321/itemselect?asin=$asin"}';return false\"></span>" +
@@ -83,7 +102,8 @@ class FakeAmazonSite {
             orders.add(o to (u.getQueryParameter("asin") ?: "B0TEST0001"))
             return "application/json" to "{\"ok\":true}"
         }
-        Regex("/(?:dp|gp/product)/([A-Z0-9]{10})").find(path)?.let { return "text/html" to pdp(it.groupValues[1]) }
+        if (path.startsWith("/gp/product/ajax/aodAjaxMain")) lists[u.getQueryParameter("asin") ?: ""]?.let { return "text/html" to it }
+        Regex("/(?:dp|gp/product)/([A-Z0-9]{10})").find(path)?.let { return "text/html" to pdp(it.groupValues[1], u.getQueryParameter("m") == "ATVPDKIKX0DER") }
         if (path.startsWith("/checkout/p/")) return "text/html" to checkout(u.getQueryParameter("asin") ?: "B0TEST0001")
         if (path.startsWith("/gp/buy/thankyou")) return "text/html" to thanks()
         if (path.startsWith("/gp/css/order-history")) return "text/html" to orderList()

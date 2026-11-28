@@ -717,18 +717,22 @@ class MainActivity : ComponentActivity() {
     fun SetupCard(products: List<Product>, r: Int, onAdd: () -> Unit, onSettings: () -> Unit) {
         val notes = remember(r) { notesOk() }; val signed = remember(r) { signedIn() }; val batt = remember(r) { battOk() }
         val practiced = products.any { it.practiceOkAt > 0 } || DeskLink.get().linked()
-        if (notes && signed && batt && products.isNotEmpty() && practiced) return
+        // 1.1.9 (owner, 2026-11-28: every tracker on by default - "it could be a popup window on the app when it first starts up ...
+        // this also might be included in the getting started options to help prompt the user"): one switch of Android's, asked for
+        // here; "Not now" puts it away (it stays in Settings, Trackers on this phone)
+        val trk = remember(r) { com.restalker.mobile.Trackers.allowed(this) || com.restalker.mobile.Trackers.skipped() }
+        if (notes && signed && batt && products.isNotEmpty() && practiced && trk) return
         // 1.1.3 (owner, 2026-11-24: "should be a collapsible menu so that the user can minimize it if they dont intend to complete one of
         // the steps" and "a very brief set of instructions ... then point them to the settings menu or provide a link to a more detailed
         // explanation of setup and troubleshooting"): the card folds to one line (and stays folded), each open step says in a few words
         // what it is for, and the guide is one tap away
         var folded by remember { mutableStateOf(RkApp.store().settings().setupFolded) }
-        val done = listOf(notes, signed, batt, products.isNotEmpty(), practiced).count { it }
+        val done = listOf(notes, signed, batt, products.isNotEmpty(), practiced, trk).count { it }
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Color.White, Look.card).padding(16.dp).testTag("setup")) {
             Row(Modifier.fillMaxWidth().clickable { folded = !folded; RkApp.store().setSettings { it.copy(setupFolded = folded) } }.heightIn(min = 32.dp).testTag("setup-fold"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Getting started", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("$done of 5 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
+                Text("$done of 6 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
                 Icon(if (folded) Icons.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, contentDescription = if (folded) "Show the steps" else "Hide the steps",
                     tint = Look.Ink, modifier = Modifier.size(22.dp))
             }
@@ -740,6 +744,11 @@ class MainActivity : ComponentActivity() {
             Step(batt, "Let it keep running in the background (battery)", "Allow", "So it keeps watching with the screen off.") { openBattery() }
             Step(products.isNotEmpty(), "Add a product, or link the desktop", "Add", "Pick from the list or paste an Amazon link. Then set Watch, and Buy with the most you'll pay.") { onAdd() }
             Step(practiced, "Run one Practice checkout", "Settings", "A trial run that buys nothing: Settings, then \"Amazon, buying and this phone\".") { onSettings() }
+            Step(trk, "Let Restalker hear your other restock apps", "Allow", "TrackaLacker, Discord, any tracker on this phone: when one alerts for a product you watch, this phone looks at once. " +
+                "Switch Restalker on in the list that opens. Nothing of an alert is kept.") {
+                try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { onSettings() } }
+            if (!trk) TextButton(onClick = { com.restalker.mobile.Trackers.skip() }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-trackers-skip")) {
+                Text("Not now (other apps' alerts are not heard)", color = Look.Muted, fontSize = 12.sp) }
             TextButton(onClick = { openOutside(GUIDE_URL) }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-guide")) {
                 Text("Setup guide and troubleshooting", color = Look.Navy, fontSize = 13.sp) }
             if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted, modifier = Modifier.testTag("battery-how"))

@@ -41,6 +41,8 @@ class WatchService : Service() {
             buyerMode = { if (DeskLink.get().linked()) RkApp.store().settings().buyMode else "solo" },     // (not linked: this phone buys)
             pcVerdict = { a -> GoListener.verdict(a) }, failover = { RkApp.store().settings().failover }, pcHanded = { DeskLink.get().pcHanded() },
             onSighting = { a, pr -> CrowdNet.share(a, pr) },                    // 2.6: the Restalker crowd hears this phone's sightings
+            turn = { DeskLink.get().turnPlace() },                              // 1.1.9: your own phones take turns
+            onOwn = { a, pr -> ownGo(a, pr) },                                  // 1.1.9: your own linked devices hear it at once
             master = { DeskLink.master() }, boughtOf = { p -> DeskLink.boughtOf(p) },
             rxBytes = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) },      // 2.14: Data by activity (diagnostics)
             // 2.15: the race to checkout between your devices (the shared lock on the relay; only when every linked device knows it)
@@ -194,6 +196,18 @@ class WatchService : Service() {
 
     companion object {
         @Volatile var instance: WatchService? = null
+
+        /** 1.1.9: your own linked devices (the PC, your other phones) hear at once that a product is for sale - on the sealed line
+         *  between them, in the background (it never makes a look wait). Not linked: nothing is sent. */
+        fun ownGo(asin: String, price: Double?) {
+            try {
+                val link = DeskLink.get()
+                if (!link.linked()) return
+                val go = linkedMapOf<String, Any?>("a" to asin)
+                if (price != null) go["pr"] = price
+                Thread({ try { link.postGo(linkedMapOf<String, Any?>("go" to go)) } catch (e: Exception) { } }, "own-go").start()
+            } catch (e: Exception) { }
+        }
 
         /** "wifi", "mobile", or null (no internet). */
         fun netKind(ctx: Context): String? {

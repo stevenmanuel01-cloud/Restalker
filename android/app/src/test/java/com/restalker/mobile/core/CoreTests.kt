@@ -23,7 +23,17 @@ object CoreTests {
         var lockSeenAtReply: Boolean? = null; var store: Store? = null; var replyOk: Boolean? = null
         private val msgs = ArrayList<Map<String, Any?>>(); private var n = 0L; private var waitingAsin: String? = null
         private fun push(m: Map<String, Any?>): Long { n++; msgs.add(m + ("n" to n)); return n }
-        override fun goto(url: String, timeoutMs: Long): Boolean { this.url = url; gotoCount++; clock.sleep(800); return !loadFails }
+        override fun goto(url: String, timeoutMs: Long): Boolean { this.url = url; gotoCount++; gone.add(url); asks.add(clock.t); clock.sleep(800); return !loadFails }
+        // 1.1.9: the light look - Amazon's offers list per product (null = an empty list), when each question was asked, the page with Amazon as the seller
+        var peekOn = false; var peeks = 0; val peeked = ArrayList<Pair<String, Long>>(); val lists = HashMap<String, Map<String, Any?>>(); val gone = ArrayList<String>(); val asks = ArrayList<Long>()
+        val pinItems = HashMap<String, Item>()
+        override fun canPeek() = peekOn
+        override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
+            val a = Regex("asin=([A-Z0-9]{10})").find(url)?.groupValues?.get(1) ?: return null
+            peeks++; peeked.add(a to clock.t); asks.add(clock.t); clock.sleep(400)
+            return lists[a] ?: offers()
+        }
+        private fun itemAt(a: String?) = (if (url.contains("m=ATVPDKIKX0DER")) pinItems[a] else null) ?: items[a]
         override fun images(on: Boolean) {}
         var stops = 0
         override fun stop() { stops++ }
@@ -39,7 +49,7 @@ object CoreTests {
                 "eligible" -> {
                     eligibleAsks++
                     if (arriving.isNotEmpty()) return arriving.removeAt(0)
-                    val p = msg["product"].asMap()!!; val a = asinHere(); val it = items[a] ?: return mapOf("ok" to true, "eligible" to false, "reason" to "product identity changed", "title" to "Amazon.com")
+                    val p = msg["product"].asMap()!!; val a = asinHere(); val it = itemAt(a) ?: return mapOf("ok" to true, "eligible" to false, "reason" to "product identity changed", "title" to "Amazon.com")
                     if (it.captcha) return mapOf("ok" to true, "eligible" to false, "reason" to "Amazon challenge/throttle", "title" to "Amazon.com")
                     if (it.wrongPage || p["asin"] != a) return mapOf("ok" to true, "eligible" to false, "reason" to "product identity changed", "title" to it.title)
                     if (!it.stock) return mapOf("ok" to true, "eligible" to false, "price" to null, "reason" to "purchase control no longer available", "title" to it.title)
@@ -53,7 +63,7 @@ object CoreTests {
                     return mapOf("ok" to true, "eligible" to true, "price" to it.price, "reason" to null, "kind" to "buy_now", "title" to it.title)
                 }
                 "begin" -> {
-                    begins++; val a = asinHere()!!; val it = items[a]!!
+                    begins++; val a = asinHere()!!; val it = itemAt(a)!!
                     if (signinCheckout) { seen.add("/ap/signin"); seen.add("/gp/cart/view.html"); push(mapOf("type" to "FLOW_BLOCKED", "reason" to "Proceed to checkout unavailable", "page" to "/gp/cart/view.html")); return mapOf("ok" to true, "started" to true) }
                     push(mapOf("type" to "CHECKOUT_PRICE_EVIDENCE", "reason" to "MATCHED_EXACT_ITEM"))
                     if (seller.first in refused || "*" in refused) {
@@ -88,6 +98,11 @@ object CoreTests {
         }
     }
 
+    /** 1.1.9: Amazon's offers list as the page part hands it over (web/AmazonWeb.peek): (seller, price, new?) each; the first may be the featured one. */
+    fun offers(vararg o: Triple<String, Double?, Boolean?>, pinnedFirst: Boolean = false): Map<String, Any?> = mapOf("id" to "x", "done" to true, "status" to 200L, "ms" to 400L, "len" to 31000L,
+        "out" to mapOf("ok" to true, "offers" to o.mapIndexed { i, x -> mapOf("seller" to x.first, "price" to x.second, "new" to x.third, "pinned" to (pinnedFirst && i == 0)) }))
+    fun noList(why: String, status: Long = 200L): Map<String, Any?> = mapOf("id" to "x", "done" to true, "status" to status, "ms" to 300L, "len" to 900L, "out" to mapOf("ok" to false, "why" to why))
+
     class Said : Alerts {
         val restocks = ArrayList<String>(); val bought = ArrayList<String>(); val needYou = ArrayList<String>(); val practice = ArrayList<String>(); var last = ""
         override fun restock(p: Product, price: Double?) { restocks.add(p.asin) }
@@ -110,8 +125,12 @@ object CoreTests {
         var mode = "pc"; var other = false; var fo = true; var handed = false; var pcw = false; var batt: Pair<Int?, Boolean> = null to false
         val verdicts = HashMap<String, Pair<String, Long>>()
         var verdictFn: ((String) -> Pair<String, Long>?)? = null
+        var place = 0 to 1; val sightings = ArrayList<Pair<String, Double?>>(); val own = ArrayList<Pair<String, Double?>>()
         val engine = Engine(store, amz, said, clock, { net }, { desk }, { other }, { mode }, { a -> verdictFn?.invoke(a) ?: verdicts[a] },
-            failover = { fo }, pcHanded = { handed }, pcWatches = { pcw }, battery = { batt })
+            failover = { fo }, pcHanded = { handed }, pcWatches = { pcw }, battery = { batt }, onSighting = { a, p -> sightings.add(a to p) },
+            turn = { place }, onOwn = { a, p -> own.add(a to p) })
+        /** Lets the engine run for [ms] of its own clock. */
+        fun runFor(ms: Long) { val end = clock.t + ms; var g = 0; while (clock.t < end && g++ < 200_000) engine.step() }
         init { store.setSettings { it.copy(watching = true, buying = buying, practice = practice) } }
         fun add(asin: String, cap: Double, buy: Boolean, stock: Boolean = true, price: Double = 99.99): Product {
             amz.items[asin] = FakeAmazon.Item(stock, price, "Magic: The Gathering Test Product $asin Collector Booster Box")
@@ -2175,6 +2194,237 @@ object CoreTests {
             fun ok(sx: String) = Ws.b64(sx.toByteArray()) == java.util.Base64.getEncoder().encodeToString(sx.toByteArray())
             listOf("", "a", "ab", "abc", "abcd", "the sample nonce", "ünïcödé ✓ \u0000\u00ff").all { ok(it) } &&
                 Ws.b64(ByteArray(256) { it.toByte() }) == java.util.Base64.getEncoder().encodeToString(ByteArray(256) { it.toByte() }) }
+        // ------------------------------------------------------------------ 1.1.9: the light look, the close watch, trackers pooled, turns
+        val HOB = "B0GXC89N66"
+        t("236_the_offers_list_says_what_could_be_bought_the_hobbit_case") {
+            // the owner's PC, 2026-11-25/26: a reseller's $698 in the buy box, Amazon's own $455.88 underneath, the cap $485
+            val r = ListLook.read(offers(Triple("NNU Store", 698.0, true), Triple("Amazon.com", 455.88, true), pinnedFirst = true))!!
+            val v = ListLook.verdict(r, 485.0)
+            val amazon = r.ok && r.offers.size == 2 && r.offers[0].pinned && v.kind == ListLook.Kind.AMAZON && v.price == 455.88
+            val over = ListLook.verdict(r, 400.0).let { it.kind == ListLook.Kind.OVER && it.price == 455.88 }
+            val used = ListLook.verdict(ListLook.read(offers(Triple("Amazon Resale", 300.0, false), Triple("NNU Store", 698.0, true)))!!, 485.0).let { it.kind == ListLook.Kind.OVER && it.price == 698.0 }
+            val other = ListLook.verdict(ListLook.read(offers(Triple("Card Shop", 450.0, null), Triple("Amazon.com", 500.0, true)))!!, 485.0).let { it.kind == ListLook.Kind.OTHER && it.price == 450.0 && it.seller == "Card Shop" }
+            val none = ListLook.verdict(ListLook.read(offers())!!, 485.0).kind == ListLook.Kind.NONE
+            val noCap = ListLook.verdict(r, 0.0).kind == ListLook.Kind.OVER                            // no cap: never "at or under" it
+            val llc = ListLook.amazonPrice(listOf(ListLook.Offer("Amazon.com Services LLC", 455.88, true, false), ListLook.Offer("Amazon Warehouse", 10.0, true, false))) == 455.88
+            val bad = ListLook.read(noList("no offers list in the answer"))!!.let { !it.ok && !it.refused } && ListLook.read(noList("robot check"))!!.refused &&
+                ListLook.read(noList("no offers list in the answer", 503L))!!.refused && ListLook.read(mapOf("err" to "TypeError: Failed to fetch", "ms" to 12000L))!!.let { !it.ok && !it.refused && it.why.contains("Failed to fetch") } &&
+                ListLook.read(null) == null
+            val urls = ListLook.listUrl(HOB) == "https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0GXC89N66&pc=dp" && ListLook.pinUrl(HOB) == "https://www.amazon.com/dp/B0GXC89N66?m=ATVPDKIKX0DER&psc=1"
+            val money = ListLook.priceIn("IN STOCK at Amazon! | Magic: The Gathering - The Hobbit Collector Booster Box in stock for \$455.88 (MSRP) • Affiliate") == 455.88 &&
+                ListLook.priceIn("now \$1,299.00 at Amazon") == 1299.0 && ListLook.priceIn("back in stock") == null && ListLook.priceIn("in stock for \$40") == 40.0
+            println("    236: $amazon $over $used $other $none $noCap $llc $bad $urls $money")
+            amazon && over && used && other && none && noCap && llc && bad && urls && money
+        }
+        t("237_the_light_look_is_used_while_it_works_and_comes_back_by_itself") {
+            var now = 1_000_000L; val l = ListLadder({ now })
+            repeat(5) { l.fail("no offers list in the answer", false) }
+            val stillOn = l.on()
+            val off1 = l.fail("no offers list in the answer", false) && !l.on() && l.offUntil == now + 10 * 60_000L
+            now += 10 * 60_000L; val back = l.on()
+            repeat(5) { l.fail("x", false) }; val off2 = l.fail("x", false) && l.offUntil == now + 20 * 60_000L          // fails again: twice as long
+            now += 20 * 60_000L; l.ok(); val reset = l.offN == 0 && l.on()
+            val refused = l.fail("robot check", true) && !l.on() && l.offUntil == now + 10 * 60_000L && l.refused == 1L   // Amazon says slow down: off at once
+            val kept = ListLadder({ now }, l.save()).let { !it.on() && it.offUntil == l.offUntil && it.good == 1L && it.bad == 13L }
+            var n2 = 0L; val l2 = ListLadder({ n2 }); repeat(60) { repeat(6) { l2.fail("x", false) }; n2 = l2.offUntil }
+            val capped = run { val before = n2; repeat(6) { l2.fail("x", false) }; l2.offUntil - before == 2 * 3_600_000L }  // never longer than 2 hours
+            println("    237: $stillOn $off1 $back $off2 $reset $refused $kept $capped | ${l.text()}")
+            stillOn && off1 && back && off2 && reset && refused && kept && capped && l.text().contains("OFF for another")
+        }
+        t("238_how_long_looks_take_is_measured") {
+            val lt = LookTimes()
+            val empty = lt.text().contains("none measured")
+            listOf(900L, 1100L, 1000L, 5000L, 1200L).forEach { lt.add("Amazon's offers list", it, 30_000) }; lt.add("the product's page", 15_000)
+            val tx = lt.text()
+            println("    238: $tx")
+            empty && lt.middle("Amazon's offers list") == 1100L && lt.count("the product's page") == 1 && tx.contains("Amazon's offers list: 5 looks, middle 1.1 s") && tx.contains("the product's page: 1 looks, middle 15.0 s") && tx.contains("29 KB")
+        }
+        t("239_your_own_phones_take_turns_half_a_round_apart") {
+            val place = Turns.place("p-7ae0", listOf("p-2af7")) == (1 to 2) && Turns.place("p-2af7", listOf("p-7ae0", "p-2af7", "")) == (0 to 2) && Turns.place("p-1", emptyList()) == (0 to 1)
+            val round = 90_000L
+            val a = Turns.phase(3, 11, 0, 2, round); val b = Turns.phase(3, 11, 1, 2, round)
+            val apart = ((b - a + round) % round) == round / 2
+            val spread = (0 until 11).map { Turns.phase(it, 11, 0, 1, round) }.zipWithNext().all { (x, y) -> y - x in 8_000L..8_200L }
+            val three = (0..2).map { Turns.phase(0, 5, it, 3, round) } == listOf(0L, 30_000L, 60_000L)
+            val first = Turns.due(0L, round, a) <= 1_795_000_000_000L                               // never looked at: due at once
+            val t0 = 1_795_000_000_000L; val d1 = Turns.due(t0, round, a); val d2 = Turns.due(d1, round, a)
+            val steady = d1 - t0 in (round * 6 / 10)..(round * 16 / 10) && d2 - d1 == round && d1 % round == a          // then once a round, at its own moment
+            println("    239: $place $apart $spread $three $first $steady ($a $b)")
+            place && apart && spread && three && first && steady
+        }
+        t("240_a_turn_is_one_small_question_the_whole_page_only_now_and_then_never_faster_than_the_pace") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            listOf("B0TEST0001", "B0TEST0002", "B0TEST0003").forEach { w.add(it, 50.0, false, stock = false) }
+            w.runFor(60_000L)
+            fun pages() = w.engine.times.count("the product's page")                               // (page LOOKS - a product's picture is fetched apart, once, as before)
+            val firstPages = pages() == 3                                                          // the first look at each product: its page (name, picture, a base)
+            w.runFor(13 * 60_000L)
+            val light = pages() == 3 && w.amz.peeks in 22..30                                      // then 13 minutes of small questions only (3 products every 90 s)
+            val gaps = w.amz.peeked.map { it.second }.zipWithNext().all { (x, y) -> y - x >= Engine.LIGHT_GAP_MS }
+            w.runFor(4 * 60_000L)
+            val backstop = pages() == 6                                                            // every 15 minutes each page once more
+            val status = w.p("B0TEST0001").status == "out of stock" && w.said.restocks.isEmpty()
+            val tx = w.engine.lightText()
+            println("    240: pages ${w.amz.gotoCount} lists ${w.amz.peeks} $firstPages $light $gaps $backstop $status | ${w.amz.gone.map { it.takeLast(14) }}")
+            firstPages && light && gaps && backstop && status && tx.contains("Light looks") && tx.contains("ON") && tx.contains("Amazon's offers list:")
+        }
+        t("241_the_phone_alone_buys_amazons_own_offer_the_page_did_not_show_the_hobbit_case") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add(HOB, 485.0, true, stock = true, price = 698.0)                                   // the product's page: a reseller at $698 in the buy box
+            w.amz.pinItems[HOB] = FakeAmazon.Item(true, 455.88, "Magic: The Gathering | The Hobbit Collector Booster Box | 12")   // Amazon as the seller: $455.88
+            w.runFor(30_000L)
+            val overFirst = w.p(HOB).status.startsWith("for sale over your cap (\$698.00)") && w.said.bought.isEmpty()   // as on 2026-11-25: nothing to buy on the page
+            w.amz.lists[HOB] = offers(Triple("NNU Store", 698.0, true), Triple("Amazon.com", 455.88, true), pinnedFirst = true)
+            w.runFor(4 * 60_000L)
+            val pinned = w.amz.gone.any { it == ListLook.pinUrl(HOB) }
+            val bought = w.said.bought.size == 1 && w.p(HOB).purchased
+            val told = w.sightings.any { it.first == HOB && it.second == 455.88 } && w.own.any { it.first == HOB && it.second == 455.88 }
+            val tx = w.engine.lightText()
+            val timed = tx.contains("BOUGHT") && tx.contains("no PC was heard - this phone alone") && tx.contains("seen -> checkout started")
+            println("    241: $overFirst $pinned $bought $told $timed | ${tx.lines().last()}")
+            overFirst && pinned && bought && told && timed
+        }
+        t("242_what_the_list_says_is_shown_and_shared_like_a_page_look") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add("B0TEST0001", 50.0, false, stock = false); w.add("B0TEST0002", 50.0, false, stock = false)
+            w.runFor(40_000L); val pages = w.amz.gotoCount
+            w.amz.lists["B0TEST0001"] = offers(Triple("Card Shop", 79.99, true))
+            w.runFor(3 * 60_000L)
+            val a = w.p("B0TEST0001"); val b = w.p("B0TEST0002")
+            val over = a.status == "for sale over your cap (\$79.99)" && a.overCap && a.price == 79.99 && !a.buyable
+            val shared = w.sightings.count { it.first == "B0TEST0001" } == 1                        // said once (the change), not at every look
+            w.amz.lists.remove("B0TEST0001"); w.runFor(3 * 60_000L)
+            val gone = w.p("B0TEST0001").let { it.status == "out of stock" && !it.overCap }
+            println("    242: $over $shared $gone pages=${w.amz.gotoCount - pages} ${b.status}")
+            over && shared && gone && b.status == "out of stock" && w.amz.gotoCount == pages && w.said.restocks.isEmpty()
+        }
+        t("243_a_list_that_cannot_be_read_falls_back_to_the_page_look") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add("B0TEST0001", 50.0, false, stock = false)
+            w.runFor(30_000L)
+            w.amz.lists["B0TEST0001"] = noList("no offers list in the answer")
+            w.runFor(12 * 60_000L)
+            val pages = w.amz.gotoCount; val lists = w.amz.peeks
+            val off = !w.engine.listLadder.on() && lists == 6 && pages >= 7 && w.store.log().count { it.contains("Light looks: Amazon's offers list could not be read") } == 1
+            w.amz.lists.remove("B0TEST0001")
+            w.runFor(12 * 60_000L)
+            val back = w.engine.listLadder.on() && w.amz.peeks > lists                              // tried again by itself after 10 minutes
+            val w2 = World(); w2.mode = "solo"; w2.amz.peekOn = true; w2.add("B0TEST0002", 50.0, false, stock = false); w2.runFor(30_000L)
+            w2.amz.lists["B0TEST0002"] = noList("robot check"); w2.runFor(3 * 60_000L)
+            val refused = !w2.engine.listLadder.on() && w2.amz.peeks == 1 && w2.engine.listLadder.refused == 1L   // Amazon says slow down: the list is left alone at once
+            println("    243: $off (lists $lists pages $pages) $back $refused")
+            off && back && refused
+        }
+        t("244_a_trackers_alert_makes_the_phone_look_at_once_and_watch_the_list_closely") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add(HOB, 485.0, false, stock = true, price = 698.0)                                  // watched for alerts only (Buy is off): still looked at
+            w.add("B0TEST0002", 50.0, false, stock = false)
+            w.runFor(20 * 60_000L + 5_000L)
+            val p0 = w.amz.peeked.size; val g0 = w.amz.gotoCount; val t0 = w.clock.t
+            w.engine.send(Engine.Cmd.Tracker(HOB, "TrackaLacker", 698.0)); w.engine.step()
+            val overCap = w.amz.peeked.size == p0 && w.store.log().any { it.contains("TrackaLacker alerted at \$698.00 - over your cap (\$485.00), not looked at") }
+            w.engine.send(Engine.Cmd.Tracker(HOB, "TrackaLacker", 455.88)); w.engine.step()
+            val atOnce = w.amz.peeked.size == p0 + 1 && w.amz.peeked.last().first == HOB
+            w.runFor(Engine.CLOSE_FOR_MS + 30_000L)
+            val closeLooks = w.amz.peeked.drop(p0).count { it.first == HOB && it.second - t0 <= Engine.CLOSE_FOR_MS }
+            val other = w.amz.peeked.drop(p0).count { it.first == "B0TEST0002" }
+            val ended = w.engine.lightText().contains("watched closely for") && w.engine.lightText().contains("Ended: no new sign of the restock")
+            val paced = w.amz.peeked.map { it.second }.filter { it > t0 + 2_000L }.zipWithNext().all { (x, y) -> y - x >= Engine.LIGHT_GAP_MS }   // (after the alert's own look)
+            println("    244: $overCap $atOnce close=$closeLooks other=$other pages=${w.amz.gotoCount - g0} $ended $paced")
+            // (about one look every 6-7 s for 3 minutes; the other product keeps its own turns; the pace still holds)
+            overCap && atOnce && closeLooks in 16..31 && other >= 1 && ended && paced
+        }
+        t("245_a_reported_restock_the_list_shows_is_bought_within_the_close_watch") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add(HOB, 485.0, true, stock = true, price = 698.0)
+            w.amz.pinItems[HOB] = FakeAmazon.Item(true, 455.88, "Magic: The Gathering | The Hobbit Collector Booster Box | 12")
+            w.runFor(60_000L)
+            w.engine.send(Engine.Cmd.Tracker(HOB, "TrackaLacker", 455.88)); w.engine.step()
+            val notYet = w.said.bought.isEmpty()                                                   // the list does not show it yet (a tracker is often first)
+            val t0 = w.clock.t
+            w.runFor(40_000L)
+            w.amz.lists[HOB] = offers(Triple("NNU Store", 698.0, true), Triple("Amazon.com", 455.88, true), pinnedFirst = true)   // 40 s later it is in the list
+            w.runFor(20_000L)
+            val bought = w.said.bought.size == 1
+            val within = w.store.purchases().firstOrNull()?.let { it.at - t0 < 60_000L } == true    // bought in the first look after it appeared (not at the next 90-s turn)
+            println("    245: $notYet $bought $within")
+            notYet && bought && within
+        }
+        t("246_without_the_light_look_a_trackers_amazon_alert_also_opens_the_page_with_amazon_as_the_seller") {
+            val w = World(); w.mode = "solo"                                                       // (this phone's browser cannot ask for the list)
+            w.add(HOB, 485.0, true, stock = true, price = 698.0)
+            w.amz.pinItems[HOB] = FakeAmazon.Item(true, 455.88, "Magic: The Gathering | The Hobbit Collector Booster Box | 12")
+            w.engine.send(Engine.Cmd.Tracker(HOB, "TrackaLacker", 455.88)); w.engine.step()
+            println("    246: ${w.amz.gone} bought=${w.said.bought}")
+            w.amz.gone.take(2) == listOf(w.p(HOB).url, ListLook.pinUrl(HOB)) && w.said.bought.size == 1 && w.amz.peeks == 0
+        }
+        t("247_at_most_eight_close_watches_an_hour_and_the_page_backstop_checks_the_list") {
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            val ids = (1..10).map { "B0TEST00" + it.toString().padStart(2, '0') }
+            ids.forEach { w.add(it, 50.0, false, stock = false) }
+            w.runFor(3 * 60_000L)
+            ids.forEach { w.engine.send(Engine.Cmd.Tracker(it, "TrackaLacker", 40.0)); w.engine.step() }
+            w.runFor(12 * 60_000L)
+            val eight = Regex("watched closely for").findAll(w.engine.lightText()).count() == 8
+            // the list says "no offer" and, right after, the page shows the product for sale: the list was wrong - counted against it
+            val w2 = World(); w2.mode = "solo"; w2.amz.peekOn = true; w2.add("B0TEST0001", 50.0, false, stock = true, price = 79.99)
+            w2.runFor(16 * 60_000L)
+            val counted = w2.engine.listLadder.wrong == 1L && w2.engine.listLadder.on()             // one page that disagrees: counted, the list stays on
+            w2.runFor(32 * 60_000L)
+            val offAt3 = w2.engine.listLadder.wrong == 3L && w2.store.log().any { it.contains("Amazon's offers list disagreed with the product pages") }   // three in a row: off for a while
+            val w3 = World(); w3.mode = "solo"; w3.amz.peekOn = true; w3.add("B0TEST0001", 50.0, false, stock = false); w3.runFor(50 * 60_000L)
+            val agrees = w3.engine.listLadder.wrong == 0L && w3.engine.listLadder.on()              // the page agrees (not for sale): nothing counted
+            println("    247: $eight $counted $offAt3 $agrees wrong=${w2.engine.listLadder.wrong}")
+            eight && counted && offAt3 && agrees
+        }
+        t("248_two_of_your_phones_see_a_product_twice_as_often_and_a_hot_product_is_looked_at_more") {
+            fun world(i: Int, n: Int): World { val w = World(); w.mode = "solo"; w.amz.peekOn = true; w.place = i to n
+                listOf("B0TEST0001", "B0TEST0002", "B0TEST0003", "B0TEST0004").forEach { w.add(it, 50.0, false, stock = false) }; return w }
+            val a = world(0, 2); val b = world(1, 2)
+            a.runFor(12 * 60_000L); b.runFor(12 * 60_000L)
+            val ta = a.amz.peeked.filter { it.first == "B0TEST0002" }.map { it.second }; val tb = b.amz.peeked.filter { it.first == "B0TEST0002" }.map { it.second }
+            val all = (ta + tb).sorted().filter { it > 5 * 60_000L + (ta.minOrNull() ?: 0L) - 5 * 60_000L }.drop(2)
+            val gaps = all.zipWithNext().map { (x, y) -> y - x }
+            val half = gaps.isNotEmpty() && gaps.all { it in 38_000L..52_000L }                    // together: every 45 s (each alone: every 90 s)
+            val each = ta.zipWithNext().drop(1).all { (x, y) -> y - x in 84_000L..96_000L }
+            val said = a.engine.lightText().contains("this phone is number 1 of 2") && b.said.last.contains("taking turns with your 1 other phone")
+            val h = world(0, 1); h.runFor(3 * 60_000L)
+            h.engine.send(Engine.Cmd.Crowd("B0TEST0003")); h.engine.step()                         // a sign of a restock: hot for 6 hours
+            h.runFor(Engine.CLOSE_FOR_MS + 60_000L); val t1 = h.clock.t; h.runFor(15 * 60_000L)
+            val hot = h.amz.peeked.count { it.first == "B0TEST0003" && it.second >= t1 }; val cold = h.amz.peeked.count { it.first == "B0TEST0001" && it.second >= t1 }
+            println("    248: $half $each $said gaps=$gaps hot=$hot cold=$cold")
+            half && each && said && hot in (cold * 2 - 4)..(cold * 2 + 4) && cold in 8..11
+        }
+        t("249_the_safeguards_hold_with_the_light_look_pc_watching_battery_stand_by_wifi_only") {
+            fun world(): World { val w = World(); w.amz.peekOn = true; listOf("B0TEST0001", "B0TEST0002").forEach { w.add(it, 50.0, false, stock = false) }; return w }
+            val pc = world(); pc.mode = "both"; pc.desk = true; pc.pcw = true; pc.runFor(31 * 60_000L)
+            val withPc = pc.amz.asks.size in 6..8                                                  // the PC is watching: this phone looks every 10 minutes, as before
+            val bat = world(); bat.mode = "solo"; bat.batt = 20 to false; bat.runFor(31 * 60_000L)
+            val low = bat.amz.asks.size in 4..6                                                    // battery at 25 % or less: every 15 minutes
+            val sb = world(); sb.mode = "pc"; sb.desk = true; sb.runFor(61 * 60_000L)
+            val standby = sb.amz.asks.size in 4..6                                                 // the PC buys: a backup look every 30 minutes
+            val wf = world(); wf.mode = "solo"; wf.net = "mobile"; wf.store.setSettings { it.copy(wifiOnly = true) }; wf.runFor(10 * 60_000L)
+            val wifi = wf.amz.asks.isEmpty()
+            val off = world(); off.mode = "solo"; off.store.setSettings { it.copy(watching = false) }; off.engine.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 40.0)); off.runFor(5 * 60_000L)
+            val notWatching = off.amz.asks.isEmpty()                                               // watching off: nothing is asked, also not for an alert
+            println("    249: withPc=${pc.amz.asks.size} low=${bat.amz.asks.size} standby=${sb.amz.asks.size} wifi=$wifi off=$notWatching")
+            withPc && low && standby && wifi && notWatching
+        }
+        t("250_trackalackers_own_words_are_understood_and_a_chat_is_not_an_alert") {
+            val hob = Product(id = "h", asin = HOB, name = "Magic: The Gathering | The Hobbit Collector Booster Box | 12", cap = 485.0, watch = true)
+            val pack = Product(id = "k", asin = "B0GXC8PACK", name = "Magic: The Gathering | The Hobbit Collector Booster | 1 Pack", cap = 40.0, watch = true)
+            val st = Product(id = "s", asin = "B0H6H2VXJB", name = "Magic: The Gathering | Star Trek Collector Booster Box", cap = 400.0, watch = true)
+            val ps = listOf(hob, pack, st)
+            val amz = "IN STOCK at Amazon!\nMagic: The Gathering - The Hobbit Collector Booster Box in stock for \$455.88 (MSRP) • Affiliate"
+            val h1 = TrackerMatch.match(amz, ps)
+            val box = h1.map { it.product.id } == listOf("h") && h1[0].amazon
+            val walmart = TrackerMatch.match("IN STOCK at Walmart!\nMagic the Gathering Star Trek Collector Booster Box in stock for \$399.99 (Under MSRP) • Affiliate", ps).isEmpty()
+            val tcg = TrackerMatch.match("IN STOCK at TcgPlayer!\nMagic: The Gathering The Hobbit Collector Booster Pack in stock for \$49.99 (Above MSRP) • Affiliate", ps).isEmpty()
+            val alert = TrackerMatch.looksLikeAlert(amz) && TrackerMatch.looksLikeAlert("Restock! https://www.amazon.com/dp/B0GXC89N66") && TrackerMatch.looksLikeAlert("Hobbit box available now")
+            val chat = !TrackerMatch.looksLikeAlert("did you get the Hobbit Collector Booster Box for your birthday?") && !TrackerMatch.looksLikeAlert("www.trackalacker.com | This site has been updated in the background.")
+            println("    250: $box $walmart $tcg $alert $chat ${h1.map { it.product.id }}")
+            box && walmart && tcg && alert && chat
+        }
         return results
     }
 

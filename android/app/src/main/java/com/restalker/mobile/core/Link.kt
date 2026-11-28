@@ -558,7 +558,9 @@ class Link(private val store: Store, private val net: LinkNet,
             m["id"].asStr()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }?.let { s.gsince = it }
             val text = m["message"].asStr() ?: continue
             val o = MiniJson.obj(LinkCrypto.unseal(sec, text) ?: continue) ?: continue
-            if (o["r"].asStr() == "desktop" && fresh(text)) try { onGo?.invoke(o) } catch (e: Exception) { }
+            // (1.1.9: also another PHONE of yours that saw a product for sale - its "go")
+            val r = o["r"].asStr()
+            if ((r == "desktop" || (r == "phone" && o["d"].asStr() != s.dev && o.containsKey("go"))) && fresh(text)) try { onGo?.invoke(o) } catch (e: Exception) { }
         }
         return out
     }
@@ -668,6 +670,13 @@ class Link(private val store: Store, private val net: LinkNet,
     fun pcWatchesNow(): Boolean {
         val sn = snap ?: return false
         return desktopBuys() && nowS() - pcSeen(sn.second) < PC_WATCHING
+    }
+
+    /** 1.1.9: this phone's place among your own phones / tablets that are heard now -> (index, how many) - core/ListLook.kt, Turns. */
+    fun turnPlace(): Pair<Int, Int> {
+        if (snap?.first != true) return 0 to 1
+        val (dev, ph) = snapPhones; val t = nowS()
+        return Turns.place(dev, ph.filter { (d, v) -> d != dev && !v["bye"].asBool() && t - (v["at"].asDouble() ?: 0.0) < PHONE_ALIVE }.keys)
     }
 
     /** 2.0: the other phones / tablets heard within PHONE_ALIVE. */

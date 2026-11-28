@@ -1384,7 +1384,7 @@ class ScreenTests {
             compose.onNodeWithTag("setup").assertIsDisplayed()
             compose.onNodeWithTag("setup-how", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("setup-guide", useUnmergedTree = true).assertExists()
-            compose.onNodeWithTag("setup-count", useUnmergedTree = true).assertTextContains("of 5 done", substring = true)
+            compose.onNodeWithTag("setup-count", useUnmergedTree = true).assertTextContains("of 6 done", substring = true)
             compose.onNodeWithTag("setup-fold", useUnmergedTree = true).performClick()
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("setup-how", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
             assertEquals("the folded card is remembered", true, s.settings().setupFolded)

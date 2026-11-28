@@ -1,4 +1,25 @@
 # Restalker Mobile 1.1.9 (2026-11-28)
+- Much quicker, much lighter looks. Until now every look opened a product's whole Amazon page: about 15 seconds and 600 KB each, one
+  after the other, so a product was really seen only every few minutes. Now a look asks Amazon for its list of all offers of the
+  product - one small answer, no page opened, nothing drawn. The page is opened only when the list shows an offer you could buy
+  (and every 15 minutes as a check). If the list cannot be read, the page looks go on as before and the list is tried again later.
+- Amazon's own offer is found also when a reseller holds the buy box. A product page shows ONE offer; Amazon's own, cheaper one can
+  stand underneath (the Hobbit box: a reseller at $698 on the page, Amazon at $455.88 in the list). The phone now sees it in the
+  list, opens the page with Amazon as the seller, and buys there - the same checks as always, your cap, one order.
+- Trackers are on from the start. Allow Restalker to hear notifications once (a new step in Getting started) and every tracker app
+  on the phone is heard - TrackaLacker, Discord, any other - no choosing first. Each app has a switch to turn it off (Settings,
+  Trackers on this phone). An alert makes the phone look at once, whatever "Who buys" says, and then watch that product's offers
+  list closely for 3 minutes (a look every 6 seconds), because restocks come and go in bursts.
+- Everything is pooled. A tracker alert heard on one device reaches your own linked devices at once (sealed, private), and - if you
+  share with the crowd - every Restalker watching that product: only the product, the tracker's name and the price are passed on.
+  Each device still looks itself and buys only what it sees itself at or under its own cap.
+- Your own phones take turns. Two linked phones look at each product half a round apart, three a third: together they see it two or
+  three times as often, with the same work for each. Nothing extra is sent for this.
+- A product with a sign of a restock in the last 6 hours is looked at twice as often.
+- The safeguards are unchanged: never more than one look every 6 seconds, your look interval, the battery steps (50 % / 25 %), Wi-Fi
+  only, watch hours, "the PC is watching" and stand-by all hold as before; a robot check is never answered.
+- The report now says how long looks really take, how much data each kind uses, how the turns are shared, what was watched closely,
+  and for every checkout the time from seeing it to the order - also that it was done by the phone alone, without a PC.
 - Stopping cannot happen by accident any more: "Stop watching" asks once more. While watching is stopped a notice says so
   ("Restalker is NOT watching") with a Start watching button, and Activity shows when it was stopped and started.
 - A linked PC that goes silent is said: after 30 minutes without a word from the PC's Restalker (off, asleep, offline or stuck) you get
