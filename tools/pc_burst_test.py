@@ -20,7 +20,7 @@ ab._multi_go_amazon = lambda asin, tid, d, t_det, source, quiet=False: (others.a
 ab._episode_note = lambda *a, **k: None
 ab._settings.setdefault("locked", {}); ab._settings.setdefault("rest", {})
 ab.BURST_EVERY = 0.25; ab.BURST_FOR = 1.6; ab.BURST_OTHERS_EVERY = 0.6; ab.BURST_MAX = 3.0
-def bw(): return [t for t, e in sent if e["eventId"].startswith("bw-")]
+def bw(): return [t for t, e in sent if str(e.get("eventId") or "").startswith("bw-")]      # (v162: the pin switches are sent too)
 def reset():
     with ab._lock: ab._burst.clear(); ab._last_sent.clear(); ab._pending.clear()
     sent.clear(); logs.clear(); others.clear(); C.catalog[A].update(purchased=False, attempted=False, inProgress=False, submissionPending=False)
@@ -35,7 +35,9 @@ say("1b then the buying browser is asked to look again and again", 3 <= len(look
 say("1c never faster than the pace set", all(g >= ab.BURST_EVERY - 0.02 for g in gaps), [round(g, 2) for g in gaps])
 say("1d it ends by itself and says what it saw", A not in ab._burst and any("watched closely for" in m and "could not be bought" in m for m in logs), logs[-1][:140] if logs else "")
 say("1e the other buying browsers are started at the alert, and again (quietly) while it is watched", len(others) >= 2 and not others[0][2] and all(o[2] for o in others[1:]), len(others))
-say("1f every look is a normal restock signal for the exact listing", all(e["type"] == "restock" and e["amazonAsin"] == A and e["store"] == "amazon" for _, e in sent))
+say("1f every look is a normal restock signal for the exact listing (v162: between them only the switch to the page with Amazon as the seller, for the same listing)",
+    all((e["type"] == "restock" and e["amazonAsin"] == A and e["store"] == "amazon") if e.get("eventId") else (e.get("type") == "pin" and e.get("asin") == A) for _, e in sent)
+    and any(e.get("type") == "pin" for _, e in sent))
 # 2. answers to looks: counted, not logged, not asked again; a refused look is not repeated
 reset(); ab._signal_one("amazon_x", "Restalker", 89.99); time.sleep(0.5)
 with ab._lock: eid = next((k for k in ab._pending if k.startswith("bw-")), None)

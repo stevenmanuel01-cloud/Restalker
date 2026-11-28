@@ -1,8 +1,8 @@
 {
- "version": "v161",
- "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v161_update.zip",
- "sha256": "5847c4183edf78f8ab990f1f8adc2b39f35f58ea4074c26399879af9191b8566",
- "size": 838095,
- "notes": "v161: a repair. v159 and v160 had lost a piece of the store sweepers: the light, fast readers of all five stores did not run, the heavy page readers did all the work (slow looks, far too much memory). They are back. The phone link is no longer dropped when its file cannot be read for a moment - and a link that was dropped that way comes back by itself at the start. New: Restalker comes back by itself after a crash or a PC restart while it was watching (a tick on the page switches it; Stop means stop). Everything of v160 is in it.",
+ "version": "v162",
+ "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v162_update.zip",
+ "sha256": "9036d9693e6963ddce377c4a5edfa64680b4defd59343716666689e05fd152ad",
+ "size": 842437,
+ "notes": "v162: after a tracker's alert the buying browser also looks at the page with Amazon chosen as the seller, by itself (a reseller in the buy box hid Amazon's own cheaper offer: the Hobbit box, 13 alerts missed). Tracker alerts are pooled: what this PC hears reaches your phones and the other Restalkers, and what a phone or the crowd hears is watched closely here. The alert browser restarts itself when it stops responding, and you are told when tracker alerts are not heard. The program checks its own report after every start and reports a failed part by itself. Everything of v161 is in it (the store sweepers' lost piece is back; the phone link survives a read error; comes back by itself).",
  "files": 89
 }

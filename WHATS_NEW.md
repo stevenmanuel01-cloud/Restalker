@@ -2,9 +2,9 @@
 
 Every version that was released to everyone, newest first, and what changed in it. (Test versions that only the owner's devices ran are not listed on their own: their changes are under the version that first brought them to everyone.)
 
-## Restalker for Windows (PC) - v161
+## Restalker for Windows (PC) - v162
 
-v161: a repair. v159 and v160 had lost a piece of the store sweepers: the light, fast readers of all five stores did not run, the heavy page readers did all the work (slow looks, far too much memory). They are back. The phone link is no longer dropped when its file cannot be read for a moment - and a link that was dropped that way comes back by itself at the start. New: Restalker comes back by itself after a crash or a PC restart while it was watching (a tick on the page switches it; Stop means stop). Everything of v160 is in it.
+v162: after a tracker's alert the buying browser also looks at the page with Amazon chosen as the seller, by itself (a reseller in the buy box hid Amazon's own cheaper offer: the Hobbit box, 13 alerts missed). Tracker alerts are pooled: what this PC hears reaches your phones and the other Restalkers, and what a phone or the crowd hears is watched closely here. The alert browser restarts itself when it stops responding, and you are told when tracker alerts are not heard. The program checks its own report after every start and reports a failed part by itself. Everything of v161 is in it (the store sweepers' lost piece is back; the phone link survives a read error; comes back by itself).
 
 The PC program updates itself; its title bar shows the version that is running.
 
