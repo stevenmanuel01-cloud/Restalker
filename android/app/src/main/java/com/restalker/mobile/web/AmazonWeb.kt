@@ -159,7 +159,10 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun rest() {
         if (!available || resting || com.restalker.mobile.BrowserShown.on) return
         resting = true
-        onMain { try { web.stopLoading(); nav++; web.loadUrl("about:blank"); web.onPause(); web.pauseTimers() } catch (e: Exception) { } }
+        onMain { try {
+            // (1.1.9: the light look's small page has no script and no advert - it stays, only paused; any other page is closed as before)
+            if (baseNav != nav) { web.stopLoading(); nav++; web.loadUrl("about:blank") }
+            web.onPause(); web.pauseTimers() } catch (e: Exception) { } }
     }
 
     /** (also when the browser is shown to you) */
@@ -218,6 +221,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun canPeek(): Boolean = available
     private val peekJs: String by lazy { appCtx.assets.open("engine/rk_peek.js").bufferedReader().use { it.readText() } }
     private val peekKey = "__rkPeek_$token"
+    private val BASE_URL = "https://www.amazon.com/robots.txt"
     /** The empty document of Amazon's own address the list is asked from is the one open right now (nothing was opened since). */
     @Volatile private var baseNav = -1
 
@@ -228,18 +232,23 @@ class AmazonWeb(private val appCtx: Context) : Page {
         if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
         wake()
         if (baseNav != nav || !baseReady(150)) {
+            // A small page of Amazon's own to ask from: its plain-text robots file (a few KB of text - no script, no picture, no
+            // advert), so it can stay open between the light looks - the rest only pauses it. (An empty page made up on the phone was tried first: on the test phones with Android 13-16 the
+            // question put from it never came back.)
+            val l = CountDownLatch(1)
             onMain {
                 try { web.stopLoading() } catch (e: Exception) { }
-                nav++; baseNav = nav; loadDone = CountDownLatch(1); commitDone = CountDownLatch(1)
-                web.loadDataWithBaseURL("https://www.amazon.com/", "<!doctype html><html><head><meta charset=\"utf-8\"><script>window.__rkBase='$token'</script></head><body></body></html>", "text/html", "utf-8", null)
+                nav++; baseNav = nav; loadDone = l; commitDone = CountDownLatch(1)
+                web.loadUrl(BASE_URL)
             }
-            // (the empty document must really be the one that is open before anything is asked from it: the page before it - the
-            // blank page of the rest - may still be finishing, and a question put into THAT page is lost when it is replaced. Seen
-            // on the test phones with Android 13-16: the list was asked for and the answer never came back.)
-            if (!baseReady(4_000)) return mapOf("err" to "the empty page for the question did not open")
+            l.await(8_000, TimeUnit.MILLISECONDS)
+            // (the page before it - the blank page of the rest - may still be finishing: wait until THIS one is the one that is open,
+            // or a question put into the other is lost when it is replaced)
+            if (!baseReady(4_000)) { baseNav = -1; return mapOf("err" to "the small page for the question did not open") }
         }
         val id = token.take(6) + System.nanoTime().toString(36)
-        val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString())
+        val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__REF__", "https://www.amazon.com/dp/" + (Uri.parse(url).getQueryParameter("asin") ?: "").filter { it.isLetterOrDigit() }.take(10))
+            .replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString())
         onMain { web.evaluateJavascript(js, null) }
         val ask = "(function(){var s=window['$peekKey'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
         val until = System.currentTimeMillis() + timeoutMs + 2_000
@@ -256,10 +265,10 @@ class AmazonWeb(private val appCtx: Context) : Page {
         return mapOf("err" to "no answer in time", "ms" to timeoutMs)
     }
 
-    /** The document that is open is the light look's empty one (its own mark is there, and it carries Amazon's address). */
+    /** The page that is open is the light look's small one, and it has finished loading. */
     private fun baseReady(waitMs: Long): Boolean {
         val until = System.currentTimeMillis() + waitMs
-        val ask = "(window.__rkBase==='$token'&&self.origin==='https://www.amazon.com'&&document.readyState!=='loading')?'yes':'no'"
+        val ask = "(location.origin==='https://www.amazon.com'&&location.pathname==='/robots.txt'&&document.readyState==='complete')?'yes':'no'"
         while (true) {
             val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
             onMain { try { web.evaluateJavascript(ask) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }

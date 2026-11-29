@@ -19,7 +19,7 @@ const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">$
   await ctx.route('**/*', route => {
     const u = route.request().url();
     if (u === 'https://www.amazon.com/') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>' });
-    asked.push({ u, cookie: route.request().headers()['cookie'] || '', dest: route.request().headers()['sec-fetch-site'] || '' });
+    asked.push({ u, cookie: route.request().headers()['cookie'] || '', ref: route.request().headers()['referer'] || '' });
     if (answer.hang) return;
     return route.fulfill({ status: answer.status, contentType: 'text/html; charset=utf-8', body: answer.body });
   });
@@ -28,7 +28,7 @@ const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">$
   let n = 0;
   async function peek(timeout) {
     const id = 'i' + (++n);
-    const js = src.replace(/__KEY__/g, '__rkPeek_t').replace('__ID__', id).replace('__URL__', 'https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0GXC89N66&pc=dp').replace('__TIMEOUT__', String(timeout || 8000));
+    const js = src.replace(/__KEY__/g, '__rkPeek_t').replace('__ID__', id).replace('__URL__', 'https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0GXC89N66&pc=dp').replace('__REF__', 'https://www.amazon.com/dp/B0GXC89N66').replace('__TIMEOUT__', String(timeout || 8000));
     const started = await page.evaluate(js);
     for (let i = 0; i < 200; i++) {
       const v = await page.evaluate(`(function(){var s=window['__rkPeek_t'];return (s&&s.id==='${id}'&&s.done)?JSON.stringify(s):''})()`);
@@ -44,7 +44,7 @@ const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">$
     o[0].seller === 'NNU Store' && o[0].price === 698 && o[0].pinned === true && o[0].new === true &&
     o[1].seller === 'Amazon.com' && o[1].price === 455.88 && o[1].pinned === false && o[1].new === true &&
     o[2].seller === 'Amazon Resale' && o[2].new === false && o[3].seller === 'Big Cards & Games' && o[3].price === 1299.5, JSON.stringify(o));
-  say('1b it is asked as the signed-in browser itself (the sign-in cookie goes with it), and timed', asked.length === 1 && /session-id=abc/.test(asked[0].cookie) && r.ms >= 0 && r.len > 500, JSON.stringify(asked[0]));
+  say('1b it is asked as the signed-in browser itself (the sign-in cookie goes with it, coming from the product\'s page), and timed', asked.length === 1 && /session-id=abc/.test(asked[0].cookie) && asked[0].ref === 'https://www.amazon.com/dp/B0GXC89N66' && r.ms >= 0 && r.len > 500, JSON.stringify(asked[0]));
   say('1c the crossed-out list price ($999.99) is never taken for the price', o.every(x => x.price !== 999.99));
   answer = { status: 200, body: aod(offer(0, 'Amazon.com', 89.99, true, { noOffscreen: true })) };
   r = await peek();

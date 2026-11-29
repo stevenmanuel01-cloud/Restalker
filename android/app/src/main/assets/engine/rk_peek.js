@@ -46,7 +46,7 @@
   }
   try {
     var ctl = new AbortController(), tm = setTimeout(function () { try { ctl.abort(); } catch (e) { } }, __TIMEOUT__);
-    fetch('__URL__', { credentials: 'include', cache: 'no-store', signal: ctl.signal }).then(function (r) {
+    fetch('__URL__', { credentials: 'include', cache: 'no-store', referrer: '__REF__', signal: ctl.signal }).then(function (r) {
       st.status = r.status; return r.text();
     }).then(function (t) {
       clearTimeout(tm); st.len = t.length;
