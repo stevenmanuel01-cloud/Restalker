@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
+import com.restalker.mobile.core.Engine
 import com.restalker.mobile.core.Product
 import com.restalker.mobile.ui.MainActivity
 import com.restalker.mobile.web.AmazonWeb
@@ -254,14 +255,23 @@ class PhoneTests {
         s.setSettings { it.copy(crowd = false) }                       // (nothing of this test goes to the real relay)
         s.add(Product(id = "trk1", asin = "B0TRACK001", name = "Final Fantasy Collector Booster Box", cap = 50.0, watch = true, buy = false))
         val words = "Amazon restock https://www.amazon.com/dp/B0TRACK001 in stock"
-        assertTrue("an app that was not chosen is not read", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words).isEmpty())
-        Trackers.choose("com.example.tracker", "Example Tracker", true)
-        assertEquals(listOf("B0TRACK001"), Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words))
+        Trackers.reset()
+        // 1.1.9: every app is heard from the start (no choosing first) - but only what reads like a restock alert
+        assertTrue("a chat that only names the product is not an alert", Trackers.heard(ctx, "com.example.chat", "Chat", "did you get the Final Fantasy Collector Booster Box?").isEmpty())
+        assertEquals("an app nobody chose: its restock alert is heard", listOf("B0TRACK001"), Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words))
         assertTrue("the same product is not looked at twice within 20 s", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words).isEmpty())
-        assertTrue("another store's alert is not an Amazon restock", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", "Walmart: Final Fantasy Collector Booster Box", System.currentTimeMillis() + 60_000).isEmpty())
+        assertTrue("another store's alert is not an Amazon restock", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", "IN STOCK at Walmart! Final Fantasy Collector Booster Box in stock", System.currentTimeMillis() + 60_000).isEmpty())
         assertTrue("it is in Activity", s.log().any { it.contains("Tracker alert (Example Tracker)") })
-        assertTrue("the chosen app is kept", Trackers.chosenApps().containsKey("com.example.tracker"))
-        Trackers.choose("com.example.tracker", "Example Tracker", false); s.remove("trk1")
+        assertTrue("the app is listed with its switch on", Trackers.apps().any { it.first == "com.example.tracker" && it.third })
+        Trackers.choose("com.example.tracker", "Example Tracker", false)
+        assertTrue("switched off by you: not read", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words, System.currentTimeMillis() + 120_000).isEmpty())
+        assertTrue("the switch stays off", Trackers.apps().any { it.first == "com.example.tracker" && !it.third } && Trackers.offApps().containsKey("com.example.tracker"))
+        Trackers.choose("com.example.tracker", "Example Tracker", true)
+        assertEquals("named as your tracker: an alert without the word 'in stock' counts too", listOf("B0TRACK001"),
+            Trackers.heard(ctx, "com.example.tracker", "Example Tracker", "Final Fantasy Collector Booster Box at Amazon", System.currentTimeMillis() + 180_000))
+        assertTrue("the named app is kept", Trackers.chosenApps().containsKey("com.example.tracker"))
+        assertTrue("the report says it", Trackers.status(ctx).contains("every app's restock alerts are heard"))
+        Trackers.choose("com.example.tracker", "Example Tracker", false); Trackers.reset(); s.remove("trk1")
         val id = System.currentTimeMillis()
         Relay.takeNotice(mapOf("id" to id, "title" to "Test notice", "text" to "Shown once."))
         val n = s.log().count { it.contains("Notice from Restalker: Test notice") }
@@ -270,6 +280,42 @@ class PhoneTests {
         Relay.takeNotice(mapOf("id" to id - 5, "title" to "Older notice", "text" to "Never shown."))
         assertEquals("the same notice is not shown twice, an older one never", 1, s.log().count { it.contains("Notice from Restalker:") && (it.contains("Test notice") || it.contains("Older notice")) })
         s.setSettings { it.copy(crowd = crowd) }
+    }
+
+    /** 1.1.9 (owner, 2026-11-28: "the phones are set to buy even without the computer so this needs to be verified to work"): a phone
+     *  that is NOT linked to any PC. The product's page shows a reseller over the cap (the Hobbit box on 2026-11-25/26: $698); Amazon's
+     *  own offer under the cap stands only in Amazon's list of all offers. A tracker app alerts. The phone asks for the list (the
+     *  light look, in the real browser part), sees Amazon's offer, opens the page with Amazon as the seller and buys - and the
+     *  report says how long each step took. */
+    @Test fun t8h_phoneAlone_trackerAlert_lightLook_buysAmazonsOwnOffer() {
+        site.items["B0TEST0001"] = FakeAmazonSite.Item(true, 698.0, FakeAmazonSite.TITLE)
+        site.pinItems["B0TEST0001"] = FakeAmazonSite.Item(true, 99.99, FakeAmazonSite.TITLE)
+        site.checkoutPrice = 99.99
+        start(false, true, Product(id = "a1", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
+        assertTrue("the first look (the product's page) is done", waitFor(60_000) { p("B0TEST0001").lastCheck > 0 })
+        assertTrue("the page shows only the reseller: over the cap, nothing bought (${p("B0TEST0001").status})", p("B0TEST0001").status.startsWith("for sale over your cap") && site.places == 0)
+        val eng = WatchService.instance!!.engine
+        // the list is asked and read in the phone's real browser part: a used offer and a reseller over the cap -> nothing to buy
+        site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true), Triple("Amazon Resale", 60.0, false))
+        eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
+        assertTrue("the list was asked for", waitFor(30_000) { site.requests.any { it.contains("/gp/product/ajax/aodAjaxMain/?asin=B0TEST0001") } })
+        assertTrue("the list was read (its answers count as read): ${eng.listLadder.text()}", waitFor(20_000) { eng.listLadder.good >= 1 })
+        Thread.sleep(2_000)
+        assertEquals("a used offer under the cap and a reseller over it: nothing is bought", 0, site.places)
+        // Amazon's own new offer appears in the list (not on the product's page)
+        val t0 = System.currentTimeMillis()
+        site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true), Triple("Amazon.com", 99.99, true))
+        val ok = waitFor(120_000) { RkApp.store().purchases().isNotEmpty() }
+        shot("t8h_after_purchase"); dumpLog("t8h")
+        assertTrue("bought (${p("B0TEST0001").status}; ${eng.listLadder.text()})", ok)
+        val took = RkApp.store().purchases().first().at - t0
+        assertTrue("within the close watch - the list is asked every few seconds after an alert, not at the next 60-s turn (took $took ms)", took < 45_000)
+        assertEquals("one order", 1, site.places)
+        assertTrue("the page with Amazon as the seller was opened", site.requests.any { it.contains("/dp/B0TEST0001?m=ATVPDKIKX0DER") })
+        assertTrue("Activity says where it was seen", RkApp.store().log().any { it.contains("Amazon's offers list shows Amazon at \$99.99") })
+        val tx = eng.lightText()
+        assertTrue("the report has the times of this checkout, and that no PC took part: $tx", tx.contains("BOUGHT") && tx.contains("no PC was heard - this phone alone") && tx.contains("Amazon's offers list:"))
+        assertTrue("never linked to a PC in this test", !DeskLink.get().linked())
     }
 
     @Test fun t8f_purchaseLimit_isKeptForTheSeller() {

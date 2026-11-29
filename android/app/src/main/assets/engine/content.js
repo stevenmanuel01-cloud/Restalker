@@ -981,7 +981,8 @@ chrome.runtime.onMessage.addListener((m,_s,r)=>{if(m&&m.type==='RK_FETCH')return
    if(!pageHasProduct(p))return r({ok:true,eligible:false,reason:'product identity changed'});
    {const why=rkShapeProblem(p,productPageTitle());if(why)return r({ok:true,eligible:false,reason:'not the product of the table row: '+why});}
    const price=productPrice(p),entry=purchaseEntry(),pre=preorderEvidence();
-   if(Number.isFinite(price)&&price>Number(p.cap)+.001)return r({ok:true,eligible:false,price,reason:'price above cap'});
+   // (v161 / app 1.1.9: with "is the buy box complete" - over the cap is then final while the page is still arriving, and a look can end)
+   if(Number.isFinite(price)&&price>Number(p.cap)+.001)return r({ok:true,eligible:false,price,ready:document.readyState,box:rkBoxClosed(entry?.control),reason:'price above cap'});
    const eligible=(Number.isFinite(price)&&price<=Number(p.cap)+.001&&(!!entry||!!pre))||(price===null&&(entry?.kind==='preorder'||!!pre));
    const ready=document.readyState,box=rkBoxClosed(entry?.control);
    // v155: an answer given while the page is still arriving counts only once the buy box is complete (see rkBoxClosed)

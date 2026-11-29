@@ -51,6 +51,13 @@ object TrackerMatch {
         return best.take(3)
     }
 
+    /** 1.1.9 (trackers are on by default): a notification of an app you did not NAME as a tracker counts only when it reads like a
+     *  restock alert - it says so ("in stock", "restock", "available now", "add to cart" ...) or carries an Amazon product address.
+     *  A friend's message that only mentions a product's name does not. */
+    private val ALERT = Regex("\\b(in[ -]?stock|re-?stock(ed|ing|s)?|available now|now available|back in|add to cart|buy now|drop(ped)? live|live now|is live)\\b|" +
+        "amazon\\.[a-z.]{2,6}/(?:[^\\s/?#]+/)?(?:dp|gp/product|gp/aw/d|gp/offer-listing)/|\\ba\\.co/", RegexOption.IGNORE_CASE)
+    fun looksLikeAlert(text: String): Boolean = ALERT.containsMatchIn(text.take(4000))
+
     /** The tracker's name as it is shared: letters, digits and a few signs only; never anything of the alert's text. */
     fun cleanName(label: String): String = label.replace(Regex("[^A-Za-z0-9 ._+&'-]"), "").trim().take(40)
 }

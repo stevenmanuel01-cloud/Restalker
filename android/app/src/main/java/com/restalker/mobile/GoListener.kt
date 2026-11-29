@@ -3,6 +3,7 @@ package com.restalker.mobile
 import com.restalker.mobile.core.Engine
 import com.restalker.mobile.core.LinkCrypto
 import com.restalker.mobile.core.MiniJson
+import com.restalker.mobile.core.asDouble
 import com.restalker.mobile.core.asList
 import com.restalker.mobile.core.asMap
 import com.restalker.mobile.core.asStr
@@ -78,7 +79,8 @@ object GoListener {
                         if (m["event"].asStr() != "message") continue
                         val text = m["message"].asStr()
                         val o = MiniJson.obj(LinkCrypto.unseal(sec, text) ?: continue) ?: continue
-                        if (o["r"].asStr() != "desktop") continue
+                        val r = o["r"].asStr()
+                        if (r != "desktop" && !(r == "phone" && o["d"].asStr() != dev && o.containsKey("go"))) continue    // (1.1.9: another phone of yours)
                         if (!DeskLink.get().fresh(text)) continue          // (1.0.6: the same signal also comes with the relay's round - once)
                         take(o)
                         if (!wanted()) break
@@ -99,6 +101,11 @@ object GoListener {
             val a = g["a"].asStr() ?: return@let
             if (!Regex("[A-Z0-9]{10}").matches(a)) return@let
             heard++
+            if (o["r"].asStr() == "phone") {
+                // 1.1.9: another phone / tablet of yours saw it for sale (its own look, or a tracker app it heard) - this one looks too
+                try { WatchService.instance?.engine?.send(Engine.Cmd.Tracker(a, "Your other device", g["pr"].asDouble())) } catch (e: Exception) { }
+                return@let
+            }
             try { WatchService.instance?.engine?.send(Engine.Cmd.Go(a)) } catch (e: Exception) { }      // (the engine may not be made yet)
         }
         // 1.0.6 (owner: "the app can handle notifications"): the PC's own message (a purchase, something that needs you) - shown here

@@ -160,6 +160,24 @@ class Notifier(private val ctx: Context) : Alerts {
             try { NotificationManagerCompat.from(ctx).notify(idFor("b", p.id), b.build()) } catch (e: SecurityException) { }
         }
 
+        /** 1.1.9: watching was stopped on this phone - a notice that stays until it is started again (it can be swiped away). */
+        fun watchingOff(ctx: Context) {
+            val b = NotificationCompat.Builder(ctx, CH_NEED).setSmallIcon(R.drawable.ic_note).setContentTitle("Restalker is NOT watching")
+                .setContentText("This phone watches nothing and buys nothing until you start it again.")
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Watching was stopped on this phone. It watches nothing and buys nothing until you start it again."))
+                .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setOnlyAlertOnce(true).setContentIntent(openMain(ctx))
+                .addAction(0, "Start watching", ActionReceiver.pending(ctx, ActionReceiver.WATCH_ON, "w"))
+            try { NotificationManagerCompat.from(ctx).notify(idFor("w", "off"), b.build()) } catch (e: SecurityException) { }
+        }
+        fun watchingOffGone(ctx: Context) { try { NotificationManagerCompat.from(ctx).cancel(idFor("w", "off")) } catch (e: Exception) { } }
+
+        /** 1.1.9: the linked PC has not been heard / is back (core PcSilence). */
+        fun pcSilent(ctx: Context, title: String, text: String) {
+            val b = NotificationCompat.Builder(ctx, CH_NEED).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(openMain(ctx))
+            try { NotificationManagerCompat.from(ctx).notify(idFor("pc", "silent"), b.build()) } catch (e: SecurityException) { }
+        }
+
         /** 1.1.8: a notice from Restalker to every device (Relay.takeNotice). */
         fun notice(ctx: Context, id: Long, title: String, text: String) {
             val b = NotificationCompat.Builder(ctx, CH_NEED).setSmallIcon(R.drawable.ic_note).setContentTitle("Restalker: $title").setContentText(text)

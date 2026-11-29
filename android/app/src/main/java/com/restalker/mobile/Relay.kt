@@ -355,9 +355,11 @@ object Relay {
     }
 
     /** 1.1.8: a tracker app the user chose alerted for a watched product - which tracker, which product (nothing else; Trackers.heard). */
-    fun tracker(asin: String, name: String) {
+    fun tracker(asin: String, name: String, price: Double? = null) {
         if (!enabled) return
-        Thread({ try { call("POST", "/v1/tracker", mapOf("c" to device(), "a" to asin, "src" to name)) } catch (e: Exception) { } }, "relay-tracker").start()
+        val body = linkedMapOf<String, Any?>("c" to device(), "a" to asin, "src" to name)
+        if (price != null) body["p"] = price                              // (1.1.9: the relay hands it on - not when it is a reseller's price)
+        Thread({ try { call("POST", "/v1/tracker", body) } catch (e: Exception) { } }, "relay-tracker").start()
     }
 
     /** 1.1.8 (owner, 2026-11-25: "the ability to push system wide notifications to all users"): a notice from Restalker to every device

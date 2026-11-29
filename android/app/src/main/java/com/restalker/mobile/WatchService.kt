@@ -41,6 +41,8 @@ class WatchService : Service() {
             buyerMode = { if (DeskLink.get().linked()) RkApp.store().settings().buyMode else "solo" },     // (not linked: this phone buys)
             pcVerdict = { a -> GoListener.verdict(a) }, failover = { RkApp.store().settings().failover }, pcHanded = { DeskLink.get().pcHanded() },
             onSighting = { a, pr -> CrowdNet.share(a, pr) },                    // 2.6: the Restalker crowd hears this phone's sightings
+            turn = { DeskLink.get().turnPlace() },                              // 1.1.9: your own phones take turns
+            onOwn = { a, pr -> ownGo(a, pr) },                                  // 1.1.9: your own linked devices hear it at once
             master = { DeskLink.master() }, boughtOf = { p -> DeskLink.boughtOf(p) },
             rxBytes = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) },      // 2.14: Data by activity (diagnostics)
             // 2.15: the race to checkout between your devices (the shared lock on the relay; only when every linked device knows it)
@@ -68,6 +70,7 @@ class WatchService : Service() {
                 GoListener.check()                          // 2.2: the fast channel with the PC (Who buys: phone / both)
                 Updater.tick(this@WatchService)            // 1.7: the app updates itself (checks every 3 hours)
                 CrowdNet.tick()                             // 2.6: the Restalker crowd (read every 2 minutes while watching)
+                pcSilenceCheck()                            // 1.1.9: the linked PC went silent / is back - said once
                 Relay.wsCheck()                             // 1.1.2: the relay's held-open connection (lines are pushed, not asked for)
                 Relay.heartbeat()                           // 2.15: "active now" (every 15 minutes)
                 hoursCheck()                                // 1.0.4: the watch hours began / ended
@@ -121,6 +124,22 @@ class WatchService : Service() {
     /** 2.0 (owner: "The app does seem to use the battery fairly quickly"): while the PC (or another phone) buys, this phone looks only
      *  every 30 minutes - then the phone may sleep between looks (no wake lock) and the notice has no icon. When this phone is the buyer:
      *  the wake lock (looks every minute or so even with the screen off). */
+    /** 1.1.9: the linked PC went silent without a goodbye / is heard again - said once (a notification and a line in Activity). */
+    private fun pcSilenceCheck() {
+        try {
+            val s = RkApp.store()
+            val (linked, at, bye) = DeskLink.get().pcHeard()
+            val told = s.readFile("pc_silent_told.txt")?.trim()?.toLongOrNull() ?: 0L
+            val now = System.currentTimeMillis()
+            val (what, told2) = com.restalker.mobile.core.PcSilence.decide(linked, at, bye, told, now)
+            if (told2 != told) s.writeFile("pc_silent_told.txt", told2.toString())
+            when (what) {
+                "silent" -> { val w = com.restalker.mobile.core.PcSilence.words(now - (at ?: now)); s.log(w); Notifier.pcSilent(this, "Your PC is not being heard", w) }
+                "back" -> { s.log("Your PC's Restalker is back (it is heard again)."); Notifier.pcSilent(this, "Your PC is back", "Your PC's Restalker is heard again.") }
+            }
+        } catch (e: Exception) { }
+    }
+
     fun standbyCheck() {
         val sb = try { standsBy() } catch (e: Exception) { false }
         // 1.0.4: outside the watch hours the phone may sleep too (no looks until they begin); the 15-minute alarm wakes it to begin on time
@@ -177,6 +196,18 @@ class WatchService : Service() {
 
     companion object {
         @Volatile var instance: WatchService? = null
+
+        /** 1.1.9: your own linked devices (the PC, your other phones) hear at once that a product is for sale - on the sealed line
+         *  between them, in the background (it never makes a look wait). Not linked: nothing is sent. */
+        fun ownGo(asin: String, price: Double?) {
+            try {
+                val link = DeskLink.get()
+                if (!link.linked()) return
+                val go = linkedMapOf<String, Any?>("a" to asin)
+                if (price != null) go["pr"] = price
+                Thread({ try { link.postGo(linkedMapOf<String, Any?>("go" to go)) } catch (e: Exception) { } }, "own-go").start()
+            } catch (e: Exception) { }
+        }
 
         /** "wifi", "mobile", or null (no internet). */
         fun netKind(ctx: Context): String? {

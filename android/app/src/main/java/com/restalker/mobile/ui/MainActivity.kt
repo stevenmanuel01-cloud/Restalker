@@ -200,8 +200,9 @@ class MainActivity : ComponentActivity() {
     private fun setWatching(on: Boolean) {
         val store = RkApp.store()
         store.setSettings { it.copy(watching = on) }
-        store.log("Watching switched ${if (on) "ON" else "OFF"}.")
+        store.log(if (on) "Watching started on this phone." else "Watching STOPPED on this phone (the Stop watching button) - nothing is watched or bought here until it is started again.")
         try { if (on) WatchService.start(this) else WatchService.stop(this) } catch (e: Exception) { store.log("! Could not start watching: ${e.message}") }
+        try { if (on) Notifier.watchingOffGone(this) else Notifier.watchingOff(this) } catch (e: Exception) { }
         Thread { try { DeskLink.get().touched() } catch (e: Exception) { } }.start()     // (2.0: the other phones / tablets learn whether this one may buy)
     }
 
@@ -220,6 +221,8 @@ class MainActivity : ComponentActivity() {
         var openId by remember { mutableStateOf<String?>(null) }
         var editing by remember { mutableStateOf<Product?>(null) }
         var confirmReal by remember { mutableStateOf(false) }
+        // 1.1.9 (the owner's report, 2026-11-28: one tap on "Stop watching" on a Wednesday - and nothing was watched or bought on this
+        // phone for 57 hours, with nothing to say so): stopping is asked once more; while it is off a notice says so (Notifier.watchingOff)
         if (shared.value != null && !adding) adding = true
         val open = openId?.let { id -> products.firstOrNull { it.id == id } }
         BackHandler(enabled = open != null) { openId = null }
@@ -285,6 +288,10 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Desktop link") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
                 confirmButton = { TextButton(onClick = { linkMsg.value = null }) { Text("OK") } })
         }
+        if (confirmStop.value) AlertDialog(onDismissRequest = { confirmStop.value = false }, title = { Text("Stop watching?") },
+            text = { Text("While it is stopped this phone watches nothing and buys nothing. It stays stopped until you start it again.") },
+            confirmButton = { Button(colors = Look.btn(), onClick = { confirmStop.value = false; setWatching(false) }, modifier = Modifier.testTag("watching-stop-yes")) { Text("Stop watching") } },
+            dismissButton = { TextButton(onClick = { confirmStop.value = false }, modifier = Modifier.testTag("watching-stop-no")) { Text("Keep watching") } })
         if (confirmReal) AlertDialog(onDismissRequest = { confirmReal = false }, title = { Text("Make real purchases?") },
             text = { Text("Products set to Buy are then really ordered on Amazon when they are in stock at or under their cap. Practice (off) stops every checkout right before \"Place your order\".") },
             confirmButton = { Button(colors = Look.btn(), onClick = {
@@ -520,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                 // program works should be located on the settings tab"): the line about what it is doing right now, the
                                 // linked-desktop line and the explanation moved to Settings > "Amazon, buying and this phone"
                             }
-                            Button(onClick = { setWatching(!st.watching) },
+                            Button(onClick = { if (st.watching) confirmStop.value = true else setWatching(true) },
                                 colors = if (st.watching) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Look.Ink) else Look.btn(),
                                 contentPadding = PaddingValues(horizontal = 14.dp),
                                 modifier = Modifier.padding(start = 8.dp).heightIn(min = 44.dp).semantics { stateDescription = if (st.watching) "on" else "off" }.testTag("watching")) {
@@ -635,6 +642,8 @@ class MainActivity : ComponentActivity() {
     }
 
     // the folded groups (kept in the app's folder, so they stay folded)
+    /** 1.1.9: "Stop watching?" is open (the Watch tab's button asks once more). */
+    private val confirmStop = mutableStateOf(false)
     private val folded = mutableStateListOf<String>().apply {
         try { MiniJson.read(RkApp.store().readFile("folded.json") ?: "[]").let { (it as? List<*>)?.mapNotNull { x -> x as? String }?.let { l -> addAll(l) } } } catch (e: Exception) { }
     }
@@ -708,18 +717,22 @@ class MainActivity : ComponentActivity() {
     fun SetupCard(products: List<Product>, r: Int, onAdd: () -> Unit, onSettings: () -> Unit) {
         val notes = remember(r) { notesOk() }; val signed = remember(r) { signedIn() }; val batt = remember(r) { battOk() }
         val practiced = products.any { it.practiceOkAt > 0 } || DeskLink.get().linked()
-        if (notes && signed && batt && products.isNotEmpty() && practiced) return
+        // 1.1.9 (owner, 2026-11-28: every tracker on by default - "it could be a popup window on the app when it first starts up ...
+        // this also might be included in the getting started options to help prompt the user"): one switch of Android's, asked for
+        // here; "Not now" puts it away (it stays in Settings, Trackers on this phone)
+        val trk = remember(r) { com.restalker.mobile.Trackers.allowed(this) || com.restalker.mobile.Trackers.skipped() }
+        if (notes && signed && batt && products.isNotEmpty() && practiced && trk) return
         // 1.1.3 (owner, 2026-11-24: "should be a collapsible menu so that the user can minimize it if they dont intend to complete one of
         // the steps" and "a very brief set of instructions ... then point them to the settings menu or provide a link to a more detailed
         // explanation of setup and troubleshooting"): the card folds to one line (and stays folded), each open step says in a few words
         // what it is for, and the guide is one tap away
         var folded by remember { mutableStateOf(RkApp.store().settings().setupFolded) }
-        val done = listOf(notes, signed, batt, products.isNotEmpty(), practiced).count { it }
+        val done = listOf(notes, signed, batt, products.isNotEmpty(), practiced, trk).count { it }
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Color.White, Look.card).padding(16.dp).testTag("setup")) {
             Row(Modifier.fillMaxWidth().clickable { folded = !folded; RkApp.store().setSettings { it.copy(setupFolded = folded) } }.heightIn(min = 32.dp).testTag("setup-fold"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Getting started", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("$done of 5 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
+                Text("$done of 6 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
                 Icon(if (folded) Icons.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, contentDescription = if (folded) "Show the steps" else "Hide the steps",
                     tint = Look.Ink, modifier = Modifier.size(22.dp))
             }
@@ -731,6 +744,11 @@ class MainActivity : ComponentActivity() {
             Step(batt, "Let it keep running in the background (battery)", "Allow", "So it keeps watching with the screen off.") { openBattery() }
             Step(products.isNotEmpty(), "Add a product, or link the desktop", "Add", "Pick from the list or paste an Amazon link. Then set Watch, and Buy with the most you'll pay.") { onAdd() }
             Step(practiced, "Run one Practice checkout", "Settings", "A trial run that buys nothing: Settings, then \"Amazon, buying and this phone\".") { onSettings() }
+            Step(trk, "Let Restalker hear your other restock apps", "Allow", "TrackaLacker, Discord, any tracker on this phone: when one alerts for a product you watch, this phone looks at once. " +
+                "Switch Restalker on in the list that opens. Nothing of an alert is kept.") {
+                try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { onSettings() } }
+            if (!trk) TextButton(onClick = { com.restalker.mobile.Trackers.skip() }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-trackers-skip")) {
+                Text("Not now (other apps' alerts are not heard)", color = Look.Muted, fontSize = 12.sp) }
             TextButton(onClick = { openOutside(GUIDE_URL) }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-guide")) {
                 Text("Setup guide and troubleshooting", color = Look.Navy, fontSize = 13.sp) }
             if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted, modifier = Modifier.testTag("battery-how"))
