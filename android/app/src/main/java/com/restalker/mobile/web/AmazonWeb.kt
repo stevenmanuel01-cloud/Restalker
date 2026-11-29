@@ -227,6 +227,51 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
         if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
         wake()
+        if (baseNav != nav || !baseReady(150)) {
+            onMain {
+                try { web.stopLoading() } catch (e: Exception) { }
+                nav++; baseNav = nav; loadDone = CountDownLatch(1); commitDone = CountDownLatch(1)
+                web.loadDataWithBaseURL("https://www.amazon.com/", "<!doctype html><html><head><meta charset=\"utf-8\"><script>window.__rkBase='$token'</script></head><body></body></html>", "text/html", "utf-8", null)
+            }
+            // (the empty document must really be the one that is open before anything is asked from it: the page before it - the
+            // blank page of the rest - may still be finishing, and a question put into THAT page is lost when it is replaced. Seen
+            // on the test phones with Android 13-16: the list was asked for and the answer never came back.)
+            if (!baseReady(4_000)) return mapOf("err" to "the empty page for the question did not open")
+        }
+        val id = token.take(6) + System.nanoTime().toString(36)
+            val ref = AtomicReference<Map<String, Any?>?>(null); val l = CountDownLatch(1)
+            pending[id] = ref; latches[id] = l
+            val js = "(function(){var P=window.RkHost,f=window['__rk_$token'];if(!P)return 'nohost';" +
+                "if(!f){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
+                "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
+            onMain { web.evaluateJavascript(js, null) }
+            val left = until - System.currentTimeMillis()
+            l.await(minOf(left.coerceAtLeast(1), 6_000), TimeUnit.MILLISECONDS)
+            pending.remove(id); latches.remove(id)
+            val v = ref.get()
+            if (v != null && v !== NONE) return v
+            if (v === NONE && !injectedAgain && (lastFinished.isNotEmpty() || committedNav == nav)) {      // the page is there but has no part: put it in again
+                injectedAgain = true
+                onMain { if (allowed(Uri.parse(web.url ?: ""))) web.evaluateJavascript(script, null) }
+            }
+            Thread.sleep(150)
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------------ 1.1.9: the light look (core/ListLook.kt)
+    override fun canPeek(): Boolean = available
+    private val peekJs: String by lazy { appCtx.assets.open("engine/rk_peek.js").bufferedReader().use { it.readText() } }
+    private val peekKey = "__rkPeek_$token"
+    /** The empty document of Amazon's own address the list is asked from is the one open right now (nothing was opened since). */
+    @Volatile private var baseNav = -1
+
+    /** Asks Amazon for one small answer (its list of all offers of a product) without opening a page: from an EMPTY document that
+     *  only carries Amazon's address - nothing of Amazon's is loaded for it, no picture, no script. The answer is read as text by
+     *  assets/engine/rk_peek.js. -> its result (ListLook.read), null when this phone's browser cannot do it. */
+    override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
+        if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
+        wake()
         if (baseNav != nav) {
             val l = CountDownLatch(1)
             onMain {
@@ -252,6 +297,20 @@ class AmazonWeb(private val appCtx: Context) : Page {
             return MiniJson.obj(text) ?: mapOf("err" to "the answer could not be read")
         }
         return mapOf("err" to "no answer in time", "ms" to timeoutMs)
+    }
+
+    /** The document that is open is the light look's empty one (its own mark is there, and it carries Amazon's address). */
+    private fun baseReady(waitMs: Long): Boolean {
+        val until = System.currentTimeMillis() + waitMs
+        val ask = "(window.__rkBase==='$token'&&self.origin==='https://www.amazon.com'&&document.readyState!=='loading')?'yes':'no'"
+        while (true) {
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript(ask) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(2, TimeUnit.SECONDS)
+            if (ref.get()?.contains("yes") == true) return true
+            if (System.currentTimeMillis() >= until) return false
+            Thread.sleep(40)
+        }
     }
 
     override fun images(on: Boolean) { lean = !on; onMain { web.settings.blockNetworkImage = !on } }

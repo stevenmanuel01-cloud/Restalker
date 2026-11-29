@@ -1393,6 +1393,9 @@ class ScreenTests {
             compose.onNodeWithTag("setup-fold", useUnmergedTree = true).performClick()
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("setup-how", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(false, s.settings().setupFolded)
+            // (1.1.9: the card has a sixth step and is taller - folded again here, so the product rows below are on the screen of every test phone)
+            compose.onNodeWithTag("setup-fold", useUnmergedTree = true).performClick()
+            compose.waitUntil(3_000) { compose.onAllNodesWithTag("setup-how", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
             // one group of three products, none watched; one has a cap (a year no other test uses: a group an earlier test folded stays folded)
             s.add(prod("B0TEST4901", "Alpha Collector Booster Box", "2031", "Alpha", price = 100.0).copy(watch = false, cap = 120.0))
             s.add(prod("B0TEST4902", "Alpha Bundle", "2031", "Alpha", price = 50.0).copy(watch = false, cap = 0.0))
