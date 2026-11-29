@@ -239,49 +239,6 @@ class AmazonWeb(private val appCtx: Context) : Page {
             if (!baseReady(4_000)) return mapOf("err" to "the empty page for the question did not open")
         }
         val id = token.take(6) + System.nanoTime().toString(36)
-            val ref = AtomicReference<Map<String, Any?>?>(null); val l = CountDownLatch(1)
-            pending[id] = ref; latches[id] = l
-            val js = "(function(){var P=window.RkHost,f=window['__rk_$token'];if(!P)return 'nohost';" +
-                "if(!f){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
-                "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
-            onMain { web.evaluateJavascript(js, null) }
-            val left = until - System.currentTimeMillis()
-            l.await(minOf(left.coerceAtLeast(1), 6_000), TimeUnit.MILLISECONDS)
-            pending.remove(id); latches.remove(id)
-            val v = ref.get()
-            if (v != null && v !== NONE) return v
-            if (v === NONE && !injectedAgain && (lastFinished.isNotEmpty() || committedNav == nav)) {      // the page is there but has no part: put it in again
-                injectedAgain = true
-                onMain { if (allowed(Uri.parse(web.url ?: ""))) web.evaluateJavascript(script, null) }
-            }
-            Thread.sleep(150)
-        }
-        return null
-    }
-
-    // ------------------------------------------------------------------ 1.1.9: the light look (core/ListLook.kt)
-    override fun canPeek(): Boolean = available
-    private val peekJs: String by lazy { appCtx.assets.open("engine/rk_peek.js").bufferedReader().use { it.readText() } }
-    private val peekKey = "__rkPeek_$token"
-    /** The empty document of Amazon's own address the list is asked from is the one open right now (nothing was opened since). */
-    @Volatile private var baseNav = -1
-
-    /** Asks Amazon for one small answer (its list of all offers of a product) without opening a page: from an EMPTY document that
-     *  only carries Amazon's address - nothing of Amazon's is loaded for it, no picture, no script. The answer is read as text by
-     *  assets/engine/rk_peek.js. -> its result (ListLook.read), null when this phone's browser cannot do it. */
-    override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
-        if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
-        wake()
-        if (baseNav != nav) {
-            val l = CountDownLatch(1)
-            onMain {
-                try { web.stopLoading() } catch (e: Exception) { }
-                nav++; baseNav = nav; loadDone = l; commitDone = CountDownLatch(1)
-                web.loadDataWithBaseURL("https://www.amazon.com/", "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>", "text/html", "utf-8", null)
-            }
-            l.await(4_000, TimeUnit.MILLISECONDS)
-        }
-        val id = token.take(6) + System.nanoTime().toString(36)
         val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString())
         onMain { web.evaluateJavascript(js, null) }
         val ask = "(function(){var s=window['$peekKey'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
