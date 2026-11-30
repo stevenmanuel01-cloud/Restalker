@@ -44,7 +44,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers(); self.wfile.write(html.encode())
 class TS(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
 srv = TS(("127.0.0.1", 0), H)
-cx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); cx.load_cert_chain("/home/claude/pctests/engine/cert/cert.pem", "/home/claude/pctests/engine/cert/key.pem")
+cx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); _CERT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cert"); cx.load_cert_chain(os.path.join(_CERT, "cert.pem"), os.path.join(_CERT, "key.pem"))     # (a self-signed test certificate, made by whoever runs the tests; not in the repository)
 srv.socket = cx.wrap_socket(srv.socket, server_side=True); PORT = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 os.environ["RK_BUYER_EXE"] = "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"

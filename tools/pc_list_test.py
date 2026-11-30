@@ -27,7 +27,7 @@ sweep._HELPERS.update({("amazon", "a"): {"running": True}, ("amazon", "b"): {"ru
 watch = {"on": True}
 sweep._engine_watches = lambda t: watch["on"]
 pins = []
-amazon_buy.pin = lambda asin, secs=150.0: (pins.append((asin, secs)), True)[1]
+amazon_buy.pin = lambda asin, secs=150.0, by="sweeper": (pins.append((asin, secs)), True)[1]     # (v164: 'by' - who asked for it)
 page = {"status": "OUT_OF_STOCK", "price": 699.0}
 amazon_buy.STATUS = lambda tid: dict(page)
 class Pace:
@@ -57,7 +57,11 @@ say("2 a list with resellers only is no sighting", not puts and sweep.list_in("a
 answers["aod"] = aod(offer("NNU Store", 699.00, True), offer("Amazon.com", 455.88))
 t0 = time.time(); sweep._aod_round(st, H)
 say("3a Amazon's own offer under the cap in the list IS a sighting: it goes in like a page reading", puts == [("amazon_hobbit", "IN_STOCK", 455.88, "Amazon offers list")], puts)
-say("3b the seller page was read at that moment; it showed nothing buyable: the buying browser is NOT sent there", any("m=ATVPDKIKX0DER" in u for u in fetched) and not pins, [u[-40:] for u in fetched[-2:]])
+# (v164: the buying browser is sent to the seller page AT ONCE for a few seconds, before that page is read - see pc_v164_test 8a; only the
+#  long stay still depends on what the seller page shows)
+LP = getattr(sweep, "LIST_PIN_FOR", None)
+say("3b the seller page was read at that moment; it showed nothing buyable: no LONG stay there (v164: only the short one at the sighting)",
+    any("m=ATVPDKIKX0DER" in u for u in fetched) and pins == ([("B0GXC89N66", LP)] if LP else []), pins)
 say("3c while the list shows it, the page's 'sold out' is held (list_in gives the list's price)", sweep.list_in("amazon_hobbit") == 455.88)
 # 4. its list is kept fresh: it is the next list read, ahead of the others, once 12 s are over
 st["each_n"] = 3
@@ -67,7 +71,7 @@ say("4b 12 s later its list is read again even in a page round", (sweep._aod_due
 # 5. the seller page shows it now (20 s later): the buying browser is sent there
 sweep.AOD["pin_at"]["amazon_hobbit"] -= 21; answers["pin"] = PAGE_IN
 sweep._aod_round(st, H)
-say("5 the seller page shows Amazon's offer buyable under the cap: the buying browser is sent to that page", pins == [("B0GXC89N66", sweep.PIN_FOR)], pins)
+say("5 the seller page shows Amazon's offer buyable under the cap: the buying browser is sent to that page", pins[-1:] == [("B0GXC89N66", sweep.PIN_FOR)], pins)
 # 6. a product the buying browser does not watch: sighting yes, no seller-page read
 n_f = len(fetched); watch["on"] = False; sweep.AOD["pin_at"].clear(); pins.clear()
 sweep._aod_round(st, H)

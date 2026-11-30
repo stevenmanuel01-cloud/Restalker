@@ -18,7 +18,8 @@ def svg_of(path, size=None):
     s=f' width="{size}" height="{size}"' if size else ''
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}"{s}>{body}</svg>'
 if __name__=='__main__':
-    D='/home/claude/restalker/android/app/src/main/res/drawable/'
+    import os
+    D=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','android','app','src','main','res','drawable','')
     open('icon.svg','w').write(svg_of(D+'ic_launcher.xml'))
     open('icon.html','w').write('<html><body style="margin:0">'+svg_of(D+'ic_launcher.xml',512)+'</body></html>')
     logo=svg_of(D+'ic_launcher.xml',300)

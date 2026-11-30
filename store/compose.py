@@ -1,6 +1,7 @@
 from PIL import Image, ImageDraw, ImageFont
 import sys
-S='/home/claude/kit/shots/'; O='/home/claude/kit/store/'
+import os
+S=os.environ.get('RK_SHOTS','shots/'); O=os.environ.get('RK_STORE_OUT','play/')     # (where the screen pictures are / where the store pictures go)
 B='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'; R='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 items=[('store_1_watch.png','Back in stock?','You hear it first.'),
        ('store_3_product.png','Set your price.','Alerts only at or under your cap.'),

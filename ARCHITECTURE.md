@@ -66,6 +66,11 @@ The light look switches itself off for 10 min (doubling to 2 h) after 6 unreadab
 Store sweepers (one light reader per store) -> a sighting -> the buying browser looks itself -> buys.
 After a tracker alert / crowd / phone report: close watch, every second look at the page with Amazon as the seller.
 Amazon's own offer in the offers list at or under the cap is a sighting (it shows there before the product page does).
+Since v164 every Amazon reader (the reader browser and the five other browsers) reads an offers list in 3 of 4 of its rounds, each with
+its own switch; no request is added. A list sighting goes out at once; the buying browser is sent to the page with Amazon as the seller
+for a few seconds, and - when the list carried the offer's own number - some of the other browsers open Amazon's own Buy Now checkout
+for exactly that offer (no cart) while the rest go by the product page. A robot check at a checkout is shown in that browser's window
+and told once with the Remote Desktop button; it is never answered by the program.
 
 ## Buying
 
