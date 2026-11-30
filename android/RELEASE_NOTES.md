@@ -1,3 +1,18 @@
+# Restalker Mobile 1.1.10 (2026-11-29)
+- When your PC stops, the phones take over at once. Until now a phone took the PC for running until nothing had been heard of it for
+  45 minutes. The relay now tells your own devices the moment the PC's program closes, crashes, or Windows shuts down or restarts;
+  if it has not come back 90 seconds later (it tries again after 5, 10, 20 and 40 seconds when its line merely dropped) the phones
+  watch at full pace and buy (as far as you allowed them to). When the PC is back they step back by themselves. A PC whose power or
+  internet is cut is noticed more slowly; the old 45-minute rule still stands behind all of it.
+- The "PC is not being heard" message no longer cries wolf. In 1.1.9 it had its own 30-minute clock and listened to only one of the
+  PC's signs of life, so it fired whenever that one was a moment late. It now goes by the same answer as the rest of the app, and
+  tells you only when the phones have really taken over for 15 minutes - and once when the PC is back.
+- Far fewer whole-page looks while the PC is watching. The check-up look at a product's whole page is now every 10th look of that
+  product (it went by the clock, which made every second look a whole page at the slow pace: 130 of 151 MB on one phone).
+- The report says where the time goes: every look from start to finish and each part of it, with the screen on and off; what the
+  app's own watching spends its time on; every change of the PC's connection; and the phone itself in numbers (memory, processor
+  cores, Android's standing of the app). Nothing about any other app is looked at.
+
 # Restalker Mobile 1.1.9 (2026-11-28)
 - Much quicker, much lighter looks. Until now every look opened a product's whole Amazon page: about 15 seconds and 600 KB each, one
   after the other, so a product was really seen only every few minutes. Now a look asks Amazon for its list of all offers of the

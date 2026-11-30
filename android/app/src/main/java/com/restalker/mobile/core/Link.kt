@@ -123,6 +123,7 @@ class Link(private val store: Store, private val net: LinkNet,
         const val FILE = "link.json"
         const val BEAT = 60 * 60.0            // the phone posts at least every hour (its products; the desktop needs no faster sign)
         const val DESK_SILENT = 45 * 60.0     // the desktop not heard for this long -> the phone buys
+        const val PC_OFF_GRACE_S = 90.0       // 1.1.10: the relay said the PC's line closed, and it did not come back in this time -> the phone buys
         const val PC_WATCHING = 25 * 60.0     // 1.0.9: the PC heard this lately (post or relay beat) = it is watching now
         const val INLINE_MAX = 3500
         const val TOMB_KEEP = 60 * 86400.0
@@ -207,6 +208,80 @@ class Link(private val store: Store, private val net: LinkNet,
         return n
     }
     private fun forgetPresence() { pres = emptyMap(); try { store.writeFile(PRES_FILE, "{}") } catch (e: Exception) { } }
+
+    // ---- 1.1.10: is a linked device's program CONNECTED right now (owner, 2026-11-29: "If the pc is off, why would the phones not be
+    // buying? ... The phones should know when the pc is off and immediately take over (assuming the user has authorized this)").
+    // What was: the PC was taken for off only when nothing had been heard of it for 45 minutes (its "I am here" comes every 15 to 30
+    // minutes, so absence proves nothing sooner). What already existed and was not used: every device holds a connection to the relay
+    // open, and the relay knows the moment one closes. The relay now says so to the device's own linked devices at once ("peer"), and
+    // tells who is connected whenever it is asked. A PC whose program stopped, crashed, was closed, or whose Windows shut down or
+    // restarted is known to be off within seconds; after PC_OFF_GRACE_S without it coming back (its program tries again after 5, 10,
+    // 20 and 40 seconds when its line merely dropped) the phones take over. Never from silence alone: only when the relay SAID the
+    // line closed while THIS phone's own line was up - if this phone is the one that is cut off it knows nothing and changes nothing.
+    // (A PC whose power or internet is cut does not close its line: the relay's host notices when its next word to it is not taken -
+    // minutes. Until then, and whenever the relay cannot say, the old rule holds: nothing heard for 45 minutes.)
+    private data class Line(val on: Boolean, val since: Double, val r: String)
+    @Volatile private var lines: Map<String, Line> = emptyMap()
+    @Volatile private var pcLineKnown: Boolean = try { store.readFile("pc_line.txt") != null } catch (e: Exception) { false }
+    private val lineLog = ArrayDeque<String>()
+    /** What the relay said about the others' lines is trusted until then: while this phone's own line is open and was heard on lately
+     *  (Relay calls linesAlive every few seconds), or for a short while after the relay answered a question. */
+    @Volatile private var linesFreshUntil = 0.0
+    fun linesAlive(forS: Double = 20.0) { val t = nowS() + forS; if (t > linesFreshUntil) linesFreshUntil = t }
+
+    private fun lineNote(text: String) = synchronized(lineLog) {
+        lineLog.addLast(java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date((nowS() * 1000).toLong())) + " " + text)
+        while (lineLog.size > 30) lineLog.removeFirst()
+    }
+
+    /** The relay's word about linked devices: each a map with "w" (who, sealed) and "on" (connected now). [event] = pushed the moment
+     *  it changed; otherwise the relay's answer to "who is here". An answer without "on" (an older relay) says nothing. */
+    fun takeLines(peers: List<Any?>, event: Boolean = false) {
+        val (code, dev) = ident ?: return
+        val (_, sec) = LinkCrypto.parse(code) ?: return
+        val now = nowS()
+        val out = HashMap(lines)
+        for (x in peers.take(40)) {
+            val m = x.asMap() ?: continue
+            if (!m.containsKey("on")) continue
+            val who = MiniJson.obj(LinkCrypto.unseal(sec, m["w"].asStr() ?: continue) ?: continue) ?: continue
+            val d = (who["d"].asStr() ?: continue).take(20)
+            if (d.isEmpty() || d == dev) continue
+            val on = truthy(m["on"]); val r = (who["r"].asStr() ?: "").take(10)
+            val old = out[d]
+            if (old == null || old.on != on) {
+                out[d] = Line(on, now, r)
+                if (r == "desktop") lineNote("the PC's program is " + (if (on) "connected" else "NOT connected") + (if (event) " (the relay said so the moment it changed)" else " (the relay's answer)"))
+            }
+            if (on && r == "desktop" && !pcLineKnown) { pcLineKnown = true; try { store.writeFile("pc_line.txt", "1") } catch (e: Exception) { } }
+        }
+        lines = out
+        linesAlive(if (event) 20.0 else 150.0)
+    }
+
+    /** This phone's own line to the relay dropped: what it knew about the others' lines is not true any more. */
+    fun linesUnknown() { if (lines.isNotEmpty()) { lines = emptyMap(); lineNote("this phone's own line to the relay dropped - who is connected is not known until it is back") } }
+
+    /** Since when (seconds) the PC's program is known to be not connected - 0 = connected, or not known. Counts only for a PC that
+     *  has been seen connected before (one that never holds a line open says nothing by not holding one). */
+    fun pcOffSinceS(): Double {
+        if (!pcLineKnown || nowS() > linesFreshUntil) return 0.0
+        val l = lines.values.filter { it.r == "desktop" }
+        if (l.isEmpty() || l.any { it.on }) return 0.0
+        return l.maxOf { it.since }
+    }
+
+    /** The PC is OFF: the relay said its program's line closed, and it has not come back for PC_OFF_GRACE_S. */
+    fun pcOffNow(): Boolean { val t = pcOffSinceS(); return t > 0 && nowS() - t >= PC_OFF_GRACE_S }
+
+    /** For the report: what is known about the PC's line, and the last changes. */
+    fun linesText(): String = "The PC's connection (1.1.10: the relay says the moment the PC's program stops - the phones take over ${PC_OFF_GRACE_S.toInt()} s later instead of after 45 min): " +
+        (when { !pcLineKnown -> "this PC has not been seen holding a line open yet - the 45-minute rule alone holds"
+            lines.values.none { it.r == "desktop" } || nowS() > linesFreshUntil -> "not known right now (the 45-minute rule holds)"
+            pcOffNow() -> "NOT connected for ${(nowS() - pcOffSinceS()).toLong() / 60} min - this phone has taken over"
+            pcOffSinceS() > 0 -> "just dropped - waiting ${PC_OFF_GRACE_S.toInt()} s for it to come back"
+            else -> "connected" }) +
+        synchronized(lineLog) { if (lineLog.isEmpty()) "" else "; the last changes:\n  " + lineLog.toList().takeLast(12).joinToString("\n  ") }
 
     /** The PC's newest sign of life in seconds: its last post on the link channel or its beat on the relay (0 = never). */
     private fun pcSeen(peer: Map<String, Any?>): Double =
@@ -630,7 +705,7 @@ class Link(private val store: Store, private val net: LinkNet,
         val sn = snap ?: return false
         if (!sn.first) return false
         val p = sn.second
-        return p["r"].asStr() == "desktop" && p["amz"].asBool() && !p["bye"].asBool() && nowS() - (p["at"].asDouble() ?: 0.0) < DESK_SILENT
+        return p["r"].asStr() == "desktop" && p["amz"].asBool() && !p["bye"].asBool() && nowS() - (p["at"].asDouble() ?: 0.0) < DESK_SILENT && !pcOffNow()
     }
 
     /** 2.0: another phone / tablet on this link is the buyer - one that may buy, heard within PHONE_ALIVE, not stopped, whose device id
@@ -698,7 +773,7 @@ class Link(private val store: Store, private val net: LinkNet,
         val sn = snap ?: return false
         if (!sn.first) return false
         val p = sn.second
-        return p["r"].asStr() == "desktop" && !p["amz"].asBool() && p["hand"].asBool() && !p["bye"].asBool() && nowS() - (p["at"].asDouble() ?: 0.0) < DESK_SILENT
+        return p["r"].asStr() == "desktop" && !p["amz"].asBool() && p["hand"].asBool() && !p["bye"].asBool() && nowS() - (p["at"].asDouble() ?: 0.0) < DESK_SILENT && !pcOffNow()
     }
 
     /** 2.3: every linked device for Settings - the PC, this device and the other phones / tablets: (id, kind, name, choice, takes over,
@@ -812,13 +887,19 @@ class Link(private val store: Store, private val net: LinkNet,
         Triple("$ch-go", sec, s.dev)
     }
 
-    /** 1.1.9: (linked, when the PC was last heard in ms or null, its last word was a goodbye) - for PcSilence. */
-    fun pcHeard(): Triple<Boolean, Long?, Boolean> {
-        val sn = snap ?: return Triple(false, null, false)
-        if (!sn.first) return Triple(false, null, false)
-        val at = sn.second["at"].asDouble()
-        return Triple(true, at?.let { (it * 1000).toLong() }, sn.second["bye"].asBool())
+    /** 1.1.10: (a PC is linked, since when the phones have taken over from it in ms - null = the PC is up, its last word was a goodbye,
+     *  true = the relay said its program stopped / false = nothing at all was heard of it) - for PcSilence. "Up" is the newest of every
+     *  sign of life there is (its posts, its heartbeat, its open line), the same answer the rest of the app goes by. */
+    fun pcDown(): PcDown {
+        val sn = snap ?: return PcDown(false, null, false, false)
+        if (!sn.first || sn.second["r"].asStr() != "desktop") return PcDown(false, null, false, false)
+        val bye = sn.second["bye"].asBool()
+        if (pcOffNow()) return PcDown(true, ((pcOffSinceS() + PC_OFF_GRACE_S) * 1000).toLong(), bye, true)
+        val seen = pcSeen(sn.second)
+        if (seen > 0 && nowS() - seen >= DESK_SILENT) return PcDown(true, ((seen + DESK_SILENT) * 1000).toLong(), bye, false)
+        return PcDown(true, null, bye, false)
     }
+    data class PcDown(val linked: Boolean, val since: Long?, val bye: Boolean, val lineClosed: Boolean)
 
     /** For the screen: (linked, a short line). */
     fun state(): Pair<Boolean, String> {
@@ -840,6 +921,8 @@ class Link(private val store: Store, private val net: LinkNet,
             // 1.0.4: the PC IS running (the relay heard it) - only its product updates are not arriving on the link channel
             behind >= 0 -> "Linked - the PC is running, but its product updates are not arriving (last ${Ago.words(behind * 1000)}). $mine$also"
             peer["bye"].asBool() -> "Linked - desktop stopped ($heard). $mine$also"
+            // 1.1.10: the relay said the PC's program stopped and it did not come back - this phone has taken over
+            pcOffNow() -> "Linked - the PC's Restalker is not running (its program stopped ${Ago.words(((nowS() - pcOffSinceS()) * 1000).toLong())}). $mine$also"
             nowS() - at >= DESK_SILENT -> "Linked - desktop silent since $heard. $mine$also"
             store.settings().buyMode == "phone" -> "Linked - the PC watches and signals this device within seconds (heard $heard). $mine$also"
             peer["hand"].asBool() && !peer["amz"].asBool() -> "Linked - the PC hands Amazon to another phone / tablet (heard $heard). " +

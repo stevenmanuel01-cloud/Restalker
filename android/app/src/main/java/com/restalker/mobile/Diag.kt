@@ -30,6 +30,17 @@ object Diag {
             sb.append("Battery now: ${pct ?: "?"}%${if (chg) " (charging)" else ""}; save battery when low: ${if (st.batterySave) "on" else "off"}; " +
                 "look pace now: ${(WatchService.instance?.engine?.paceMs ?: 0L) / 1000} s (1.1.0: at 50% or less every 5 min, at 25% or less every 15 min, not while charging)\n") }
         sb.append("Network: ${WatchService.netKind(ctx) ?: "none"}\n")
+        // 1.1.10: this device, in numbers (reports of many different phones are compared by these). Global facts of the phone only -
+        // never anything about another app
+        try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            val rt = Runtime.getRuntime()
+            val bucket = if (Build.VERSION.SDK_INT >= 28) try { (ctx.getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager).appStandbyBucket.toString() } catch (e: Exception) { "?" } else "-"
+            sb.append("This device: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}, ${rt.availableProcessors()} processor cores; memory ${mi.totalMem / 1_048_576} MB, free now ${mi.availMem / 1_048_576} MB" +
+                (if (mi.lowMemory) " (LOW)" else "") + "; the app itself uses ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB; now: ${WatchService.deviceState(ctx)}; " +
+                "Android's standing of this app (10 = in use ... 40 = rarely used, 45 = restricted): $bucket; a small-memory phone: ${am.isLowRamDevice}\n")
+        } catch (e: Exception) { sb.append("This device: ?\n") }
         val svc = WatchService.instance
         sb.append("Watching service: ${if (svc != null) "running (${svc.engine.busyWith}; ${svc.notifier.lastStatus})" else "not running"}\n")
         svc?.dataText()?.takeIf { it.isNotEmpty() }?.let { sb.append("$it\n") }
@@ -44,6 +55,7 @@ object Diag {
             " snoozed=${st.snoozeUntil > System.currentTimeMillis()} resting=${st.cooldownUntil > System.currentTimeMillis()} (streak ${st.cooldownStreak})" +
             " ordersRead=${if (st.ordersReadAt > 0) t.format(Date(st.ordersReadAt)) else "never"}\n")
         sb.append("Desktop link: ${DeskLink.get().state().second}; desktop buys now: ${DeskLink.get().desktopBuys()}; PC watching now (1.0.9: a Both-buy phone then looks every 10 min): ${DeskLink.get().pcWatchesNow()}; last round: ${DeskLink.lastResult.ifBlank { "-" }}\n")
+        sb.append(try { DeskLink.get().linesText() } catch (e: Exception) { "The PC's connection: ?" }).append("\n")
         sb.append(try { CrowdNet.status() } catch (e: Exception) { "Restalker crowd: ?" }).append("\n")
         sb.append("\nProducts (${s.products().size}):\n")
         for (p in s.products()) sb.append("- ${p.asin} cap \$${Engine.money(p.cap)} ${p.kind} watch=${p.watch} buy=${p.buy} qty=${p.qty} pic=${p.image.isNotBlank()} desk=${p.dSt} bought=${p.purchased} attempted=${p.attempted}" +

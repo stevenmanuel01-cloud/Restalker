@@ -314,8 +314,36 @@ class PhoneTests {
         assertTrue("the page with Amazon as the seller was opened", site.requests.any { it.contains("/dp/B0TEST0001?m=ATVPDKIKX0DER") })
         assertTrue("Activity says where it was seen", RkApp.store().log().any { it.contains("Amazon's offers list shows Amazon at \$99.99") })
         val tx = eng.lightText()
-        assertTrue("the report has the times of this checkout, and that no PC took part: $tx", tx.contains("BOUGHT") && tx.contains("no PC was heard - this phone alone") && tx.contains("Amazon's offers list:"))
+        assertTrue("the report has the times of this checkout, and that no PC took part: $tx", tx.contains("BOUGHT") && tx.contains("no PC was heard - this phone alone") && tx.contains("Amazon's offers list") && tx.contains("of it: Amazon's own answer") && tx.contains("What the app's watching spent its time on"))
         assertTrue("never linked to a PC in this test", !DeskLink.get().linked())
+    }
+
+    /** 1.1.10 (the owner's phone, 2026-11-29: after a reported Hobbit restock the phone looked 5 times in 4 minutes - it should be
+     *  about 30; both times the phone lay unused, its screen off). The same with the screen OFF here: a tracker alerts, and the list
+     *  must be asked every few seconds all the same. The times of every look are printed for the record. */
+    @Test fun t8i_screenOff_theCloseWatch_keepsItsPace() {
+        site.items["B0TEST0001"] = FakeAmazonSite.Item(true, 698.0, FakeAmazonSite.TITLE)
+        site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true))
+        start(false, true, Product(id = "a1", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
+        assertTrue("the first look is done", waitFor(60_000) { p("B0TEST0001").lastCheck > 0 })
+        val ui = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun sh(c: String) { try { ui.executeShellCommand(c).close() } catch (e: Exception) { } }
+        val eng = WatchService.instance!!.engine
+        try {
+            sh("input keyevent KEYCODE_SLEEP"); Thread.sleep(6_000)
+            val state = WatchService.deviceState(ctx)
+            fun asked() = site.requests.count { it.contains("/gp/product/ajax/aodAjaxMain/?asin=B0TEST0001") }
+            val n0 = asked()
+            eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
+            Thread.sleep(60_000)
+            val n = asked() - n0
+            println("=== t8i: device state '$state'; the list was asked $n times in 60 s with the screen off")
+            println("=== t8i: " + eng.lightText().lines().filter { it.contains("How long a look") || it.contains("spent its time") }.joinToString(" || "))
+            assertTrue("the screen is off ($state)", state.contains("screen off"))
+            assertTrue("a look every few seconds also with the screen off: asked $n times in 60 s (${eng.lightText().lines().firstOrNull { it.contains("How long a look") }})", n >= 7)
+        } finally {
+            sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); Thread.sleep(1_500)
+        }
     }
 
     @Test fun t8f_purchaseLimit_isKeptForTheSeller() {

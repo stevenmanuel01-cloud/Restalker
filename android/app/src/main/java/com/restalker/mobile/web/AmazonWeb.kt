@@ -230,6 +230,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
      *  assets/engine/rk_peek.js. -> its result (ListLook.read), null when this phone's browser cannot do it. */
     override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
         if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
+        val wall0 = System.currentTimeMillis(); var baseMs = 0L
         wake()
         if (baseNav != nav || !baseReady(150)) {
             // A small page of Amazon's own to ask from: its plain-text robots file (a few KB of text - no script, no picture, no
@@ -244,7 +245,8 @@ class AmazonWeb(private val appCtx: Context) : Page {
             l.await(8_000, TimeUnit.MILLISECONDS)
             // (the page before it - the blank page of the rest - may still be finishing: wait until THIS one is the one that is open,
             // or a question put into the other is lost when it is replaced)
-            if (!baseReady(4_000)) { baseNav = -1; return mapOf("err" to "the small page for the question did not open") }
+            if (!baseReady(4_000)) { baseNav = -1; return mapOf("err" to "the small page for the question did not open", "base" to (System.currentTimeMillis() - wall0)) }
+            baseMs = System.currentTimeMillis() - wall0
         }
         val id = token.take(6) + System.nanoTime().toString(36)
         val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__REF__", "https://www.amazon.com/dp/" + (Uri.parse(url).getQueryParameter("asin") ?: "").filter { it.isLetterOrDigit() }.take(10))
@@ -260,9 +262,11 @@ class AmazonWeb(private val appCtx: Context) : Page {
             val v = ref.get() ?: continue
             val text = try { org.json.JSONTokener(v).nextValue() as? String } catch (e: Exception) { null }
             if (text.isNullOrEmpty()) continue
-            return MiniJson.obj(text) ?: mapOf("err" to "the answer could not be read")
+            // (1.1.10: with how long the whole look took here, and how long getting the small page ready took)
+            val m = MiniJson.obj(text) ?: return mapOf("err" to "the answer could not be read")
+            return LinkedHashMap<String, Any?>(m).also { it["base"] = baseMs; it["wall"] = System.currentTimeMillis() - wall0 }
         }
-        return mapOf("err" to "no answer in time", "ms" to timeoutMs)
+        return mapOf("err" to "no answer in time", "ms" to timeoutMs, "base" to baseMs, "wall" to (System.currentTimeMillis() - wall0))
     }
 
     /** The page that is open is the light look's small one, and it has finished loading. */

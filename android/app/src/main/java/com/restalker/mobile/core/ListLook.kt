@@ -24,7 +24,9 @@ package com.restalker.mobile.core
 object ListLook {
     data class Offer(val seller: String, val price: Double?, val isNew: Boolean?, val pinned: Boolean)
     /** ok false = not an offers list (nothing is concluded from it). refused = Amazon said "slow down" / showed a robot check. */
-    data class Read(val ok: Boolean, val offers: List<Offer>, val why: String, val ms: Long, val refused: Boolean, val bytes: Long)
+    /** [ms] = how long Amazon took to answer (measured inside the page); [baseMs] = how long getting the small page ready took before
+     *  the question could be put (0 = it was open already); [wallMs] = the whole look as the app's browser part saw it. */
+    data class Read(val ok: Boolean, val offers: List<Offer>, val why: String, val ms: Long, val refused: Boolean, val bytes: Long, val baseMs: Long = 0, val wallMs: Long = 0)
 
     enum class Kind { AMAZON, OTHER, OVER, NONE }
     /** What the list says for a product with this cap: Amazon's own new offer at or under it; another seller's; only dearer ones; none. */
@@ -42,16 +44,17 @@ object ListLook {
         if (m == null) return null
         val ms = m["ms"].asLong() ?: 0L
         val bytes = m["len"].asLong() ?: 0L
+        val baseMs = m["base"].asLong() ?: 0L; val wallMs = m["wall"].asLong() ?: 0L
         val status = (m["status"].asLong() ?: 0L).toInt()
         val out = m["out"].asMap()
         val why0 = out?.get("why").asStr() ?: m["err"].asStr()
         val refused = status == 429 || status == 503 || (why0 ?: "").contains("robot check")
         if (out == null || out["ok"] != true)
-            return Read(false, emptyList(), (why0 ?: if (status != 0 && status != 200) "Amazon answered $status" else "no answer").take(80), ms, refused, bytes)
+            return Read(false, emptyList(), (why0 ?: if (status != 0 && status != 200) "Amazon answered $status" else "no answer").take(80), ms, refused, bytes, baseMs, wallMs)
         val offers = out["offers"].asList().mapNotNull { it.asMap() }.take(30).map { o ->
             Offer((o["seller"].asStr() ?: "").trim().take(60), o["price"].asDouble()?.takeIf { it > 0 && it < 100000 }, o["new"] as? Boolean, o["pinned"] == true)
         }
-        return Read(true, offers, "", ms, false, bytes)
+        return Read(true, offers, "", ms, false, bytes, baseMs, wallMs)
     }
 
     private fun usable(o: Offer) = o.price != null && o.isNew != false
@@ -129,6 +132,28 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         const val WRONG_AFTER = 3
         const val OFF_MS = 10 * 60_000L
         const val OFF_MAX_MS = 2 * 3_600_000L
+    }
+}
+
+/** 1.1.10 (the owner's phone, 2026-11-29: after two reports of a Hobbit restock the phone looked 5 times in 4 minutes instead of 30 - and
+ *  the report could not say where the time went: it had Amazon's answer time, 0.9 s, and nothing else). What the app's OWN watching
+ *  spends its time on, since it started: every step the engine takes is counted under one plain name. Only the app's own steps -
+ *  nothing about any other app or what the phone does besides. */
+class TimeSheet {
+    private val ms = LinkedHashMap<String, Long>()
+    private val n = LinkedHashMap<String, Long>()
+    private val slow = LinkedHashMap<String, Long>()
+    @Synchronized fun add(kind: String, took: Long) {
+        val t = took.coerceIn(0, 6 * 3_600_000L)
+        ms[kind] = (ms[kind] ?: 0L) + t; n[kind] = (n[kind] ?: 0L) + 1; if (t > (slow[kind] ?: 0L)) slow[kind] = t
+    }
+    @Synchronized fun total(kind: String) = ms[kind] ?: 0L
+    @Synchronized fun text(): String {
+        val all = ms.values.sum()
+        if (all <= 0) return "What the app's watching spent its time on (1.1.10): nothing counted yet"
+        fun d(v: Long) = if (v >= 120_000) "${v / 60_000} min" else String.format(java.util.Locale.US, "%.1f s", v / 1000.0)
+        return "What the app's watching spent its time on since it started (1.1.10; only the app's own steps): " +
+            ms.entries.sortedByDescending { it.value }.joinToString("; ") { (k, v) -> "$k ${v * 100 / all} % (${n[k]}x, ${d(v)} in all, the longest ${d(slow[k] ?: 0L)})" }
     }
 }
 
