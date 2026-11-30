@@ -342,7 +342,7 @@ export class Hub {
     if (this.state.getWebSockets().length >= L.WS_MAX) return json({ ok: false, error: "full", next: 300 }, 503);
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
-    this.state.acceptWebSocket(server, ["c:" + c, L.CH_CROWD, ...chs]);
+    this.state.acceptWebSocket(server, ["c:" + c, L.CH_CROWD, ...chs, ...(g ? ["g:" + g] : [])]);
     server.serializeAttachment({ c, g, chs, at: now, n: 0, w0: now });
     // "I am here": written once per connect (not every 8 minutes as the polling devices do) - the open socket says the rest
     const row = this.sql.exec("SELECT at, g, hb FROM seen WHERE c = ?", c).toArray()[0];
@@ -352,6 +352,7 @@ export class Hub {
     }
     if (this.live) this.live.set.add(c);
     this.act = null;
+    try { this.tellGroup(g, c, true, now); } catch (e) { /* never in the way of a connection */ }
     // what it missed while it was away, then "hello" (so a device knows it has everything up to now)
     const since = L.wsSince(u.searchParams.get("s"));
     const top = this.sql.exec("SELECT COALESCE(MAX(id), 0) AS n FROM msgs").one().n;
@@ -397,6 +398,11 @@ export class Hub {
 
   async webSocketClose(ws, code) {
     this.live = null; this.act = null;          // (counted anew at the next look: a newer socket of the same device may be open)
+    // its own linked devices hear at once that this device's connection closed - unless a newer connection of it is open
+    try {
+      const a = ws.deserializeAttachment() || {};
+      if (a.g && a.c && !this.state.getWebSockets("c:" + a.c).some(x => x !== ws && x.readyState === 1)) this.tellGroup(a.g, a.c, false, Date.now());
+    } catch (e) { /* closing */ }
     try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "bye"); } catch (e) { /* already closed */ }
   }
 
@@ -624,11 +630,26 @@ export class Hub {
     return out;
   }
 
-  /** The other devices of a group; one that holds a socket open was "heard" just now. */
+  /** The other devices of a group; one that holds a socket open was "heard" just now (on: true - connected right now). */
   peers(g, c, now) {
     const live = this.liveSet(now);
     const rows = this.sql.exec("SELECT c, at, w FROM seen WHERE g = ? ORDER BY at DESC LIMIT 40", g).toArray();
-    return L.presenceOut(rows.map(r => live.has(r.c) ? { ...r, at: now } : r), c, now);
+    return L.presenceOut(rows.map(r => live.has(r.c) ? { ...r, at: now, on: true } : { ...r, on: false }), c, now);
+  }
+
+  /** A linked device connected / its connection closed: the other devices of the same person hear it at once (logic.js, peerLine). */
+  tellGroup(g, c, on, now) {
+    if (!g || this.memHit("peer:" + c, L.PEER_RATE, 60_000)) return 0;
+    const row = this.sql.exec("SELECT w FROM seen WHERE c = ? AND g = ?", c, g).toArray()[0];
+    const text = L.peerLine(row && row.w, on, now);
+    if (!text) return 0;
+    let n = 0;
+    for (const ws of this.state.getWebSockets("g:" + g)) {
+      let a; try { a = ws.deserializeAttachment(); } catch (e) { continue; }
+      if (!a || a.c === c) continue;
+      try { ws.send(text); n++; } catch (e) { /* it is gone */ }
+    }
+    return n;
   }
 
   // The active count for every device that holds a connection open: sent when it changed, and at least every 5 minutes - by the relay,

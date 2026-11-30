@@ -86,7 +86,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
              /** 1.1.9: this phone's place among your own linked phones that are watching now -> (index, how many) - Turns. */
              private val turn: () -> Pair<Int, Int> = { 0 to 1 },
              /** 1.1.9: this phone saw a product for sale at or under its cap - your own linked devices hear it at once (asin, price). */
-             private val onOwn: (String, Double?) -> Unit = { _, _ -> }) {
+             private val onOwn: (String, Double?) -> Unit = { _, _ -> },
+             /** 1.1.10: the phone's own state for the look times in the report - "screen on" / "screen off" (+ ", phone idle",
+              *  ", battery saver on"). Global facts of the device only; "" = not known (the tests). */
+             private val deviceState: () -> String = { "" }) {
     val meter = DataMeter(rxBytes)
     sealed class Cmd {
         data class CheckNow(val id: String) : Cmd()
@@ -162,7 +165,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (watched.isEmpty()) { if (meter.run("pictures") { pictureOnce() }) return; status("Watching, but no product is switched on."); waitFor(30_000); return }
         // 2.2: standing by = the linked PC buys and Who buys is "pc" (with "both" this phone watches at its own pace too)
         val desk = standby()
-        if (watched.any { it.buy } && !desk && now() - st.ordersReadAt > ORDERS_EVERY) { meter.run("orders") { readOrders() }; return }   // (the desktop reads them while it buys)
+        if (watched.any { it.buy } && !desk && now() - st.ordersReadAt > ORDERS_EVERY) { val t0 = now(); meter.run("orders") { readOrders() }; sheet.add("reading your orders", now() - t0); return }   // (the desktop reads them while it buys)
         // 1.4: while the linked desktop watches and buys, this phone looks only every 10 minutes (a backup; it saves battery and data)
         // 1.0.9 (owner, 2026-11-21: "I think the app may be making my phone slower"): with "Both buy" this phone opened a full Amazon page
         // about every 16 s all day (9 products every 90 s, ~1.5 MB each) while the PC watched the same products. While the PC is watching
@@ -206,7 +209,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (light) wait = maxOf(wait, lastAny + LIGHT_GAP_MS - now())
         if (light) close.keys.firstOrNull()?.let { id -> store.product(id)?.let { cw -> wait = minOf(wait, maxOf(1L, maxOf(cw.lastCheck + CLOSE_EVERY_MS, lastAny + LIGHT_GAP_MS) - now())) } }
         offlineSince = 0
-        if (wait > 0 && meter.run("pictures") { pictureOnce() }) return
+        if (wait > 0) { val t0 = now(); if (meter.run("pictures") { pictureOnce() }) { sheet.add("getting a product's picture", now() - t0); return } }
         // 2.0: the page closed and quiet until the next look (battery). 2.14: between EVERY two looks (was: only for a wait over 20 s) -
         // with 8 products every 90 s the last page stayed open, its scripts and ads still working, between all the looks
         if (wait > 3_000) page.rest()
@@ -215,7 +218,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
             else if (batMs > usual) "${BatteryPace.words(bat.first, bat.second, st.batterySave)} (it looks at once when the PC or the crowd sees a restock; Settings) · ${watched.size} product(s) · next look ${secs(wait)}"
             else if (withPc) "The PC is watching - this phone looks every ${WITH_PC_MS / 60_000} min, and at once when the PC sees a restock · ${watched.size} product(s) · next look ${secs(wait)}"
             else "Watching ${watched.size} product(s)" + (if (place.second > 1) " · taking turns with your ${place.second - 1} other phone(s)" else "") + " · next look ${secs(wait)}"); waitFor(minOf(wait, 30_000)); return }
-        if (light && now() - (lastPage[due.id] ?: 0L) < PAGE_EVERY_MS) { lightTurn(due); return }
+        // 1.1.10: the check-up look at a product's whole page is counted in ITS OWN looks - every PAGE_EVERY_LOOKS-th turn (and never more
+        // often than PAGE_EVERY_MS). 1.1.9 went by the clock alone (every 15 minutes): right at the usual pace (a product every 90 s -
+        // every 10th look), wrong at the slow pace while the PC watches (a product every 10 minutes - EVERY SECOND look was a whole
+        // page: on the owner's phone 266 pages against 254 list looks, 130 of 151 MB).
+        if (light && lastPage.containsKey(due.id) && ((turnLooks[due.id] ?: 0) < PAGE_EVERY_LOOKS || now() - (lastPage[due.id] ?: 0L) < PAGE_EVERY_MS)) {
+            turnLooks.merge(due.id, 1, Int::plus)
+            lightTurn(due); return
+        }
         check(due)
     }
 
@@ -305,6 +315,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
 
     private fun waitFor(ms: Long) {
         if (ms <= 0) return
+        sheet.add("waiting for the next look", ms)
         if (clock !== RealClock) { clock.sleep(ms); return }       // (tests: their clock jumps ahead)
         val c = q.pollFirst(ms, TimeUnit.MILLISECONDS) ?: return
         q.offerFirst(c)        // (a command arrived: step() takes it next)
@@ -340,7 +351,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         page.images(false)
         val lookT0 = now()
         val url = lookUrl ?: p.url; lookUrl = null
-        lastPage[p.id] = lookT0
+        lastPage[p.id] = lookT0; turnLooks.remove(p.id)
         if (!page.open(url)) { lastAny = now(); failRun.merge(p.id, 1, Int::plus); setSeen(p, "the page did not load", null, false); loadFailed(); return false }
         loadFails = 0
         page.ask(mapOf("bb" to "reset"), 10_000)
@@ -372,7 +383,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         }
         lastReply = r
         lastAny = now()
-        times.add(if (url == p.url) "the product's page" else "the page with Amazon as the seller", now() - lookT0)
+        times.add((if (url == p.url) "the product's page" else "the page with Amazon as the seller") + stateTag(), now() - lookT0)
+        sheet.add("page looks", now() - lookT0)
         if (r == null) { failRun.merge(p.id, 1, Int::plus); setSeen(p, "the page did not answer", null, false); return false }
         failRun.remove(p.id)
         val reason = r["reason"].asStr() ?: ""
@@ -430,9 +442,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private fun listSave() { try { store.writeFile("list_ladder.json", listLadder.save()) } catch (e: Exception) { } }
     private var lookUrl: String? = null                       // the next page look opens this address (Amazon chosen as the seller)
     private val lastPage = HashMap<String, Long>()            // when each product's whole page was last opened (since the app started)
+    private val turnLooks = HashMap<String, Int>()            // how many of its turns were light looks since then
+    val sheet = TimeSheet()
+    private fun stateTag(): String = try { deviceState().let { if (it.isBlank()) "" else ", $it" } } catch (e: Exception) { "" }
     private val listNone = HashMap<String, Long>()            // when the list last said "no offer at all" for a product
     private val hotUntil = HashMap<String, Long>()            // a restock was reported / seen lately: looked at twice as often until then
-    private val close = HashMap<String, LongArray>()          // watched closely: product -> (since, until, looks)
+    private val close = HashMap<String, LongArray>()          // watched closely: product -> (since, until, looks, longest look ms, sum of look ms)
     private val closeStarts = ArrayList<Long>()
     private val closeDone = ArrayDeque<String>()
     private var lastAny = 0L                                  // when this phone last asked Amazon anything for a look
@@ -459,7 +474,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 else -> null
             } ?: continue
             it.remove()
-            val line = "${p?.label ?: e.key}: watched closely for ${(now() - e.value[0]) / 1000} s - ${e.value[2]} looks at Amazon's offers list. Ended: $why."
+            val line = "${p?.label ?: e.key}: watched closely for ${(now() - e.value[0]) / 1000} s - ${e.value[2]} looks at Amazon's offers list" +
+                (if (e.value[2] > 0) String.format(java.util.Locale.US, " (a look took %.1f s on average, the longest %.1f s)", e.value[4] / 1000.0 / e.value[2], e.value[3] / 1000.0) else "") + ". Ended: $why."
             closeDone.addLast(java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(now())) + " " + line); while (closeDone.size > 20) closeDone.removeFirst()
             detail(line)
         }
@@ -475,7 +491,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         closeStarts.removeAll { t - it > 3_600_000L }
         if (closeStarts.size >= CLOSE_PER_HOUR) return
         closeStarts.add(t)
-        close[p.id] = longArrayOf(t, t + CLOSE_FOR_MS, 0L)
+        close[p.id] = longArrayOf(t, t + CLOSE_FOR_MS, 0L, 0L, 0L)          // (since, until, looks, the longest look, all looks together)
     }
 
     /** The PC, the crowd or a tracker says [p] restocked: this phone looks itself, the quickest way that works.
@@ -510,7 +526,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
             lastAny = now()
             val r = ListLook.read(raw)
             if (r == null) { check(p); return true }
-            times.add("Amazon's offers list", if (r.ms > 0) r.ms else now() - t0, r.bytes)
+            // 1.1.10: the WHOLE look is timed (from deciding to look until the answer is in hand), and its parts apart - 1.1.9 kept only
+            // Amazon's own answer time, which said 0.9 s while a look could take far longer on the phone
+            val whole = now() - t0
+            times.add("Amazon's offers list" + stateTag(), whole, r.bytes)
+            times.add("  of it: Amazon's own answer", if (r.ms > 0) r.ms else whole)
+            if (r.baseMs > 0) times.add("  of it: getting the small page ready first (only when it was not open)", r.baseMs)
+            sheet.add("list looks", whole)
+            close[p.id]?.let { if (it.size > 3) { it[3] = maxOf(it[3], whole); it[4] = it[4] + whole } }
             if (!r.ok) {
                 if (listLadder.fail(r.why, r.refused))
                     log("Light looks: Amazon's offers list could not be read (${r.why}) - every look is the page look for a while; the list is tried again by itself.")
@@ -559,6 +582,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun lightText(): String = listOf(
         listLadder.text() + (if (!page.canPeek()) " (this phone's browser cannot ask for it - every look is the page look)" else ""),
         times.text(),
+        sheet.text(),
         "Your phones take turns (1.1.9): " + (if (turnNow.second > 1) "this phone is number ${turnNow.first + 1} of ${turnNow.second} watching now - each looks at every product once a round, at its own moment of the round"
             else "no other phone of yours is watching now - this phone looks at every product once a round"),
         "Watched closely after a report (1.1.9: the offers list every ${CLOSE_EVERY_MS / 1000} s for ${CLOSE_FOR_MS / 60_000} min, at most $CLOSE_PER_HOUR an hour): now ${close.size}; " +
@@ -811,6 +835,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             // 2.15: the shared lock - bought (or maybe bought) keeps your other devices out; anything else frees it at once
             if (lockHeld) try { raceRelease(p.asin, if (end == End.BOUGHT || end == End.UNCLEAR) "bought" else "failed") } catch (e: Exception) { }
             finish(p, end, why, order, paid, practiceFees, submitted)
+            sheet.add("checkouts", now() - startedAt)
             try {
                 // 1.1.9 (owner, 2026-11-28: "the phones are set to buy even without the computer so this needs to be verified to work"):
                 // every checkout's times are kept for the report - from the look that saw it to how it ended
@@ -1017,7 +1042,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val REST_STEPS = longArrayOf(30_000L, 60_000L, 120_000L, 300_000L)
         // 1.1.9, the light look - the pace is the safeguard (Amazon is never asked faster than this by one phone, whatever is due):
         const val LIGHT_GAP_MS = 6_000L           // at least this long between two looks of this phone (at most 10 a minute; the PC's own rule is 18)
-        const val PAGE_EVERY_MS = 15 * 60_000L    // each product's whole page is still opened this often (the backstop: its picture, name, a check of the list)
+        const val PAGE_EVERY_LOOKS = 10           // each product's whole page is still opened at every 10th of its turns (the check-up: picture, name, a check of the list) ...
+        const val PAGE_EVERY_MS = 15 * 60_000L    // ... and never more often than this
         const val PAGE_AFTER_HINT_MS = 120_000L   // a reported restock the list does not show: the page is opened too, unless it was in the last 2 minutes
         const val CLOSE_EVERY_MS = 6_000L         // a restock that was just reported: its offers list this often ...
         const val CLOSE_FOR_MS = 180_000L         // ... for this long after the newest report (the PC watches the same way: 3 minutes)

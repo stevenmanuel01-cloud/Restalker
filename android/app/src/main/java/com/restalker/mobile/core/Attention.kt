@@ -30,7 +30,7 @@ object ActivityLog {
         Regex("PRACTICE"), Regex("[Pp]ractice checkout"), Regex("price drop"), Regex("Stopped trying"), Regex("order unclear"),
         Regex("not ordered here"), Regex("Place your order allowed"), Regex("^Updated to v"), Regex("^! "),
         // 1.1.9: why nothing happened - watching was stopped / started on this phone, the linked PC went silent / is back
-        Regex("^Watching (STOPPED|started) on this phone"), Regex("^Your PC's Restalker (has not been heard|is back)"))
+        Regex("^Watching (STOPPED|started) on this phone"), Regex("^Your PC's Restalker (has not been heard|stopped|is back)"), Regex("^Nothing has been heard of your PC's Restalker"))
     private val REPORT = Regex("Report sent|report could not be sent|Report could not be sent", RegexOption.IGNORE_CASE)
     private val DROP = listOf(Regex("^ {2}"), Regex("switched (ON|OFF)"), Regex(": cap \\$"), Regex(": (Buy|Watch) (ON|OFF)"))
 

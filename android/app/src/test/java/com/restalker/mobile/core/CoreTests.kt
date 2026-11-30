@@ -2147,18 +2147,23 @@ object CoreTests {
             w3.check("B0TEST0001")                                                   // set to Buy and buyable: the page is needed whole - bought
             watchOnly && soldOut && w3.amz.stops == 0 && w3.amz.places == 1
         }
-        t("232_a_linked_pc_that_goes_silent_is_told_once_then_daily_and_when_it_is_back") {
-            val t0 = 1_800_000_000_000L; val S = PcSilence.SILENT_MS
-            val fresh = PcSilence.decide(true, t0 - 5 * 60_000, false, 0, t0)                    // heard 5 minutes ago: nothing
-            val first = PcSilence.decide(true, t0 - S - 1, false, 0, t0)                         // 30 minutes without a word: told
-            val again = PcSilence.decide(true, t0 - S - 60_000, false, first.second, t0 + 60_000)   // a minute later: not again
-            val day = PcSilence.decide(true, t0 - S, false, first.second, t0 + PcSilence.AGAIN_MS)  // a day later, still silent: once more
-            val back = PcSilence.decide(true, t0 + 100, false, first.second, t0 + 200)           // heard again: "back", and forgotten
-            val bye = PcSilence.decide(true, t0 - 10 * S, true, 0, t0)                           // stopped at the PC on purpose: nothing
-            val unlinked = PcSilence.decide(false, t0 - 10 * S, false, 5, t0); val never = PcSilence.decide(true, null, false, 0, t0)
-            fresh == (null to 0L) && first == ("silent" to t0) && again == (null to t0) && day.first == "silent" && back == ("back" to 0L) && bye == (null to 0L) &&
-                unlinked == (null to 0L) && never == (null to 0L) && PcSilence.words(74 * 3_600_000L).contains("not been heard for 3 days") &&
-                PcSilence.words(45 * 60_000L).contains("for 45 minutes") && ActivityLog.important("11-28 10:00:00  " + PcSilence.words(45 * 60_000L))
+        t("232_a_pc_that_is_down_is_told_once_it_has_lasted_then_daily_and_when_it_is_back") {
+            // 1.1.10: no clock of its own - it is told since when the phones have TAKEN OVER (Link.pcDown), and speaks when that has lasted
+            val t0 = 1_800_000_000_000L; val T = PcSilence.TELL_AFTER_MS
+            val up = PcSilence.decide(true, null, false, 0, t0)                                  // the PC is up: nothing
+            val restart = PcSilence.decide(true, t0 - 3 * 60_000, false, 0, t0)                  // taken over 3 minutes ago (a restart, an update): nothing yet
+            val first = PcSilence.decide(true, t0 - T, false, 0, t0)                             // it has lasted 15 minutes: told
+            val again = PcSilence.decide(true, t0 - T, false, first.second, t0 + 60_000)         // a minute later: not again
+            val day = PcSilence.decide(true, t0 - T, false, first.second, t0 + PcSilence.AGAIN_MS)  // a day later, still down: once more
+            val back = PcSilence.decide(true, null, false, first.second, t0 + 200)               // up again: "back", and forgotten
+            val quiet = PcSilence.decide(true, null, false, 0, t0 + 300)                         // ... said once
+            val bye = PcSilence.decide(true, t0 - 10 * T, true, 0, t0)                           // stopped at the PC on purpose: nothing
+            val unlinked = PcSilence.decide(false, t0 - 10 * T, false, 5, t0)
+            val w1 = PcSilence.words(20 * 60_000L, true); val w2 = PcSilence.words(74 * 3_600_000L, false)
+            up == (null to 0L) && restart == (null to 0L) && first == ("silent" to t0) && again == (null to t0) && day.first == "silent" && back == ("back" to 0L) &&
+                quiet == (null to 0L) && bye == (null to 0L) && unlinked == (null to 0L) &&
+                w1.contains("stopped 20 minutes ago") && w1.contains("took over by themselves") && w2.contains("Nothing has been heard") && w2.contains("3 days ago") &&
+                ActivityLog.important("11-29 10:00:00  $w1") && ActivityLog.important("11-29 10:00:00  $w2") && ActivityLog.important("11-29 10:20:00  Your PC's Restalker is back.")
         }
         t("233_a_crowd_sighting_over_this_phones_own_cap_is_not_looked_at") {
             val w = World(); w.add("B0TEST0001", 80.0, true, price = 113.13)
@@ -2368,7 +2373,7 @@ object CoreTests {
             val eight = Regex("watched closely for").findAll(w.engine.lightText()).count() == 8
             // the list says "no offer" and, right after, the page shows the product for sale: the list was wrong - counted against it
             val w2 = World(); w2.mode = "solo"; w2.amz.peekOn = true; w2.add("B0TEST0001", 50.0, false, stock = true, price = 79.99)
-            w2.runFor(16 * 60_000L)
+            w2.runFor(19 * 60_000L)
             val counted = w2.engine.listLadder.wrong == 1L && w2.engine.listLadder.on()             // one page that disagrees: counted, the list stays on
             w2.runFor(32 * 60_000L)
             val offAt3 = w2.engine.listLadder.wrong == 3L && w2.store.log().any { it.contains("Amazon's offers list disagreed with the product pages") }   // three in a row: off for a while
@@ -2424,6 +2429,92 @@ object CoreTests {
             val chat = !TrackerMatch.looksLikeAlert("did you get the Hobbit Collector Booster Box for your birthday?") && !TrackerMatch.looksLikeAlert("www.trackalacker.com | This site has been updated in the background.")
             println("    250: $box $walmart $tcg $alert $chat ${h1.map { it.product.id }}")
             box && walmart && tcg && alert && chat
+        }
+        // ------------------------------------------------------------------ 1.1.10: the PC is off -> the phones take over at once; the check-up look; where the time goes
+        t("251_the_relay_says_the_pcs_program_stopped_and_the_phone_takes_over_90_seconds_later") {
+            val code = LinkCrypto.make(); val (_, sec) = LinkCrypto.parse(code)!!
+            val posts = ArrayList<String>()
+            val net = object : LinkNet {
+                override fun post(url: String, body: String, asFile: Boolean): Int { posts.add(body); return 200 }
+                override fun get(url: String): String = posts.mapIndexed { i, b -> MiniJson.write(mapOf("event" to "message", "id" to "m$i", "time" to 1_800_000_000L + i, "message" to b)) }.joinToString("\n")
+            }
+            val wa = World(); val la = Link(wa.store, net, { mapOf("amz" to true, "nm" to "Phone", "vn" to "1.1.10") }) { wa.clock.t }
+            la.connect(code)
+            fun post() = posts.add(LinkCrypto.seal(sec, MiniJson.write(mapOf("v" to 1, "d" to "d-x", "r" to "desktop", "at" to wa.clock.t / 1000.0, "amz" to true, "lk" to true, "items" to emptyList<Any>()))))
+            post(); la.cycle()
+            fun who(d: String, r: String) = LinkCrypto.seal(sec, MiniJson.write(mapOf("d" to d, "r" to r, "nm" to "x", "vn" to "v162")))
+            fun line(on: Boolean, d: String = "d-x", r: String = "desktop") = mapOf("w" to who(d, r), "on" to on, "at" to wa.clock.t)
+            val buys0 = la.desktopBuys()                                                         // the PC posted a moment ago: it buys
+            // a PC that was never seen holding a line open: "not connected" says nothing about it
+            la.linesAlive(); la.takeLines(listOf(line(false))); wa.clock.t += 5 * 60_000L; la.linesAlive()
+            val neverSeen = la.desktopBuys() && !la.pcOffNow()
+            la.takeLines(listOf(line(true)))                                                     // now it is seen connected
+            val on = la.desktopBuys() && !la.pcOffNow() && la.pcDown().since == null
+            la.takeLines(listOf(line(false)), event = true)                                      // the relay: its line closed (the program stopped)
+            wa.clock.t += 60_000L; la.linesAlive()
+            val grace = la.desktopBuys() && !la.pcOffNow()                                       // 60 s: it may just be reconnecting - nothing changes
+            wa.clock.t += 31_000L; la.linesAlive()
+            val off = !la.desktopBuys() && la.pcOffNow() && la.pcDown().let { it.linked && it.since != null && it.lineClosed }   // 91 s: the phone buys
+            val told = PcSilence.decide(true, la.pcDown().since, false, 0, wa.clock.t)
+            wa.clock.t += 15 * 60_000L; la.linesAlive()
+            val toldLater = PcSilence.decide(true, la.pcDown().since, false, 0, wa.clock.t)      // ... and you are told once it has lasted 15 minutes
+            la.takeLines(listOf(line(true)), event = true); post(); la.cycle()                   // it is back
+            val back = la.desktopBuys() && !la.pcOffNow() && la.pcDown().since == null
+            // a bounce: closed and open again within the grace -> never off
+            la.takeLines(listOf(line(false)), event = true); wa.clock.t += 20_000L; la.linesAlive(); la.takeLines(listOf(line(true)), event = true); wa.clock.t += 120_000L; la.linesAlive()
+            val bounce = la.desktopBuys()
+            // this phone's own line drops while the PC is "not connected": nothing is known any more - the old rule alone holds
+            la.takeLines(listOf(line(false)), event = true); wa.clock.t += 200_000L; la.linesAlive()
+            val offAgain = la.pcOffNow()
+            la.linesUnknown()
+            val unknown = !la.pcOffNow() && la.desktopBuys()
+            // ... and what the relay said goes stale by itself when this phone's line is not heard on (no linesAlive)
+            la.takeLines(listOf(line(true)), event = true); la.takeLines(listOf(line(false)), event = true); wa.clock.t += 200_000L
+            val stale = !la.pcOffNow()
+            // another phone of yours going off, or words sealed with someone else's key: nothing about the PC
+            la.linesAlive(); la.takeLines(listOf(line(true)), event = true)
+            la.takeLines(listOf(line(false, "p-tab", "phone"), mapOf("w" to LinkCrypto.seal(ByteArray(32) { 7 }, MiniJson.write(mapOf("d" to "d-x", "r" to "desktop"))), "on" to false), mapOf("w" to who("d-x", "desktop"))), event = true)
+            wa.clock.t += 100_000L; la.linesAlive()
+            val others = !la.pcOffNow()
+            val tx = la.linesText()
+            println("    251: $buys0 $neverSeen $on $grace $off ${told.first} ${toldLater.first} $back $bounce $offAgain $unknown $stale $others | ${tx.lines().first().take(160)}")
+            buys0 && neverSeen && on && grace && off && told.first == null && toldLater.first == "silent" && back && bounce && offAgain && unknown && stale && others &&
+                tx.contains("connected") && tx.contains("the relay said so the moment it changed")
+        }
+        t("252_the_check_up_page_look_is_every_tenth_turn_also_at_the_slow_pace") {
+            // the owner's phone on 1.1.9: while the PC watched (a product every 10 minutes) every second look was a whole page
+            val w = World(); w.amz.peekOn = true; w.mode = "both"; w.desk = true; w.pcw = true
+            (1..11).forEach { w.add("B0TEST00" + it.toString().padStart(2, '0'), 50.0, true, stock = true, price = 79.99) }
+            w.runFor(95 * 60_000L)
+            val pages = w.engine.times.count("the product's page"); val lists = w.amz.peeks
+            val slow = pages == 11 && lists in 80..100                                           // 95 minutes: the first look at each (11 pages), then lists only
+            w.runFor(30 * 60_000L)
+            val checkup = w.engine.times.count("the product's page") in 20..22                   // the 11th turn of each (about 100 minutes in): its page once
+            val n = World(); n.mode = "solo"; n.amz.peekOn = true; n.add("B0TEST0001", 50.0, false, stock = false)
+            n.runFor(35 * 60_000L)
+            val usual = n.engine.times.count("the product's page") == 3                          // at the usual pace (every 90 s): about every 15 minutes, as in 1.1.9
+            println("    252: pages=$pages lists=$lists then ${w.engine.times.count("the product's page")} | usual pace: ${n.engine.times.count("the product's page")} pages, ${n.amz.peeks} lists")
+            slow && checkup && usual
+        }
+        t("253_where_the_apps_time_goes_and_every_part_of_a_look_is_in_the_report") {
+            val sh = TimeSheet(); val empty = sh.text().contains("nothing counted yet")
+            sh.add("waiting for the next look", 90_000); sh.add("list looks", 900); sh.add("list looks", 42_000); sh.add("page looks", 4_000)
+            val tx0 = sh.text()
+            val sheet = empty && tx0.contains("waiting for the next look 65 %") && tx0.contains("list looks 31 % (2x, 42.9 s in all, the longest 42.0 s)") && tx0.contains("only the app's own steps")
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true; w.add("B0TEST0001", 50.0, false, stock = false)
+            w.amz.lists["B0TEST0001"] = offers().toMutableMap().also { it["base"] = 2600L; it["wall"] = 3100L }
+            w.runFor(10 * 60_000L)
+            val tx = w.engine.lightText()
+            val parts = tx.contains("Amazon's offers list:") && tx.contains("of it: Amazon's own answer:") && tx.contains("of it: getting the small page ready first") &&
+                tx.contains("What the app's watching spent its time on") && tx.contains("waiting for the next look") && tx.contains("list looks") && tx.contains("page looks")
+            w.engine.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 40.0)); w.engine.step(); w.runFor(Engine.CLOSE_FOR_MS + 30_000L)
+            val closeLine = Regex("watched closely for \\d+ s - \\d+ looks at Amazon's offers list \\(a look took 0\\.4 s on average, the longest 0\\.4 s\\)").containsMatchIn(w.engine.lightText())
+            val st = World(); st.mode = "solo"; st.amz.peekOn = true
+            val e2 = Engine(st.store, st.amz, st.said, st.clock, { "wifi" }, { false }, { false }, { "solo" }, { null }, deviceState = { "screen off, phone idle" })
+            st.add("B0TEST0002", 50.0, false, stock = false); repeat(400) { e2.step() }
+            val state = e2.lightText().contains("Amazon's offers list, screen off, phone idle:") && e2.lightText().contains("the product's page, screen off, phone idle:")
+            println("    253: $sheet $parts $closeLine $state | $tx0")
+            sheet && parts && closeLine && state
         }
         return results
     }

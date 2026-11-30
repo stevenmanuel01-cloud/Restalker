@@ -314,3 +314,13 @@ test("trackers pooled: a tracker's alert is handed on - a listed product, not a 
   const line = JSON.parse(L.crowdMsg({ c: "0123456789ab", a: "B0GXC89N66", s: "Amazon", t: now, p: 455.88 }));
   assert.deepEqual([line.k, line.a, line.s, line.st, line.p], ["s", "B0GXC89N66", "Amazon", "in", 455.88]);   // (the line every app since 1.0.6 understands)
 });
+
+test("a linked device's connection opened / closed is said to its own devices: who and on/off only", () => {
+  const w = "rk1:" + "A".repeat(60), now = 1_800_000_000_000;
+  assert.deepEqual(JSON.parse(L.peerLine(w, false, now)), { t: "peer", w, on: false, at: now });
+  assert.equal(JSON.parse(L.peerLine(w, 1, now)).on, true);
+  assert.equal(L.peerLine(null, false, now), null);                       // a device that never said who it is: nothing to tell
+  assert.equal(L.peerLine("x", false, now), null);
+  const out = L.presenceOut([{ c: "aaaaaaaaaaaa", at: now, w, on: true }, { c: "bbbbbbbbbbbb", at: now - 60_000, w, on: false }, { c: "cccccccccccc", at: now - 1000, w }], "dddddddddddd", now);
+  assert.deepEqual(out.map(r => r.on), [true, undefined, false]);         // connected now / an older caller's row / not connected
+});

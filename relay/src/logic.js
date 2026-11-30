@@ -241,7 +241,17 @@ export function presenceIn(b) {
 /** The other devices of a group for the device [me]: [{ c, at, w }] newest first - heard in the last 30 days, at most PRESENCE_MAX. */
 export function presenceOut(rows, me, now) {
   return (rows || []).filter(r => r && r.c !== me && Number(r.at) > now - PRESENCE_KEEP_MS && Number(r.at) <= now + 60_000)
-    .sort((a, b) => b.at - a.at).slice(0, PRESENCE_MAX).map(r => ({ c: r.c, at: Number(r.at), w: typeof r.w === "string" ? r.w : null }));
+    .sort((a, b) => b.at - a.at).slice(0, PRESENCE_MAX).map(r => ({ c: r.c, at: Number(r.at), w: typeof r.w === "string" ? r.w : null, ...(typeof r.on === "boolean" ? { on: r.on } : {}) }));
+}
+
+// A linked device's connection opened / closed: its OWN linked devices are told at once (owner, 2026-11-29: "If the pc is off, why would
+// the phones not be buying? ... The phones should know when the pc is off and immediately take over"). Until now a device knew the
+// others only by their "I am here" every 15 minutes, so a PC that had stopped was taken for running for up to 45 minutes. The relay
+// already knows the moment a connection closes; it now says so - to the devices of the same person only, with nothing but who (the
+// device's own sealed words, which the relay cannot read) and on / off. A device that flaps is said at most PEER_RATE times a minute.
+export const PEER_RATE = 12;
+export function peerLine(w, on, now) {
+  return typeof w === "string" && WHO.test(w) ? JSON.stringify({ t: "peer", w, on: !!on, at: now }) : null;
 }
 
 // ------------------------------------------------------------------------------------------------ reports and suggestions

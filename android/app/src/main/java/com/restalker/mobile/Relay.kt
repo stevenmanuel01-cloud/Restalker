@@ -74,7 +74,7 @@ object Relay {
                     val w = m["w"].asStr() ?: return@mapNotNull null
                     val at = m["at"].asDouble() ?: return@mapNotNull null
                     w to at / 1000.0 }
-                if (r?.containsKey("peers") == true) { peersAt = System.currentTimeMillis(); peersN = DeskLink.get().takePresence(peers); RkApp.changed() }
+                if (r?.containsKey("peers") == true) { peersAt = System.currentTimeMillis(); peersN = DeskLink.get().takePresence(peers); DeskLink.get().takeLines(r["peers"].asList()); RkApp.changed() }
             } catch (e: Exception) { }
         }, "relay-beat").start()
     }
@@ -137,7 +137,7 @@ object Relay {
         try {
             if (a.containsKey("peers")) {
                 val peers = a["peers"].asList().mapNotNull { x -> val m = x.asMap() ?: return@mapNotNull null; (m["w"].asStr() ?: return@mapNotNull null) to ((m["at"].asDouble() ?: return@mapNotNull null) / 1000.0) }
-                peersAt = now; peersN = DeskLink.get().takePresence(peers)
+                peersAt = now; peersN = DeskLink.get().takePresence(peers); DeskLink.get().takeLines(a["peers"].asList())
             }
         } catch (e: Exception) { }
         val out = LinkedHashMap<String, List<Map<String, Any?>>>()
@@ -273,10 +273,13 @@ object Relay {
                 try {
                     if (o.containsKey("peers")) {
                         val peers = o["peers"].asList().mapNotNull { x -> val m = x.asMap() ?: return@mapNotNull null; (m["w"].asStr() ?: return@mapNotNull null) to ((m["at"].asDouble() ?: return@mapNotNull null) / 1000.0) }
-                        peersAt = now; peersN = DeskLink.get().takePresence(peers); RkApp.changed()
+                        peersAt = now; peersN = DeskLink.get().takePresence(peers); DeskLink.get().takeLines(o["peers"].asList()); RkApp.changed()
                     }
                 } catch (e: Exception) { }
             }
+            // 1.1.10: one of your own linked devices connected / its connection closed - said by the relay the moment it happens
+            // (core/Link.kt, takeLines: a PC whose program stopped is known to be off at once)
+            "peer" -> try { DeskLink.get().takeLines(listOf(o), event = true); RkApp.changed() } catch (e: Exception) { }
             "ok", "no" -> wsAcks.offer(o)
         }
     }
@@ -303,11 +306,13 @@ object Relay {
                 val b = wsBase ?: base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
                 val w = Ws("$b/v1/ws?$want", 20_000)
                 ws = w; wsKey = want; wsHello = 0L; wsError = ""; wsConnects++; wsSince = t0
+                wsHereAt = 0L                                  // (1.1.10: "who is here" is asked right after the hello - who is connected is known at once)
                 var lastPing = t0
                 while (wsThread === Thread.currentThread() && w.open) {
                     val m = w.recv(5_000)
                     val now = System.currentTimeMillis()
                     if (m != null) wsTake(m)
+                    if (wsHello > 0 && now - w.lastRx < 150_000L) try { DeskLink.get().linesAlive() } catch (e: Exception) { }   // (this line is open and was heard on lately)
                     if (now - lastPing >= WS_PING_MS) { lastPing = now; w.ping() }
                     if (wsHello > 0 && now - wsHereAt >= WS_HERE_MS) {
                         wsHereAt = now
@@ -322,6 +327,7 @@ object Relay {
                 was = wsHello > 0
                 if (!was) wsFails++
                 wsHello = 0L
+                try { DeskLink.get().linesUnknown() } catch (e: Exception) { }
                 try { ws?.close() } catch (e: Exception) { }
                 ws = null
             }

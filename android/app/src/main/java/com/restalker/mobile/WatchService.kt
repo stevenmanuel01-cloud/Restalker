@@ -43,6 +43,7 @@ class WatchService : Service() {
             onSighting = { a, pr -> CrowdNet.share(a, pr) },                    // 2.6: the Restalker crowd hears this phone's sightings
             turn = { DeskLink.get().turnPlace() },                              // 1.1.9: your own phones take turns
             onOwn = { a, pr -> ownGo(a, pr) },                                  // 1.1.9: your own linked devices hear it at once
+            deviceState = { deviceState(this) },                                // 1.1.10: screen on / off for the look times in the report
             master = { DeskLink.master() }, boughtOf = { p -> DeskLink.boughtOf(p) },
             rxBytes = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) },      // 2.14: Data by activity (diagnostics)
             // 2.15: the race to checkout between your devices (the shared lock on the relay; only when every linked device knows it)
@@ -128,14 +129,14 @@ class WatchService : Service() {
     private fun pcSilenceCheck() {
         try {
             val s = RkApp.store()
-            val (linked, at, bye) = DeskLink.get().pcHeard()
+            val d = DeskLink.get().pcDown()
             val told = s.readFile("pc_silent_told.txt")?.trim()?.toLongOrNull() ?: 0L
             val now = System.currentTimeMillis()
-            val (what, told2) = com.restalker.mobile.core.PcSilence.decide(linked, at, bye, told, now)
+            val (what, told2) = com.restalker.mobile.core.PcSilence.decide(d.linked, d.since, d.bye, told, now)
             if (told2 != told) s.writeFile("pc_silent_told.txt", told2.toString())
             when (what) {
-                "silent" -> { val w = com.restalker.mobile.core.PcSilence.words(now - (at ?: now)); s.log(w); Notifier.pcSilent(this, "Your PC is not being heard", w) }
-                "back" -> { s.log("Your PC's Restalker is back (it is heard again)."); Notifier.pcSilent(this, "Your PC is back", "Your PC's Restalker is heard again.") }
+                "silent" -> { val w = com.restalker.mobile.core.PcSilence.words(now - (d.since ?: now), d.lineClosed); s.log(w); Notifier.pcSilent(this, "Your PC's Restalker is down", w) }
+                "back" -> { s.log("Your PC's Restalker is back."); Notifier.pcSilent(this, "Your PC is back", "Your PC's Restalker is running again.") }
             }
         } catch (e: Exception) { }
     }
@@ -196,6 +197,13 @@ class WatchService : Service() {
 
     companion object {
         @Volatile var instance: WatchService? = null
+
+        /** 1.1.10: the phone's own state, for the report (how long looks take with the screen on and off). Global facts of the device
+         *  only - never anything about another app. */
+        fun deviceState(ctx: Context): String = try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            (if (pm.isInteractive) "screen on" else "screen off") + (if (pm.isDeviceIdleMode) ", phone idle" else "") + (if (pm.isPowerSaveMode) ", battery saver on" else "")
+        } catch (e: Exception) { "" }
 
         /** 1.1.9: your own linked devices (the PC, your other phones) hear at once that a product is for sale - on the sealed line
          *  between them, in the background (it never makes a look wait). Not linked: nothing is sent. */
