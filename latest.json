@@ -1,8 +1,8 @@
 {
- "version": "v162",
- "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v162_update.zip",
- "sha256": "9036d9693e6963ddce377c4a5edfa64680b4defd59343716666689e05fd152ad",
- "size": 842437,
- "notes": "v162: after a tracker's alert the buying browser also looks at the page with Amazon chosen as the seller, by itself (a reseller in the buy box hid Amazon's own cheaper offer: the Hobbit box, 13 alerts missed). Tracker alerts are pooled: what this PC hears reaches your phones and the other Restalkers, and what a phone or the crowd hears is watched closely here. The alert browser restarts itself when it stops responding, and you are told when tracker alerts are not heard. The program checks its own report after every start and reports a failed part by itself. Everything of v161 is in it (the store sweepers' lost piece is back; the phone link survives a read error; comes back by itself).",
+ "version": "v163",
+ "url": "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/releases/restalker_v163_update.zip",
+ "sha256": "1e5b36b18746ba66d4d23e371022ac5721ce38deffab24009cd4cb5b41e14590",
+ "size": 844416,
+ "notes": "v163: the program's self-check now really runs (v162 had attached it to a part that is switched off), and every hour a light health check looks for what went unnoticed before - tracker alerts not heard, the link to the phones gone, the line to the relay down, hardly any free memory - and sends a report by itself when it finds a fault. The report starts with this PC's own facts and the health, and its raw parts are cut (about half the size). Everything of v162 is in it.",
  "files": 89
 }

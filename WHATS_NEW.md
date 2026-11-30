@@ -2,9 +2,9 @@
 
 Every version that was released to everyone, newest first, and what changed in it. (Test versions that only the owner's devices ran are not listed on their own: their changes are under the version that first brought them to everyone.)
 
-## Restalker for Windows (PC) - v162
+## Restalker for Windows (PC) - v163
 
-v162: after a tracker's alert the buying browser also looks at the page with Amazon chosen as the seller, by itself (a reseller in the buy box hid Amazon's own cheaper offer: the Hobbit box, 13 alerts missed). Tracker alerts are pooled: what this PC hears reaches your phones and the other Restalkers, and what a phone or the crowd hears is watched closely here. The alert browser restarts itself when it stops responding, and you are told when tracker alerts are not heard. The program checks its own report after every start and reports a failed part by itself. Everything of v161 is in it (the store sweepers' lost piece is back; the phone link survives a read error; comes back by itself).
+v163: the program's self-check now really runs (v162 had attached it to a part that is switched off), and every hour a light health check looks for what went unnoticed before - tracker alerts not heard, the link to the phones gone, the line to the relay down, hardly any free memory - and sends a report by itself when it finds a fault. The report starts with this PC's own facts and the health, and its raw parts are cut (about half the size). Everything of v162 is in it.
 
 The PC program updates itself; its title bar shows the version that is running.
 
