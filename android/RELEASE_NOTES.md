@@ -5,7 +5,8 @@
   Wi-Fi (mobile data only if you allow it: Settings, Other stores) and within a data budget: what a store's page costs is measured
   at each look, and the round through the stores spends at most 15 MB an hour on them while charging, 6 on battery and 3 on mobile
   data - so a page every half minute where pages are light, every few minutes where they are heavy; each link at most every
-  10 minutes. A restock another Restalker reports is looked at at once, whatever the budget. It does not look there at all while
+  10 minutes, and a page this device could buy at (the product is set to Buy and you switched that store on) comes round three
+  times as often as one it can only tell you about. A restock another Restalker reports is looked at at once, whatever the budget. It does not look there at all while
   a PC of yours is watching, because the PC reads those stores every few seconds and this device shows the PC's readings.
 - It can buy there too - at the stores YOU switch on. Settings, Other stores: sign in to the store in the app's browser, then switch
   that store on. From then on a product set to Buy is bought there when this device itself sees it in stock at or under your cap,

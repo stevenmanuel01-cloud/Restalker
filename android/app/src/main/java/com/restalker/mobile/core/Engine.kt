@@ -729,12 +729,17 @@ class Engine(private val store: Store, private val page: Page, private val alert
         }
         val gap = storeGap(net, bat, batMs)
         if (now() - storeAny < gap) return false
-        var best: Pair<Product, Stores.Link>? = null; var bestAt = Long.MAX_VALUE
+        var best: Pair<Product, Stores.Link>? = null; var bestAge = -1.0
         for (p in watched) for (l in Stores.links(p)) {
             if (now() < (storeRest[l.store.key] ?: 0L)) continue
             val last = maxOf(storeLookAt["${p.id}|${l.store.key}"] ?: 0L, l.at)
-            if (now() - last < maxOf(STORE_EVERY_MS, batMs) * (if (slack) 1 else 2)) continue
-            if (last < bestAt) { bestAt = last; best = p to l }
+            val age = now() - last
+            if (age < maxOf(STORE_EVERY_MS, batMs) * (if (slack) 1 else 2)) continue
+            // within the data budget the pages are few: what this device could BUY there (the product is set to Buy and you switched
+            // that store on) comes round STORE_BUY_WEIGHT times as often as what it can only tell you about - a restock it may buy
+            // is the one that must not be found late. Nothing is left out: the longer a page waits, the more it counts.
+            val w = if (st.buying && p.buy && p.cap > 0 && !p.purchased && !p.attempted && l.store.key in st.storeBuy) STORE_BUY_WEIGHT else 1.0
+            if (age * w > bestAge) { bestAge = age * w; best = p to l }
         }
         val b = best ?: return false
         storeLook(b.first, b.second, null)
@@ -1461,6 +1466,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val STORE_MB_H_BATTERY = 6.0
         const val STORE_MB_H_MOBILE = 3.0
         const val STORE_PAGE_GUESS = 1_000_000L      // a store page before the first one was measured (and where bytes cannot be counted)
+        const val STORE_BUY_WEIGHT = 3.0             // a page this device may buy at comes round this many times as often as one it only tells about
         const val STORE_SLACK_MS = 8_000L
         const val STORE_GAP_MS = 30_000L
         const val STORE_GAP_BATTERY_MS = 120_000L

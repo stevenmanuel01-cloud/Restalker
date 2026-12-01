@@ -3167,6 +3167,15 @@ object CoreTests {
             w3.engine.send(Engine.Cmd.StoreSeen("${A}03", "target", 80.0)); w3.runFor(20_000L)
             val atOnce = n0 == 2 && w3.amz.storeOpens.size == 3
             w3.runFor(6 * 60_000L); val held = w3.amz.storeOpens.size == 3
+            // the few pages go first to what this device could BUY there: a product set to Buy at a store you switched on comes
+            // round three times as often as one it can only tell you about - and nothing is left out
+            val w4 = World(); w4.batt = 80 to true; w4.amz.storePageBytes = 2_000_000L
+            for (i in 1..2) w4.atStore("$A%02d".format(i), "target", 100.0, true, stock = false, storeOn = true, sku = "10012345%02d".format(i))
+            for (i in 3..6) w4.atStore("$A%02d".format(i), "walmart", 100.0, false, stock = false, storeOn = false, sku = "10012345%02d".format(i))
+            w4.runFor(10 * 60 * 60_000L)
+            val per = w4.amz.storeOpens.groupingBy { it.first.substringAfterLast("10012345").take(2) }.eachCount()
+            val buyLinks = listOf("01", "02").map { per[it] ?: 0 }; val tellLinks = listOf("03", "04", "05", "06").map { per[it] ?: 0 }
+            val weighted = buyLinks.min() >= 2 * tellLinks.max() && tellLinks.min() >= 4 && w4.amz.storeOpens.size in 70..85
             // the report says what a page costs here and what follows from it
             val txt = heavy.engine.storesText()
             val said = txt.contains("a store page costs about 1953 KB here (measured over ${heavy.amz.storeOpens.size} looks)") && txt.contains("at most 15 / 6 / 3 MB an hour") &&
@@ -3174,8 +3183,8 @@ object CoreTests {
             val guess = World().engine.storesText().contains("a store page costs about 976 KB here (not measured yet - a guess)")
             println("    272: light=$lightOk (${light.amz.storeOpens.size} pages, ${"%.1f".format(mbPerHour(light, 60))} MB/h) heavy=$heavyOk (${heavy.amz.storeOpens.size} pages, ${"%.1f".format(mbPerHour(heavy, 120))} MB/h, gaps ${g.take(4).map { it / 1000 }}) " +
                 "battery=$batOk (${bat.amz.storeOpens.size}, ${"%.1f".format(mbPerHour(bat, 180))} MB/h) mobile=$cellOk (${cell.amz.storeOpens.size}, ${"%.1f".format(mbPerHour(cell, 240))} MB/h) first=$first faster=$faster ($slow then ${w2.amz.storeOpens.size - slow}) " +
-                "atOnce=$atOnce ($n0 -> ${w3.amz.storeOpens.size}) held=$held said=$said guess=$guess | ${txt.take(420)}")
-            lightOk && heavyOk && batOk && cellOk && first && faster && atOnce && held && said && guess
+                "atOnce=$atOnce ($n0 -> ${w3.amz.storeOpens.size}) held=$held weighted=$weighted (to buy $buyLinks, to tell $tellLinks) said=$said guess=$guess | ${txt.take(420)}")
+            lightOk && heavyOk && batOk && cellOk && first && faster && atOnce && held && weighted && said && guess
         }
         t("271_activity_folds_a_store_restock_into_one_entry_that_names_the_store") {
             // 1.1.11: the other stores' lines ("in stock at Target at ...", "CHECKOUT at Target started", "not bought at Target - ...")
