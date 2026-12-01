@@ -14,6 +14,10 @@
 - What the app never does at a store: answer a robot check (that store rests and you are told once a day), type a password, or
   keep or type a card's security code - if a store asks for one, you are told and finish that order yourself. While a linked PC
   buys, the PC does these stores and this device only tells you.
+- When a checkout at a store does not finish: a page that did not answer is tried again after 30 and after 60 seconds (three
+  tries for one restock, then the next restock starts afresh); a store that wants you - a sign-in, its word about the payment -
+  is left alone until you looked into it in the app's browser; Place order that was pressed without an answer coming back
+  counts as "maybe ordered" (you are asked to look in your orders there) and is never pressed a second time.
 - A restock another Restalker saw at one of those stores now makes this device look there at once (until now only Amazon
   sightings were used), and this device's own sightings at those stores go to the crowd too - the product, the store, the price
   and the time, nothing else.

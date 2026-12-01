@@ -230,7 +230,8 @@ data class Settings(
     //  storesWatch: this device looks at your watched products' pages at those stores too - when no PC of yours is watching them
     //    (a linked PC that watches reads them far more often and tells this device), on Wi-Fi unless storesOnData is on.
     //  storeBuy: the stores this device may BUY at - none until YOU switch one on (after signing in there in the app's browser).
-    //  storeSigninAt: a store that asked to sign in at its checkout - no checkout there until you used the app's browser (or 1 hour).
+    //  storeSigninAt: a store that asked to sign in at its checkout, or did not take the payment - no checkout there until you used
+    //    the app's browser (or 6 hours).
     val storesWatch: Boolean = true,
     val storesOnData: Boolean = false,
     val storeBuy: List<String> = emptyList(),

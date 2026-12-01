@@ -1138,10 +1138,19 @@ class ScreenTests {
             s.products().forEach { s.remove(it.id) }; s.writeFile("folded.json", "[]")
             s.setSettings { com.restalker.mobile.core.Settings().copy(watching = false, buying = false, reportAsked = true, autoReport = false) }
             cm.setCookie("https://www.amazon.com", "x-main=storepicture"); cm.flush()
-            s.add(prod("B0TEST0001", "The Hobbit Collector Booster Box", "2026", "The Hobbit").copy(cap = 460.0, msrp = 455.88, practiceOkAt = now - 86_400_000L))
-            s.add(prod("B0TEST0003", "Reality Fracture Play Booster Box", "2026", "Reality Fracture").copy(cap = 170.0, msrp = 164.99))
-            s.add(prod("B0TEST0002", "Reality Fracture Secret Lair Bundle", "2026", "Reality Fracture").copy(cap = 110.0, msrp = 107.99))
-            s.add(prod("B0TEST0004", "Edge of Eternities Bundle", "2025", "Edge of Eternities").copy(cap = 55.0, msrp = 53.99))
+            // (1.1.11: each product is shown with what was last seen of it - the pictures do not depend on how far the first looks got)
+            s.add(prod("B0TEST0001", "The Hobbit Collector Booster Box", "2026", "The Hobbit", buyable = true, price = 455.88).copy(cap = 460.0, msrp = 455.88, practiceOkAt = now - 86_400_000L,
+                // (1.1.11: the other stores of the product, as this device last saw them - for the store picture "store_7_stores")
+                others = listOf(
+                    linkedMapOf<String, Any?>("s" to "Target", "st" to "in", "pr" to 455.99, "at" to now - 40_000L, "u" to "https://www.target.com/p/the-hobbit-collector-booster-box/-/A-1001234567"),
+                    linkedMapOf<String, Any?>("s" to "Walmart", "st" to "over", "pr" to 529.0, "at" to now - 95_000L, "u" to "https://www.walmart.com/ip/The-Hobbit-Collector-Booster-Box/20238910984"),
+                    linkedMapOf<String, Any?>("s" to "Best Buy", "st" to "out", "pr" to null, "at" to now - 130_000L, "u" to "https://www.bestbuy.com/site/the-hobbit-collector-booster-box/6686925.p?skuId=6686925"),
+                    linkedMapOf<String, Any?>("s" to "GameStop", "st" to "out", "pr" to null, "at" to now - 170_000L, "u" to "https://www.gamestop.com/toys-games/trading-cards/products/the-hobbit-collector-booster-box/20036547.html"))))
+            // (no store page is opened for the pictures: the rows above are what is shown)
+            s.setSettings { it.copy(storesWatch = false) }
+            s.add(prod("B0TEST0003", "Reality Fracture Play Booster Box", "2026", "Reality Fracture", buyable = true, price = 164.99).copy(cap = 170.0, msrp = 164.99))
+            s.add(prod("B0TEST0002", "Reality Fracture Secret Lair Bundle", "2026", "Reality Fracture", price = 107.99).copy(cap = 110.0, msrp = 107.99))
+            s.add(prod("B0TEST0004", "Edge of Eternities Bundle", "2025", "Edge of Eternities", price = 54.99).copy(cap = 55.0, msrp = 53.99))
             s.add(prod("B0TEST0905", "Edge of Eternities Collector Booster Box", "2025", "Edge of Eternities", price = 847.97).copy(cap = 400.0, msrp = 359.88, watch = false))
             s.add(prod("B0TEST0906", "Star Trek Beam Me Up Bundle", "2026", "Star Trek", price = 99.99).copy(cap = 100.0, msrp = 99.99, watch = false))
             s.addPurchase(com.restalker.mobile.core.Purchase(now - 3 * 86_400_000L, "B0TEST0906", "Star Trek Beam Me Up Bundle", 99.99, null, true))
@@ -1149,7 +1158,7 @@ class ScreenTests {
             compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle(); Thread.sleep(1_500)
             toList(hasTestTag("watching")); Thread.sleep(500)
             compose.onNodeWithTag("watching").performClick()                 // Start
-            Thread.sleep(22_000)                                              // every product is looked at; the alerts' pop-ups are gone again
+            Thread.sleep(40_000)                                              // every product is looked at (a look at most every 6 s); the alerts' pop-ups are gone again
             compose.waitForIdle()
             runCatching { toList(hasTestTag("watching")); Thread.sleep(800); shot("store_1_watch") }
             runCatching { toList(hasTestTag("product-B0TEST0003")); Thread.sleep(800); shot("store_2_list") }
@@ -1157,6 +1166,7 @@ class ScreenTests {
                 toList(hasTestTag("product-B0TEST0001")); compose.onNodeWithTag("product-B0TEST0001").performClick(); compose.waitForIdle()
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("product-screen").fetchSemanticsNodes().isNotEmpty() }
                 Thread.sleep(1_200); shot("store_3_product")
+                runCatching { compose.onNodeWithTag("others-B0TEST0001").performScrollTo(); compose.waitForIdle(); Thread.sleep(900); shot("store_7_stores") }
             }
             runCatching { androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack(); compose.waitForIdle(); Thread.sleep(700) }
             runCatching { compose.onNodeWithTag("tab1").performClick(); compose.waitForIdle(); Thread.sleep(1_200); shot("store_4_bought") }

@@ -2806,11 +2806,24 @@ object CoreTests {
             // the press got no answer AND nothing came: maybe ordered (never "not placed")
             val (c, sc) = world { it.placeLost = true; it.noConfirm = true }
             val lostAndSilent = sc.places == 1 && c.p(A).attempted && !c.p(A).buy && !c.p(A).purchased && c.store.log().any { it.contains("order at Target unclear") }
-            // the store itself says the order was NOT placed: it may be tried again (a new look later), and it is
+            // the store itself says the order was NOT placed because of the payment: Place order is NOT pressed again and again - you are
+            // told once, and nothing is tried at that store until you used the app's browser there (the product itself is not locked)
             val (d, sd) = world { it.placeRefused = "payment was declined" }
-            val refused = sd.places == 1 && !d.p(A).attempted && d.p(A).buy && !d.p(A).purchased && d.store.log().any { it.contains("not bought at Target - ORDER NOT PLACED - payment was declined") } && d.said.problems.any { it.contains("payment was declined") }
-            sd.placeRefused = null; d.runFor(25 * 60_000L)
+            d.runFor(25 * 60_000L)
+            val refused = sd.places == 1 && !d.p(A).attempted && d.p(A).buy && !d.p(A).purchased && d.store.log().any { it.contains("not bought at Target - ORDER NOT PLACED - payment was declined") } &&
+                d.said.problems.any { it.contains("payment was declined") } && d.said.needYou.count { it.startsWith("Target did not take the payment") } == 1
+            sd.placeRefused = null; d.store.setSettings { it.copy(storeSigninAt = emptyMap()) }      // (you looked into it in the app's browser)
+            sd.items.values.first().stock = false; d.runFor(11 * 60_000L); sd.items.values.first().stock = true; d.runFor(11 * 60_000L)       // ... and at the next restock it is bought
             val triedAgain = sd.places == 2 && d.p(A).purchased
+            // a checkout that fails for no clear reason (here: Place order greyed out) is tried again after a short wait - 3 times for one
+            // restock, then you are told and the next restock starts afresh
+            val (g, sg) = world { it.placeMissing = true }
+            g.runFor(25 * 60_000L)
+            val tries = g.amz.pressed.count { it == "place" }
+            val bounded = tries == 3 && sg.places == 0 && g.said.needYou.count { it.startsWith("Checkout at Target is not finishing") } == 1 && !g.p(A).attempted && g.p(A).buy
+            val quick = g.amz.storeOpens.map { it.second }.let { t -> t.size >= 3 && t[2] - t[0] < 4 * 60_000L }         // (the three tries come within minutes, not at 10-minute turns)
+            sg.placeMissing = false; sg.items.values.first().stock = false; g.runFor(11 * 60_000L); sg.items.values.first().stock = true; g.runFor(11 * 60_000L)
+            val nextRestock = sg.places == 1 && g.p(A).purchased
             // the thank-you page shows no order number: bought and told - but "Buy 2" does not go on by itself without a number
             val (e, se) = world { it.orderShown = false }
             val noNumber = se.places == 1 && e.p(A).purchased && e.p(A).orderNumber == null && e.said.storeBought == listOf("$A|Target|null")
@@ -2820,8 +2833,8 @@ object CoreTests {
             val w3 = World(); w3.batt = 80 to true; val s3 = w3.atStore(A, "target", 100.0, buy = true, price = 89.99); s3.orderShown = false
             w3.store.update(w3.p(A).id) { it.copy(qty = 2, qtySince = w3.clock.t) }; w3.runFor(30 * 60_000L)
             val buyTwoNoNumber = s3.places == 1 && w3.p(A).purchased
-            println("    265: unclear=$unclear notAgain=$notAgain lostButPlaced=$lostButPlaced lostAndSilent=$lostAndSilent refused=$refused triedAgain=$triedAgain (${sd.places}) noNumber=$noNumber buyTwo=$buyTwo (${s2.places}) buyTwoNoNumber=$buyTwoNoNumber")
-            unclear && notAgain && lostButPlaced && lostAndSilent && refused && triedAgain && noNumber && buyTwo && buyTwoNoNumber
+            println("    265: unclear=$unclear notAgain=$notAgain lostButPlaced=$lostButPlaced lostAndSilent=$lostAndSilent refused=$refused triedAgain=$triedAgain (${sd.places}) bounded=$bounded ($tries tries) quick=$quick nextRestock=$nextRestock noNumber=$noNumber buyTwo=$buyTwo (${s2.places}) buyTwoNoNumber=$buyTwoNoNumber")
+            unclear && notAgain && lostButPlaced && lostAndSilent && refused && triedAgain && bounded && quick && nextRestock && noNumber && buyTwo && buyTwoNoNumber
         }
         t("266_another_restalker_saw_it_at_a_store_this_phone_looks_there_at_once_and_buys_what_it_sees_itself") {
             val A = "B0TEST0001"
@@ -2845,11 +2858,17 @@ object CoreTests {
             val w2 = World(); w2.net = "mobile"; val s2 = w2.atStore(A, "walmart", 100.0, buy = true, price = 89.99, stock = false)
             w2.engine.send(Engine.Cmd.StoreSeen(A, "walmart", 89.99)); w2.runFor(60_000L)
             val wordAlone = s2.places == 0 && w2.amz.storeOpens.size == 1 && w2.row(A, "walmart").st == "out" && w2.amz.pressed.isEmpty()
+            val w3 = World(); w3.batt = 80 to true; val s3 = w3.atStore(A, "walmart", 100.0, buy = true, price = 89.99)
+            w3.engine.pausedFor = "you are using the browser"
+            w3.engine.send(Engine.Cmd.StoreSeen(A, "walmart", 89.99)); w3.runFor(30_000L)
+            val browserKept = w3.amz.storeOpens.isEmpty() && s3.places == 0
+            w3.engine.pausedFor = null; w3.runFor(3 * 60_000L)
+            val afterBrowser = s3.places == 1
             // this phone's own store sighting goes to the crowd with the store's name
             val sg = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9, "Best Buy"); val sg0 = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9); val sgBad = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9, "Somewhere")
             val shares = sg["s"] == "Best Buy" && sg0["s"] == "Amazon" && sgBad["s"] == "Amazon" && Crowd.clean(sg, 1.8e9)?.s == "Best Buy" && w.storeSightings == listOf("$A|Walmart|89.99")
-            println("    266: quiet=$quiet overNotLooked=$overNotLooked looked=$looked ($took $noLink $twice) boughtItself=$boughtItself wordAlone=$wordAlone shares=$shares")
-            quiet && overNotLooked && looked && boughtItself && wordAlone && shares
+            println("    266: quiet=$quiet overNotLooked=$overNotLooked looked=$looked ($took $noLink $twice) boughtItself=$boughtItself wordAlone=$wordAlone browserKept=$browserKept afterBrowser=$afterBrowser shares=$shares")
+            quiet && overNotLooked && looked && boughtItself && wordAlone && browserKept && afterBrowser && shares
         }
         t("267_your_devices_take_a_stores_one_cart_one_at_a_time_the_claim_is_made_before_anything_is_added") {
             val A = "B0TEST0001"

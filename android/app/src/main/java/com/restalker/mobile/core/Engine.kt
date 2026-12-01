@@ -159,7 +159,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
         while (!quit) {
             try { step() } catch (e: InterruptedException) { break } catch (e: Exception) { log("! engine problem: ${e.message?.take(160)}"); waitFor(5_000) }
         }
-        store.flushLog()
+        // (1.1.11: the last lines are written when watching ends - a folder that is gone by then must not end the app with an error.
+        //  Seen once on a test phone: the next test had already cleared the folder.)
+        try { store.flushLog() } catch (e: Exception) { }
     }
 
     /** One step: a command, or the next product that is due, or a short wait. Public for the tests. */
@@ -309,6 +311,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 val link = Stores.links(p).firstOrNull { it.store.key == c.store } ?: return
                 val nt = network()
                 if (!s().watching || !inHours() || !s().storesWatch || nt == null || (s().wifiOnly && nt != "wifi") || now() < (storeRest[link.store.key] ?: 0L)) return
+                if (pausedFor != null) return                                  // (you are using the app's browser - e.g. signing in at a store: it is not taken away from you)
                 val cp = c.price
                 if (cp != null && p.cap > 0 && cp > p.cap + 0.001) {
                     val k = "${p.id}|${link.store.key}"; val last = crowdOver[k] ?: 0L
@@ -686,6 +689,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private val storeTold = HashMap<String, Long>()               // "<id>|<store>" -> the restock (its start) you were told about
     private val storeFail = HashMap<String, Pair<Int, Long>>()    // "<id>|<store>" -> (checkouts that failed in a row, none before)
     private val storeOver = HashMap<String, Long>()               // "<id>|<store>" -> a checkout found it over the cap: held until
+    private val storeAgain = HashMap<String, Long>()              // "<id>|<store>" -> a checkout there failed: looked at again at this time (not at its usual turn)
     private val storeStats = LinkedHashMap<String, IntArray>()    // store -> looks, in stock, over the cap, sold out, not read, wrong page, checks, checkouts, bought
     private val storeLast = LinkedHashMap<String, String>()       // store -> the last look, in words
     private fun stat(key: String, i: Int) { storeStats.getOrPut(key) { IntArray(9) }[i]++ }
@@ -702,7 +706,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (desktopBuys() || !(overrideDesk == p.id || mayBuyHere())) return false
         if (now() < (storeFail["${p.id}|$key"]?.second ?: 0L)) return false
         val si = st.storeSigninAt[key] ?: 0L
-        return !(si > 0 && now() - si < 60 * 60_000L)
+        return !(si > 0 && now() - si < STORE_HOLD_MS)
     }
 
     /** The other stores' turn: the link whose last reading is the oldest, when one is due. -> true when a page was looked at. */
@@ -710,6 +714,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val st = s()
         if (!st.storesWatch || !(net == "wifi" || st.storesOnData)) return false
         if (try { pcWatches() } catch (e: Exception) { false }) return false          // (your PC reads them, far more often)
+        // a checkout there just failed while the product was in stock: its page is looked at again as soon as the short wait after
+        // the failure is over - a restock does not wait for the link's usual turn (10 minutes) or for the gap between store pages
+        val retry = storeAgain.entries.firstOrNull { it.value <= now() }?.key
+        if (retry != null) {
+            storeAgain.remove(retry)
+            for (p in watched) for (l in Stores.links(p)) if ("${p.id}|${l.store.key}" == retry && now() >= (storeRest[l.store.key] ?: 0L)) { storeLook(p, l, null); return true }
+        }
         val gap = maxOf(if (bat.second) STORE_GAP_MS else STORE_GAP_BATTERY_MS, batMs)
         if (now() - storeAny < gap) return false
         var best: Pair<Product, Stores.Link>? = null; var bestAt = Long.MAX_VALUE
@@ -764,7 +775,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val p = store.product(p0.id) ?: run { busyWith = "idle"; return }
         if (look.state == "wrong") { storeIn.remove(k); detail("${p.label} at $name: ${look.text} - not counted."); busyWith = "idle"; return }
         if (look.state != "in") {
-            storeIn.remove(k)
+            storeIn.remove(k); storeAgain.remove(k)
             if (tip != null) detail("${p.label}: not in stock at $name when this phone looked (${look.text}).")
             busyWith = "idle"; return
         }
@@ -874,34 +885,62 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 alerts.needYou("Check your $name orders", "${p.label}: ${r.reason}. Restalker will not buy it again until you press Re-arm.", p)
             }
             else -> {
-                // not bought. The one-order lock is taken back only when it was never set, or the store itself said "not placed"
-                val quiet = r.kind in listOf("cancelled", "soldout", "overcap", "other")
+                // Not bought. The one-order lock is taken back (it was never set, or the store itself said "not placed").
+                // What happens next depends on why:
+                //  - sold out meanwhile / switched off: nothing - the next look decides;
+                //  - over the cap in the cart or at the checkout: left alone for 2 hours (the page showed another price or none);
+                //  - the store wants YOU (a check, a sign-in, its payment, tax / fees / shipping over the limits, a security code):
+                //    you are told once, and nothing is tried there until you looked into it - never again and again;
+                //  - anything else (a page that did not answer, a button that was not there): the page is looked at again after a
+                //    short wait (30 s, then 60 s), at most STORE_TRIES times for one restock - then you are told, and the next
+                //    restock there starts afresh.
+                val payment = r.kind == "failed" && Regex("declin|payment|card|billing|security code|cvv", RegexOption.IGNORE_CASE).containsMatchIn(r.reason)
+                val kind = if (payment) "payment" else r.kind
+                val n = (storeFail[k]?.first ?: 0) + 1
                 var waitWord = ""
-                if (r.kind == "overcap") storeOver[k] = now() + STORE_OVER_MS
-                if (!quiet && r.kind !in listOf("check", "signin", "needyou")) {
-                    val n = (storeFail[k]?.first ?: 0) + 1
-                    val rest = REST_STEPS[minOf(n - 1, REST_STEPS.size - 1)]
-                    storeFail[k] = n to now() + rest
-                    waitWord = " ($name is tried again for it in ${rest / 1000} s at the earliest; a new restock there ends the wait)"
+                when (kind) {
+                    "cancelled", "soldout", "other" -> {}
+                    "overcap" -> { storeOver[k] = now() + STORE_OVER_MS; storeFail[k] = n to now() + STORE_OVER_MS }
+                    "check", "signin", "payment" -> {}                                  // (the STORE is held, below - until you looked into it; then the next look goes on)
+                    "needyou" -> storeFail[k] = n to Long.MAX_VALUE / 4                 // (this restock: not again; a new one starts afresh)
+                    else -> if (n >= STORE_TRIES) {
+                        storeFail[k] = n to Long.MAX_VALUE / 4
+                        waitWord = " ($n tries for this restock did not finish - $name is tried again at the next restock there)"
+                    } else {
+                        val rest = REST_STEPS[minOf(n - 1, REST_STEPS.size - 1)]
+                        storeFail[k] = n to now() + rest
+                        storeAgain[k] = now() + rest + 500
+                        waitWord = " ($name is looked at again for it in ${rest / 1000} s)"
+                    }
                 }
                 store.update(p.id) { it.copy(inProgress = false, attempted = false, status = (if (r.kind == "failed") "NOT BOUGHT at $name - " else "STOPPED at $name - ") + r.reason.take(150)) }
                 log("${p.label}: not bought at $name - ${r.reason}$waitWord")
-                when (r.kind) {
+                fun tellOnce(title: String, text: String) { if (now() - (storeNeed[key] ?: 0L) > STORE_HOLD_MS) { storeNeed[key] = now(); alerts.needYou(title, text, p) } }
+                when (kind) {
                     "check" -> {
                         stat(key, 6)
-                        val n = (storeRestN[key] ?: 0) + 1; storeRestN[key] = n
-                        val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(n - 1, 2)))
+                        val c = (storeRestN[key] ?: 0) + 1; storeRestN[key] = c
+                        val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(c - 1, 2)))
                         storeRest[key] = now() + rest
-                        if (now() - (storeNeed[key] ?: 0L) > 60 * 60_000L) { storeNeed[key] = now()
-                            alerts.needYou("$name wants to check it's you", "${p.label}: ${r.reason}. Open the app, Settings, Other stores, $name - and finish it yourself in the app's browser. Restalker never answers it; $name rests ${rest / 60_000} min on this device.", p) }
+                        tellOnce("$name wants to check it's you", "${p.label}: ${r.reason}. Open the app, Settings, Other stores, $name - and finish it yourself in the app's browser. Restalker never answers it; $name rests ${rest / 60_000} min on this device.")
                     }
                     "signin" -> {
                         store.setSettings { it.copy(storeSigninAt = it.storeSigninAt + (key to now())) }
-                        if (now() - (storeNeed[key] ?: 0L) > 60 * 60_000L) { storeNeed[key] = now()
-                            alerts.needYou("Sign in to $name", "${p.label} was in stock at $name, but $name asks you to sign in before checking out. Open the app, Settings, Other stores, $name - sign in there (tick \"Keep me signed in\"). Nothing is bought at $name until then.", p) }
+                        tellOnce("Sign in to $name", "${p.label} was in stock at $name, but $name asks you to sign in before checking out. Open the app, Settings, Other stores, $name - sign in there (tick \"Keep me signed in\"). Nothing is bought at $name until then.")
+                    }
+                    "payment" -> {
+                        // (the store's own word about the payment: it concerns the account, not this product - nothing is tried at that
+                        //  store until you used the app's browser there, or for an hour)
+                        store.setSettings { it.copy(storeSigninAt = it.storeSigninAt + (key to now())) }
+                        alerts.problem("${p.label}: not bought at $name - ${r.reason}")
+                        tellOnce("$name did not take the payment", "${p.label}: ${r.reason}. Open $name in the app's browser (Settings, Other stores) and check the card and address there. Nothing is bought at $name until you did.")
                     }
                     "needyou" -> alerts.needYou("$name needs you", "${p.label}: ${r.reason} - not bought. Open $name in the app's browser (Settings, Other stores) if you still want it.", p)
-                    else -> if (!quiet) alerts.problem("${p.label}: not bought at $name - ${r.reason}")
+                    "cancelled", "soldout", "overcap", "other" -> {}
+                    else -> {
+                        alerts.problem("${p.label}: not bought at $name - ${r.reason}")
+                        if (n == STORE_TRIES) alerts.needYou("Checkout at $name is not finishing", "${p.label}: $n checkouts at $name did not finish (last: ${r.reason.take(120)}). It is tried again at the next restock there.", p)
+                    }
                 }
             }
         }
@@ -1381,7 +1420,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val STORE_HINT_GAP_MS = 20_000L
         const val STORE_REST_MS = 30 * 60_000L      // a store showed a human / security check: none of its pages for this long (doubling to 2 h)
         const val STORE_REST_MAX_MS = 2 * 3_600_000L
-        const val STORE_OVER_MS = 2 * 3_600_000L    // a checkout there found the price over the cap: not started again for this long by a page that shows no price
+        const val STORE_OVER_MS = 2 * 3_600_000L    // a checkout there found the price over the cap: not started again for this long
+        const val STORE_HOLD_MS = 6 * 3_600_000L    // a store asked for a sign-in / did not take the payment: nothing is tried there until the app's browser was used, or this long
+        const val STORE_TRIES = 3                   // checkouts for ONE restock at a store that may fail for no clear reason before it is left to the next restock
         const val LIGHT_GAP_MS = 6_000L           // at least this long between two looks of this phone (at most 10 a minute; the PC's own rule is 18)
         const val PAGE_EVERY_LOOKS = 10           // each product's whole page is still opened at every 10th of its turns (the check-up: picture, name, a check of the list) ...
         const val PAGE_EVERY_MS = 15 * 60_000L    // ... and never more often than this

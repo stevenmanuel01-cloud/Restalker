@@ -1436,7 +1436,8 @@ class MainActivity : ComponentActivity() {
                 if (p.others.isNotEmpty()) Column(Modifier.fillMaxWidth().background(Color.White, Look.card).padding(16.dp).testTag("others-${p.asin}"),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Other stores", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text("What the linked PC sees there. Open takes you to that store's page - to buy it yourself, or to save it to a list there (this app buys on Amazon only).",
+                    // (1.1.11: this device reads those stores too, and buys there at the stores you switched on)
+                    Text("What was last seen there - by this device, or by your PC. Open takes you to that store's page. Restalker buys there only at the stores you switched on (Settings, Other stores).",
                         color = Look.Muted, fontSize = 11.sp, lineHeight = 15.sp)
                     p.others.forEach { o ->
                         val st = o["st"] as? String ?: ""; val pr = (o["pr"] as? Number)?.toDouble(); val at = (o["at"] as? Number)?.toLong() ?: 0L
