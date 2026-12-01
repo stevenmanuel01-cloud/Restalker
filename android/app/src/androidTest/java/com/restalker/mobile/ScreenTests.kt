@@ -1185,7 +1185,8 @@ class ScreenTests {
             s.add(prod("B0TEST0905", "Edge of Eternities Collector Booster Box", "2025", "Edge of Eternities", price = 847.97).copy(cap = 400.0, msrp = 359.88, watch = false))
             s.add(prod("B0TEST0906", "Star Trek Beam Me Up Bundle", "2026", "Star Trek", price = 99.99).copy(cap = 100.0, msrp = 99.99, watch = false))
             s.addPurchase(com.restalker.mobile.core.Purchase(now - 3 * 86_400_000L, "B0TEST0906", "Star Trek Beam Me Up Bundle", 99.99, null, true))
-            s.addPurchase(com.restalker.mobile.core.Purchase(now - 9 * 86_400_000L, "B0TEST0003", "Reality Fracture Play Booster Box", 164.99, null, true))
+            // (1.1.11: one of the two was bought at another store - the Bought page lists it under that store)
+            s.addPurchase(com.restalker.mobile.core.Purchase(now - 9 * 86_400_000L, "B0TEST0003", "Reality Fracture Play Booster Box", 164.99, null, true, store = "Target"))
             compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle(); Thread.sleep(1_500)
             toList(hasTestTag("watching")); Thread.sleep(500)
             compose.onNodeWithTag("watching").performClick()                 // Start
