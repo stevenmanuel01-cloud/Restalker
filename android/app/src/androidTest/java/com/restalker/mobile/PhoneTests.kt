@@ -700,7 +700,12 @@ class PhoneTests {
         assertEquals("none at Amazon", 0, site.places)
         assertTrue("bought, Buy is off, the store's order number is kept: $q", q.purchased && q.attempted && !q.buy && q.orderNumber == shop.orders[0])
         val pu = RkApp.store().purchases()
-        assertTrue("the purchase is written down as bought at Target: $pu", pu.size == 1 && pu[0].note == "at Target" && pu[0].order == shop.orders[0] && pu[0].price == 89.99)
+        assertTrue("the purchase is written down as bought at Target: $pu", pu.size == 1 && pu[0].store == "Target" && pu[0].verified && pu[0].order == shop.orders[0] && pu[0].price == 89.99)
+        // (the Bought screen and the linked devices get the store's own name - never "Amazon" for a purchase made elsewhere)
+        val mine = com.restalker.mobile.core.Buys.mine(pu, "this phone")
+        assertTrue("the Bought screen names Target: $mine", mine.size == 1 && mine[0].store == "Target" &&
+            com.restalker.mobile.core.Buys.mark(mine[0]) == ("Order confirmed by Target" to true))
+        assertEquals("the linked devices hear Target", "Target", com.restalker.mobile.core.Buys.post(pu)[0]["s"])
         assertEquals("the store's cart is empty after the order", 0, shop.cartSize())
         assertTrue("Activity says so: ${tail()}", RkApp.store().log().any { it.contains("BOUGHT at Target") })
         assertEquals("the row shows what was seen there", "in", Stores.links(q).first().st)

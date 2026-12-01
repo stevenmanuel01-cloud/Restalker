@@ -84,7 +84,7 @@ object Diag {
             if (f.isFile) sb.append("\n${if (f.name.contains("sent")) "Earlier crash (already reported)" else "Crash"}:\n${f.readText().take(3000)}\n")
         } catch (e: Exception) { }
         sb.append("\nPurchases (${s.purchases().size}):\n")
-        for (x in s.purchases().take(20)) sb.append("- ${t.format(Date(x.at))} ${x.asin} ${x.price?.let { "\$" + Engine.money(it) } ?: ""} order ${x.order ?: "-"} verified=${x.verified} ${x.note}\n")
+        for (x in s.purchases().take(20)) sb.append("- ${t.format(Date(x.at))} ${x.store} ${x.asin} ${x.price?.let { "\$" + Engine.money(it) } ?: ""} order ${x.order ?: "-"} verified=${x.verified} ${x.note}\n")
         sb.append("\nLog (newest last):\n")
         s.log().takeLast(300).forEach { sb.append(it).append('\n') }
         return sb.toString()

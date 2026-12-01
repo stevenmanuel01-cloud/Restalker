@@ -152,11 +152,15 @@ data class Product(
     }
 }
 
-data class Purchase(val at: Long, val asin: String, val name: String, val price: Double?, val order: String?, val verified: Boolean, val note: String = "") {
-    fun toMap(): Map<String, Any?> = linkedMapOf("at" to at, "asin" to asin, "name" to name, "price" to price, "order" to order, "verified" to verified, "note" to note)
+/** One purchase by this device. [verified]: at Amazon = found in your Amazon orders; at another store (1.1.11) = that store's own
+ *  page confirmed the order and showed its number. [store]: the store's name as shown ("Amazon" for everything saved before 1.1.11). */
+data class Purchase(val at: Long, val asin: String, val name: String, val price: Double?, val order: String?, val verified: Boolean, val note: String = "",
+                    val store: String = "Amazon") {
+    fun toMap(): Map<String, Any?> = linkedMapOf("at" to at, "asin" to asin, "name" to name, "price" to price, "order" to order, "verified" to verified, "note" to note,
+        "store" to store)
     companion object {
         fun fromMap(m: Map<String, Any?>) = Purchase(m["at"].asLong() ?: 0, m["asin"].asStr() ?: "", m["name"].asStr() ?: "", m["price"].asDouble(),
-            m["order"].asStr(), m["verified"].asBool(), m["note"].asStr() ?: "")
+            m["order"].asStr(), m["verified"].asBool(), m["note"].asStr() ?: "", (m["store"].asStr() ?: "").take(20).ifBlank { "Amazon" })
     }
 }
 

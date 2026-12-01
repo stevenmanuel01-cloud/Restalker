@@ -8,7 +8,7 @@ Every number below has a reason next to it and a list of what depends on it - a 
 | Part | What it does | Runs where |
 |---|---|---|
 | PC program | Watches all stores, buys in its own browsers, hears tracker sites | The owner's Windows PC |
-| Phone app | Watches Amazon, buys on Amazon, hears tracker apps on the phone | Each Android phone / tablet |
+| Phone app | Watches Amazon and (1.1.11) the other stores; buys on Amazon and at the other stores its user switched on; hears tracker apps on the phone | Each Android phone / tablet |
 | Relay | Passes sealed words between one person's devices; pools sightings and tracker alerts for everyone; counts devices | Cloudflare (one for all users) |
 | Message service (ntfy) | Second road for the same sealed words when the relay cannot be reached; the owner's own reports | Public service, 250 messages a day per home |
 | GitHub | Updates for PC and phone, the shared product list, release notes | github.com |
@@ -23,7 +23,7 @@ Each device works alone. Linking only adds: one shared product list, "who buys",
 | Fast line (sealed, through the relay; ntfy as second road) | "Look now" (a device saw stock), the PC's checkout result, the shared lock | Under a second | Racing to the checkout, never two orders |
 | Open connection to the relay | Nothing by itself - that it is OPEN is the sign | Closing is known within seconds | "Is that device's program running right now?" |
 | Heartbeat to the relay | "I am here" | Every 15 min | Fallback when the open connection says nothing |
-| Crowd line (relay, anonymous) | "Product X seen at Amazon for $Y", tracker alerts | Under a second | Everyone watching X looks at once |
+| Crowd line (relay, anonymous) | "Product X seen at store S for $Y" (Amazon or another store), tracker alerts | Under a second | Everyone watching X looks at once - at that store |
 
 A change made on one device (Buy switched on, a cap) reaches the others at once. The 15 / 30 / 45 minute numbers
 below are only "still here" signs for when nothing changes.
@@ -59,7 +59,31 @@ phone may both order once. (Before 1.1.10 the same could happen after 45 min.)
 
 Pace rules, in order: watch hours -> Wi-Fi only -> Amazon asked to slow down -> stand-by (30 min) -> PC up (10 min) ->
 battery 50 % (5 min) / 25 % (15 min) -> the look setting. Never less than 6 s between two looks.
+Since 1.1.11: plugged in AND on Wi-Fi the stand-by and PC-up paces do not apply (they exist for battery and data) - every device
+looks at its own pace at its own offset moments, none waits for another.
 The light look switches itself off for 10 min (doubling to 2 h) after 6 unreadable answers, one refusal, or 3 check-up pages that disagree.
+
+## The other stores on the phone (1.1.11: Target, Walmart, Best Buy, GameStop - core/Stores.kt, StoreRun.kt, Engine "storeTurn")
+
+Amazon stays first. A store's page is read by the desktop's own page part for that store (unchanged copy), in the app's browser.
+
+| Number | What | Reason | Depends on it |
+|---|---|---|---|
+| 8 s | A store page is opened only when the next Amazon look is at least this far away | A store page takes up to about 8 s to open and settle; Amazon must not wait for it | Amazon pace |
+| 2x | ... or when that product's page there has not been read for twice its usual time | With many products the next Amazon look is never 8 s away; the stores must not be left out | - |
+| 30 s (2 min on battery) | Least time between two store pages | A whole page each time: data, battery, and no burst at a store from one phone | Data use |
+| 10 min | Each product at each store | The pace of a backup look; the crowd line brings a restock in under a second in between | - |
+| 20 s | A reported restock (crowd line) opens that page at once, but not again within this time | Several devices report the same restock | - |
+| 30 min, doubling to 2 h | A store that shows a human / security check: none of its pages | Never answered; told once a day per store | - |
+| 2 h | A checkout there found the price over the cap | The page showed another price than the checkout | - |
+| 6 h, or until the app's browser was used | A store asked for a sign-in or did not take the payment: no checkout there | It concerns the account, not the product | Settings.storeSigninAt |
+| 3 tries, after 30 s and 60 s | Checkouts for one restock that did not finish for no clear reason | Then the next restock starts afresh | REST_STEPS (shared with Amazon) |
+
+Not looked at by the phone: while the linked PC is watching (it reads the stores itself, far more often - the phone hears each
+sighting on the crowd line), on mobile data unless allowed, while a restock at Amazon is watched closely.
+
+Known limit: a store restock seen by the PC reaches a linked phone on the crowd line, not on the sealed fast line (that one carries
+Amazon restocks). With crowd sharing off, the phone learns of it only by its own looks.
 
 ## Looking (PC)
 
@@ -78,6 +102,12 @@ and told once with the Remote Desktop button; it is never answered by the progra
 - One order per product: the lock is written before Place your order.
 - A robot check, a code, a puzzle is never answered.
 - Other users: at most 3 purchases per product. Best Buy: never pickup.
+- Phone at another store (1.1.11): only at a store its user switched on on that device (none by default); never while a linked PC
+  buys (the PC buys at the stores - one store account has ONE cart, two devices cannot race in it); among a user's phones the
+  product is claimed BEFORE the cart, for the same reason (at Amazon: right before Place your order). The page must show the same
+  product (the store's number, the kind of box, the set); the totals are checked like the desktop's (tax up to 12 %, fees up to $6,
+  shipping up to $20); a card's security code is never typed; Place order without an answer counts as "maybe ordered" and is never
+  pressed twice.
 
 ## Reports
 

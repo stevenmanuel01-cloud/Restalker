@@ -71,7 +71,13 @@ class Notifier(private val ctx: Context) : Alerts {
 
     override fun needYou(title: String, text: String, p: Product?) {
         val b = base(CH_NEED, title, text)
-        if (title.contains("check it's you") || title.contains("Sign in")) b.addAction(0, if (title.contains("Sign in")) "Sign in" else "Show browser",
+        // 1.1.11: a message about another store opens that store in the app's browser - its sign-in, its orders or its cart
+        val shop = com.restalker.mobile.core.Stores.ALL.firstOrNull { title.contains(it.name) }
+        val n = shop?.let { com.restalker.mobile.core.Stores.ALL.indexOf(it) } ?: 0
+        if (shop != null && (title.contains("asks you to sign in") || title.startsWith("Sign in to "))) b.addAction(0, "Sign in at ${shop.name}", openBrowser(shop.signin, 20 + n))
+        else if (shop != null && title.startsWith("Check your")) b.addAction(0, "Your ${shop.name} orders", openBrowser(shop.orders, 30 + n))
+        else if (shop != null && !title.contains("check it's you")) b.addAction(0, "Open ${shop.name}", openBrowser(shop.cart, 40 + n))
+        else if (title.contains("check it's you") || title.contains("Sign in")) b.addAction(0, if (title.contains("Sign in")) "Sign in" else "Show browser",
             if (title.contains("Sign in")) openBrowser(BrowserActivity.SIGNIN_URL, 9) else openBrowser(null, 8))
         if (wants("need")) post(idFor("n", title + (p?.id ?: "")), b.build())
         NtfyOut.send("need", title, "$text (${DeskLink.name()})")

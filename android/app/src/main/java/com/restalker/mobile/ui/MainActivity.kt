@@ -1695,8 +1695,8 @@ class MainActivity : ComponentActivity() {
             Text(SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(x.at)) + (x.price?.let { "  ·  \$${Engine.money(it)}" } ?: ""),
                 fontSize = 13.sp, color = Look.Ink, fontWeight = if (withName) FontWeight.Normal else FontWeight.SemiBold)
             Text("${x.store}  ·  ${x.device}" + (if (x.mine) " (this device)" else "") + "  ·  ${x.by}", fontSize = 12.sp, color = Look.Muted)
-            if (x.mine && x.verified != null) Chip(if (x.verified) "In your Amazon orders" else x.note.ifBlank { "Not found in your orders - check Amazon" },
-                if (x.verified) Look.TealSoft else Look.AmberSoft, if (x.verified) Look.TealText else Look.AmberText, Modifier.padding(top = 6.dp))
+            com.restalker.mobile.core.Buys.mark(x)?.let { (words, good) ->
+                Chip(words, if (good) Look.TealSoft else Look.AmberSoft, if (good) Look.TealText else Look.AmberText, Modifier.padding(top = 6.dp)) }
         }
     }
 
@@ -1879,38 +1879,6 @@ class MainActivity : ComponentActivity() {
                     }
                     HorizontalDivider(color = Look.Line)
                     SwitchRow("Wi-Fi only", "Saves mobile data", st.wifiOnly, "wifionly") { on -> store.setSettings { it.copy(wifiOnly = on) }; store.log("Wi-Fi only switched ${if (on) "ON" else "OFF"}.") }
-                    // 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though
-                    // it is primary)"): Target, Walmart, Best Buy, GameStop. Looking there is on; BUYING there is off for every store until
-                    // you switch it on (after signing in there) - nothing about your purchases changes by itself
-                    SubHead("Other stores")
-                    Text("Target, Walmart, Best Buy and GameStop. Amazon always comes first. This device looks at your watched products there " +
-                        "when no PC of yours is watching (a PC reads them far more often and this device shows its readings), and tells you about a restock.",
-                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).testTag("stores-note"))
-                    SwitchRow("Look at the other stores", "Off = only what your PC or other Restalkers report is shown", st.storesWatch, "stores-watch") { on ->
-                        store.setSettings { it.copy(storesWatch = on) }; store.log("Look at the other stores switched ${if (on) "ON" else "OFF"}.")
-                        WatchService.instance?.engine?.send(Engine.Cmd.Wake) }
-                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi (a store page is 1 to 3 MB each time)", st.storesOnData, "stores-data") { on ->
-                        store.setSettings { it.copy(storesOnData = on) }; store.log("Other stores on mobile data switched ${if (on) "ON" else "OFF"}.") }
-                    for (sx in com.restalker.mobile.core.Stores.ALL) {
-                        val buysHere = sx.key in st.storeBuy
-                        HorizontalDivider(color = Look.Line)
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 44.dp).testTag("store-${sx.key}"), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(sx.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text(if (buysHere) "Buys here: products set to Buy, at or under your cap, shipped (never store pickup)" else "Only tells you - nothing is bought here",
-                                    fontSize = 12.sp, lineHeight = 16.sp, color = if (buysHere) Look.TealText else Look.Muted)
-                            }
-                            TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) { Text("Sign in") }
-                            Switch(checked = buysHere, onCheckedChange = { on ->
-                                store.setSettings { it.copy(storeBuy = if (on) (it.storeBuy + sx.key).distinct() else it.storeBuy - sx.key) }
-                                store.log("Buying at ${sx.name} switched ${if (on) "ON" else "OFF"} on this device.")
-                            }, modifier = Modifier.testTag("store-buy-${sx.key}"), colors = Look.sw())
-                        }
-                    }
-                    Text("Switch a store on only after you signed in there (Sign in - tick \"Keep me signed in\"; the app never types a password). " +
-                        "A store's robot check is never answered and a card's security code is never kept or typed by the app: you are told, and you finish it yourself. " +
-                        "While a linked PC buys, the PC does these stores and this device only tells you.",
-                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp).testTag("stores-rules"))
                     SubHead("Practice checkout")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("practice-any")) {
                         Text("Tests the whole checkout on this phone, without the PC: paste a link of ANY Amazon item that is in stock (a cheap one is fine). " +
@@ -1970,6 +1938,43 @@ class MainActivity : ComponentActivity() {
                         }
                         WatchService.instance?.dataText()?.takeIf { it.isNotEmpty() }?.let { Text(it, color = Look.Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
                     }
+                }
+                // ---- 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though
+                // it is primary)"): Target, Walmart, Best Buy, GameStop - a section of their own, so "Settings, Other stores" (said in every
+                // message about them) is found at once. Looking there is on; BUYING there is off for every store until you switch it on
+                // (after signing in there) - nothing about your purchases changes by itself
+                                Section("stores", "Other stores", if (!st.storesWatch) "Not looked at by this device - only what your PC or other Restalkers report"
+                    else com.restalker.mobile.core.Stores.ALL.filter { it.key in st.storeBuy }.map { it.name }.let { on ->
+                        "Target, Walmart, Best Buy, GameStop · " + if (on.isEmpty()) "only tells you (buying is off at all four)" else "buys at " + on.joinToString(", ") },
+                    summaryTag = "stores-summary") {
+                    Text("Target, Walmart, Best Buy and GameStop. Amazon always comes first. This device looks at your watched products there " +
+                        "when no PC of yours is watching (a PC reads them far more often and this device shows its readings), and tells you about a restock.",
+                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).testTag("stores-note"))
+                    SwitchRow("Look at the other stores", "Off = only what your PC or other Restalkers report is shown", st.storesWatch, "stores-watch") { on ->
+                        store.setSettings { it.copy(storesWatch = on) }; store.log("Look at the other stores switched ${if (on) "ON" else "OFF"}.")
+                        WatchService.instance?.engine?.send(Engine.Cmd.Wake) }
+                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi (a store page is 1 to 3 MB each time)", st.storesOnData, "stores-data") { on ->
+                        store.setSettings { it.copy(storesOnData = on) }; store.log("Other stores on mobile data switched ${if (on) "ON" else "OFF"}.") }
+                    for (sx in com.restalker.mobile.core.Stores.ALL) {
+                        val buysHere = sx.key in st.storeBuy
+                        HorizontalDivider(color = Look.Line)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 44.dp).testTag("store-${sx.key}"), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(sx.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(if (buysHere) "Buys here: products set to Buy, at or under your cap, shipped (never store pickup)" else "Only tells you - nothing is bought here",
+                                    fontSize = 12.sp, lineHeight = 16.sp, color = if (buysHere) Look.TealText else Look.Muted)
+                            }
+                            TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) { Text("Sign in") }
+                            Switch(checked = buysHere, onCheckedChange = { on ->
+                                store.setSettings { it.copy(storeBuy = if (on) (it.storeBuy + sx.key).distinct() else it.storeBuy - sx.key) }
+                                store.log("Buying at ${sx.name} switched ${if (on) "ON" else "OFF"} on this device.")
+                            }, modifier = Modifier.testTag("store-buy-${sx.key}"), colors = Look.sw())
+                        }
+                    }
+                    Text("Switch a store on only after you signed in there (Sign in - tick \"Keep me signed in\"; the app never types a password). " +
+                        "A store's robot check is never answered and a card's security code is never kept or typed by the app: you are told, and you finish it yourself. " +
+                        "While a linked PC buys, the PC does these stores and this device only tells you.",
+                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp).testTag("stores-rules"))
                 }
                 // ---- 2.12: notifications - which kinds, and the watching notice
                                 Section("notes", "Notifications", if (!notes) "Not allowed on this phone - tap to fix" else com.restalker.mobile.core.NotifyPrefs.summary(st) +
@@ -2251,13 +2256,14 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("glossary"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(
                 "Watch" to "Restalker looks at the product all day and tells you when it is in stock. No cap needed.",
-                "Buy" to "Restalker orders it by itself when it is in stock at or under your cap (one order, unless you chose 2 or 3).",
+                "Buy" to "Restalker orders it by itself when it is in stock at or under your cap (one order, unless you chose 2 or 3) - at Amazon, and at the other stores you switched on.",
+                "Other stores" to "Target, Walmart, Best Buy and GameStop. Restalker looks there too and tells you. It buys there only at the stores you signed in to and switched on (Settings, Other stores).",
                 "Cap" to "The most you will pay. Needed only to buy.",
                 "In stock" to "Seen for sale - by this device, your PC or another Restalker.",
                 "In stock now" to "Seen for sale in the last 6 hours. Older than that it says \"Was in stock\" in grey.",
                 "Checked / seen ... ago" to "How old that look is. A watched product is looked at all day; one that is not watched only once when the app opens, or by your linked PC.",
                 "Over cap" to "For sale, but above your cap - not bought.",
-                "Missed (sold out)" to "It sold out at Amazon before the order went through. Nothing was bought.",
+                "Missed (sold out)" to "It sold out before the order went through. Nothing was bought.",
                 "Checkout (2 tries)" to "Restalker tried twice during the same restock.",
                 "Another of your devices buys it" to "Your PC or another linked phone is the one that orders; this one stands by.",
                 "Stalkers active now" to "Every phone, tablet and PC running Restalker and sharing right now - all hunting restocks together. The same number on every device.",

@@ -2683,7 +2683,7 @@ object CoreTests {
             val p = w.p(A)
             val ordered = shop.places == 1 && shop.orders == listOf("ORD-1000") && shop.lockAtPlace == true && shop.cart.isEmpty()
             val booked = p.purchased && p.attempted && !p.buy && !p.inProgress && p.orderNumber == "ORD-1000" && w.store.log().any { it.contains("BOUGHT at Target for \$89.99 - order ORD-1000") } &&
-                w.store.purchases().let { it.size == 1 && it[0].order == "ORD-1000" && it[0].note == "at Target" && it[0].price == 89.99 && it[0].asin == A }
+                w.store.purchases().let { it.size == 1 && it[0].order == "ORD-1000" && it[0].store == "Target" && it[0].verified && it[0].note == "" && it[0].price == 89.99 && it[0].asin == A }
             val told = w.said.storeBought == listOf("$A|Target|ORD-1000") && w.said.bought.isEmpty() && w.said.storeRestocks.isEmpty()
             // every request that presses a button was put ONCE (never the asking way, which asks again when no answer comes)
             val PRESS = setOf("buynow", "add", "removeover", "qty1", "ship", "remove", "tocheckout", "dismiss", "advance", "place", "cvv", "cvvsubmit")
@@ -2797,7 +2797,7 @@ object CoreTests {
             // pressed, and the store never says anything: maybe ordered - not bought again, you are asked to look
             val (a, sa) = world { it.noConfirm = true }
             val unclear = sa.places == 1 && a.p(A).attempted && !a.p(A).purchased && !a.p(A).buy && a.store.log().any { it.contains("order at Target unclear") } &&
-                a.said.needYou.any { it.startsWith("Check your Target orders") } && a.store.purchases().let { it.size == 1 && it[0].order == null && it[0].note.contains("unclear") }
+                a.said.needYou.any { it.startsWith("Check your Target orders") } && a.store.purchases().let { it.size == 1 && it[0].order == null && it[0].store == "Target" && !it[0].verified && it[0].note == "Unclear - check your Target orders" }
             a.runFor(40 * 60_000L)
             val notAgain = sa.places == 1
             // the press got no answer back (the page moved on), and the store's thank-you page came: bought
@@ -2956,6 +2956,104 @@ object CoreTests {
             val shippedOff = shipped == null || Extras.parse(shipped).let { c -> c.paid.isEmpty() && c.supportUrl == "" && c.codes.isEmpty() && c.merchUrl == "" && c.shops.isEmpty() }
             println("    269: allOff=$allOff wrapped=$wrapped tagged=$tagged never=$never support=$support later=$later kept=$kept shipped file read=${shipped != null} off=$shippedOff")
             allOff && wrapped && tagged && never && support && later && kept && shippedOff
+        }
+        t("270_a_purchase_keeps_its_store_on_the_bought_screen_for_linked_devices_and_in_saved_data") {
+            // 1.1.11: a purchase at another store was shown under "Amazon" with "In your Amazon orders" (the store was a fixed word)
+            val t0 = 1_800_000_000_000L
+            val amazonOk = Purchase(t0, "B0A", "Box A", 10.0, "111-1", true)
+            val amazonNot = Purchase(t0 + 1, "B0B", "Box B", 11.0, "111-2", false)
+            val amazonUnclear = Purchase(t0 + 2, "B0C", "Box C", 12.0, null, false, "unclear - check Amazon")
+            val targetOk = Purchase(t0 + 3, "B0D", "Box D", 13.0, "9001", true, "", store = "Target")
+            val targetNoNumber = Purchase(t0 + 4, "B0E", "Box E", 14.0, null, false, "Target confirmed the order - its number was not shown", store = "Target")
+            val bbUnclear = Purchase(t0 + 5, "B0F", "Box F", 15.0, null, false, "Unclear - check your Best Buy orders", store = "Best Buy")
+            val gsBare = Purchase(t0 + 6, "B0G", "Box G", 16.0, null, false, "", store = "GameStop")
+            val all = listOf(amazonOk, amazonNot, amazonUnclear, targetOk, targetNoNumber, bbUnclear, gsBare)
+            val mine = Buys.mine(all, "my phone")
+            val stores = mine.map { it.store } == listOf("Amazon", "Amazon", "Amazon", "Target", "Target", "Best Buy", "GameStop")
+            val marks = mine.map { Buys.mark(it) } == listOf(
+                "In your Amazon orders" to true, "Not found in your orders - check Amazon" to false, "unclear - check Amazon" to false,
+                "Order confirmed by Target" to true, "Target confirmed the order - its number was not shown" to false,
+                "Unclear - check your Best Buy orders" to false, "Check your GameStop orders" to false)
+            // another device's purchase has no mark (its order list is not this device's to look into)
+            val others = Buys.fromLink(Buys.clean(Buys.post(all)), "PC").all { Buys.mark(it) == null }
+            // what the linked devices get: the store's own name, and it comes back as that store
+            val sent = Buys.post(all).associate { it["a"] to it["s"] }
+            val posted = sent == mapOf("B0A" to "Amazon", "B0B" to "Amazon", "B0C" to "Amazon", "B0D" to "Target", "B0E" to "Target", "B0F" to "Best Buy", "B0G" to "GameStop")
+            val heard = Buys.fromLink(Buys.clean(Buys.post(all)), "Phone 2").associate { it.asin to it.store } == sent.mapKeys { it.key as String }.mapValues { it.value as String }
+            // saved data: the store survives a save and a load; a purchase saved before 1.1.11 (no store) is Amazon's; nonsense is not kept
+            val round = all.map { Purchase.fromMap(MiniJson.obj(MiniJson.write(it.toMap()))!!) } == all
+            val old = Purchase.fromMap(mapOf("at" to t0, "asin" to "B0A", "name" to "Box A", "price" to 10.0, "order" to "111-1", "verified" to true, "note" to ""))
+            val oldIsAmazon = old == amazonOk && old.store == "Amazon"
+            val blank = Purchase.fromMap(mapOf("at" to t0, "asin" to "B0A", "name" to "Box A", "store" to "   ")).store == "Amazon" &&
+                Purchase.fromMap(mapOf("at" to t0, "asin" to "B0A", "name" to "Box A", "store" to "x".repeat(90))).store.length == 20
+            // the same purchase heard from two devices is still shown once, and two stores' purchases of one product are two
+            val twice = Buys.all(listOf(Buys.mine(listOf(targetOk), "my phone"), Buys.fromLink(Buys.clean(Buys.post(listOf(targetOk))), "PC"))).size == 1
+            val twoStores = Buys.all(listOf(Buys.mine(listOf(targetOk, targetOk.copy(store = "Amazon", order = "111-9")), "my phone"))).size == 2
+            println("    270: stores=$stores marks=$marks others=$others posted=$posted heard=$heard round=$round oldIsAmazon=$oldIsAmazon blank=$blank twice=$twice twoStores=$twoStores")
+            stores && marks && others && posted && heard && round && oldIsAmazon && blank && twice && twoStores
+        }
+        t("271_activity_folds_a_store_restock_into_one_entry_that_names_the_store") {
+            // 1.1.11: the other stores' lines ("in stock at Target at ...", "CHECKOUT at Target started", "not bought at Target - ...")
+            // were not known to the Activity screen: the entry did not name the store, and the checkout and its end stood as raw lines
+            val N = "Magic: The Gathering | The Hobbit Collector Booster Box"
+            val raw = listOf(
+                // 1. bought at Target (the same product is in stock at Amazon over the cap meanwhile - its own entry)
+                "11-30 09:00:00  $N: in stock at Target at \$89.99 - buying it there now.",
+                "11-30 09:00:01  $N: CHECKOUT at Target started (\$89.99, cap \$100.00)",
+                "11-30 09:00:02    Target checkout step: opening the product page",
+                "11-30 09:00:03  $N: in stock at \$140.00 - you were sent a message.",
+                "11-30 09:00:09  $N: BOUGHT at Target for \$89.99 - order 102030000000.",
+                "11-30 09:00:09  $N: 1 of 2 bought - the next order follows (Buy 2).",
+                // 2. Walmart: not switched on -> only told
+                "11-30 10:00:00  Nauctis Bundle: in stock at Walmart at \$54.97 (another Restalker spotted it first) - you were sent a message (Walmart is not switched on for buying on this device - Settings, Other stores).",
+                // 3. Best Buy: two tries, then sold out
+                "11-30 11:00:00  Star Trek Box: in stock at Best Buy at \$399.99 - buying it there now.",
+                "11-30 11:00:01  Star Trek Box: CHECKOUT at Best Buy started (\$399.99, cap \$410.00)",
+                "11-30 11:00:20  Star Trek Box: not bought at Best Buy - the cart did not show it - looked at again in 30 s",
+                "11-30 11:00:51  Star Trek Box: CHECKOUT at Best Buy started (\$399.99, cap \$410.00)",
+                "11-30 11:01:10  Star Trek Box: not bought at Best Buy - Best Buy says it is sold out",
+                // 4. GameStop: the order's answer never came
+                "11-30 12:00:00  Avatar Box: in stock at GameStop - buying it there now.",
+                "11-30 12:00:01  Avatar Box: CHECKOUT at GameStop started (cap \$300.00)",
+                "11-30 12:01:40  ! Avatar Box: order at GameStop unclear - Place order was pressed and GameStop did not answer. Not bought again (press Re-arm after checking your GameStop orders).",
+                // 5. the PC buys there
+                "11-30 13:00:00  Final Fantasy Box: in stock at Target at \$149.99 - your PC buys at Target (this device only tells you).",
+                // 6. no message could be shown (at Amazon and at a store)
+                "11-30 14:00:00  Edge Box: in stock at \$70.00 - NO message could be shown: notifications are switched off for Restalker in the phone's settings",
+                "11-30 14:30:00  Edge Box: in stock at Target at \$71.00 - NO message could be shown: notifications are switched off for Restalker in the phone's settings",
+                // 7. a store's robot check (no product's entry)
+                "11-30 15:00:00  ! Target: Target shows a human / security check. Restalker never answers it - Target's pages rest 30 min on this device.",
+                // 8. a checkout line alone (the app was started in between)
+                "11-30 16:00:00  Lorwyn Box: CHECKOUT at Walmart started (\$120.00, cap \$130.00)",
+                "11-30 16:00:30  Lorwyn Box: BOUGHT at Walmart for \$120.00 (Walmart's page confirmed the order; its number was not shown).")
+            val kept = raw.filter { ActivityLog.important(it) }
+            val ev = ActivityLog.events(kept)
+            val txt = ev.map { "${it.time} ${it.product} | ${it.text} | ${it.tone}" }
+            txt.forEach { println("    $it") }
+            val want = listOf(
+                "16:00 Lorwyn Box | In stock at Walmart \$120.00 → checkout → bought at \$120.00 | 1",
+                "15:00  | Target: Target shows a human / security check. Restalker never answers it - Target's pages rest 30 min on this device | -1",
+                "14:30 Edge Box | In stock at Target \$71.00 → no message could be shown (notifications are switched off for Restalker in the phone's settings) | 0",
+                "14:00 Edge Box | In stock \$70.00 → no message could be shown (notifications are switched off for Restalker in the phone's settings) | 0",
+                "13:00 Final Fantasy Box | In stock at Target \$149.99 → another of your devices buys it | 0",
+                "12:00 Avatar Box | Checkout at GameStop → order unclear - check your GameStop orders | -1",
+                "11:00 Star Trek Box | In stock at Best Buy \$399.99 → checkout (2 tries) → missed (sold out) | -1",
+                "10:00 Nauctis Bundle | In stock at Walmart \$54.97 (another Restalker spotted it) → you were sent a message | 0",
+                "09:00 $N | In stock \$140.00 → you were sent a message | 0",
+                "09:00 $N | In stock at Target \$89.99 → checkout → bought at \$89.99 · order 102030000000 · 1 of 2 bought - the next order follows (Buy 2) | 1")
+            val same = txt == want
+            if (!same) want.zip(txt + List(maxOf(0, want.size - txt.size)) { "(missing)" }).filter { it.first != it.second }.forEach { println("      WANT ${it.first}\n      GOT  ${it.second}") }
+            // the step lines are not entries; the unclear order is one entry, not two
+            val noSteps = kept.none { it.contains("checkout step") } && ev.none { it.text.contains("checkout step") }
+            // Amazon's own lines read as before (172 and 173 check that too): a name with "at" in it is not taken for a store
+            val amazon = ActivityLog.events(listOf("11-30 09:00:00  Cards at Target Field Box: in stock at \$10.00 - you were sent a message.")).map { "${it.product} | ${it.text}" } ==
+                listOf("Cards at Target Field Box | In stock \$10.00 → you were sent a message")
+            // a checkout that started without a price read: the cap is not shown as the price (at Amazon neither)
+            val noCapAsPrice = ActivityLog.events(listOf("11-30 09:00:00  X Box: CHECKOUT started (cap \$300.00)", "11-30 09:00:30  X Box: not bought - the page did not answer",
+                "11-30 10:00:00  Y Box: CHECKOUT at Target started (cap \$50.00)", "11-30 10:00:30  Y Box: not bought at Target - the page did not answer")).map { it.text } ==
+                listOf("Checkout at Target → not bought (the page did not answer)", "Checkout → not bought (the page did not answer)")
+            println("    271: same=$same (${txt.size} entries) noSteps=$noSteps amazon=$amazon noCapAsPrice=$noCapAsPrice")
+            same && noSteps && amazon && noCapAsPrice
         }
         t("254_an_offer_over_your_cap_is_told_to_the_crowd_once_per_price_a_buyable_one_at_every_change") {
             // 1.1.11: a reseller's standing offer over the cap (the list cannot be read for one look in between) is the same offer, not news

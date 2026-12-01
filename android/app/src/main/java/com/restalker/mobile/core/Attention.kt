@@ -76,13 +76,17 @@ object ActivityLog {
     /** [tone]: 1 good (bought), -1 needs a look (missed, not bought, unclear, a problem), 0 news. */
     data class Event(val day: String, val time: String, val product: String, val text: String, val tone: Int)
 
-    private class Ep(val day: String, val time: String, val product: String, var lastMin: Int) {
+    /** [shop]: 1.1.11 - the other store this restock was at (null = Amazon): its entry says so, and it is kept apart from the same
+     *  product's restock at Amazon. */
+    private class Ep(val day: String, val time: String, val product: String, var lastMin: Int, val shop: String? = null) {
+        val key: String get() = if (shop == null) product else "$product|$shop"
         var price: String? = null; var spotted = false; var action: String? = null
         var tries = 0; var practice = false; var result: String? = null; var tone = 0; var closed = false
         fun text(): String {
             val parts = ArrayList<String>()
-            if (price != null || action != null || tries == 0) parts += "In stock" + (price?.let { " $it" } ?: "") + if (spotted) " (another Restalker spotted it)" else ""
-            if (tries > 0) parts += (if (practice) "practice checkout" else "checkout") + if (tries > 1) " ($tries tries)" else ""
+            val at = shop?.let { " at $it" } ?: ""
+            if (price != null || action != null || tries == 0) parts += "In stock$at" + (price?.let { " $it" } ?: "") + if (spotted) " (another Restalker spotted it)" else ""
+            if (tries > 0) parts += (if (practice) "practice checkout" else "checkout") + (if (parts.isEmpty()) at else "") + if (tries > 1) " ($tries tries)" else ""
             else action?.let { parts += it }
             result?.let { parts += it }
             return parts.joinToString(" → ").replaceFirstChar { it.uppercase() }
@@ -93,8 +97,12 @@ object ActivityLog {
         (day.substring(0, 2).toInt() * 31 + day.substring(3, 5).toInt()) * 1440 + time.substring(0, 2).toInt() * 60 + time.substring(3, 5).toInt()
     } catch (e: Exception) { 0 }
 
-    private val HEAD = Regex("^(.+?): (?=in stock|CHECKOUT|PRACTICE|[Pp]ractice checkout|BOUGHT|not bought|stopped - |order unclear|price drop|" +
+    private val SHOPS = Stores.ALL.joinToString("|") { Regex.escape(it.name) }
+    private val HEAD = Regex("^(.+?): (?=in stock|CHECKOUT|PRACTICE|[Pp]ractice checkout|BOUGHT|not bought|stopped - |order unclear|order at (?:$SHOPS) unclear|price drop|" +
         "Place your order|at Place your order|the PC|another of your devices|\\d+ of \\d+ bought|all \\d+ bought)")
+    /** 1.1.11: a line about another store ("in stock at Target at $89.99", "CHECKOUT at Target started", "BOUGHT at Target for",
+     *  "not bought at Target - ", "order at Target unclear") - the store is taken out of it and kept with the entry. */
+    private val AT_SHOP = Regex("^(in stock|CHECKOUT|BOUGHT|not bought|order) at ($SHOPS)(?![A-Za-z0-9]) ?")
     private val SOLD_OUT = Regex("sold out|no longer available|unavailable|out of stock", RegexOption.IGNORE_CASE)
     private val PRICE = Regex("\\$[0-9][0-9,]*(\\.[0-9]{2})?")
     /** A reason, short: up to its first bracket / dash / full stop (at most 70 letters). */
@@ -103,7 +111,8 @@ object ActivityLog {
     /** The important lines (oldest first, as kept) -> events, newest first. */
     fun events(lines: List<String>): List<Event> {
         val out = ArrayList<Pair<Int, Event>>()                  // (start minute, event) - an episode is written when it closes
-        val open = LinkedHashMap<String, Ep>()
+        val open = LinkedHashMap<String, Ep>()                   // (by product - and by store when it is not Amazon)
+        val lastBought = HashMap<String, String>()               // product -> the entry its last purchase is in
         var n = 0
         fun close(e: Ep) { if (!e.closed) { e.closed = true; out += minutes(e.day, e.time) * 10000 + (n++ % 10000) to Event(e.day, e.time, e.product, e.text(), e.tone) } }
         for (line in lines) {
@@ -112,20 +121,28 @@ object ActivityLog {
             val warn = text0.startsWith("! ")
             val text = text0.removePrefix("! ")
             val now = minutes(day, time)
-            for (e in open.values.toList()) if (now - e.lastMin > 30) { close(e); open.remove(e.product) }
+            for (e in open.values.toList()) if (now - e.lastMin > 30) { close(e); open.remove(e.key) }
             val m = HEAD.find(text)                               // (a name may itself hold ": " - "Magic: The Gathering | ...")
             val product = m?.groupValues?.get(1) ?: ""
-            val rest = if (m != null) text.substring(m.range.last + 1) else text
-            fun ep(): Ep = open[product]?.takeIf { !it.closed } ?: Ep(day, time, product, now).also { open[product] = it }
+            val rest0 = if (m != null) text.substring(m.range.last + 1) else text
+            val sm = if (product.isNotEmpty()) AT_SHOP.find(rest0) else null
+            val shop = sm?.groupValues?.get(2)                    // (null: a line about Amazon - or one that names no store)
+            val rest = if (sm != null) sm.groupValues[1] + " " + rest0.substring(sm.range.last + 1) else rest0
+            // the entry a line belongs to: its product's at its store. "2 of 3 bought" names no store - it belongs to the purchase before it
+            val counted = shop == null && product.isNotEmpty() && Regex("^(\\d+ of \\d+ bought|all \\d+ bought)").containsMatchIn(rest)
+            val key = if (shop != null) "$product|$shop" else if (counted) (lastBought[product] ?: product) else product
+            fun ep(): Ep = open[key]?.takeIf { !it.closed } ?: Ep(day, time, product, now, shop).also { open[key] = it }
             when {
                 product.isNotEmpty() && rest.startsWith("in stock") -> {
-                    open[product]?.let { if (it.result != null || it.tries > 0) { close(it); open.remove(product) } }
+                    open[key]?.let { if (it.result != null || it.tries > 0) { close(it); open.remove(key) } }
                     val e = ep(); e.lastMin = now
                     e.price = e.price ?: PRICE.find(rest)?.value
                     if (rest.contains("another Restalker spotted it first")) e.spotted = true
                     val act = rest.substringAfter(" - ", "").trimEnd('.')
                     e.action = when {
-                        act.isEmpty() || act.startsWith("buying it now") -> e.action
+                        act.isEmpty() || act.startsWith("buying it now") || act.startsWith("buying it there now") -> e.action
+                        // (1.1.11: the entry said "you were sent a message" for the line that says no message could be shown)
+                        act.startsWith("NO message") -> "no message could be shown (" + short(act.substringAfter(": ", "see Settings, Notifications")) + ")"
                         act.contains("message") -> "you were sent a message"
                         act.contains("stands by") || act.contains("buys") || act.contains("Not buying here") -> "another of your devices buys it"
                         else -> short(act)
@@ -134,15 +151,16 @@ object ActivityLog {
                 product.isNotEmpty() && (rest.startsWith("CHECKOUT started") || rest.startsWith("PRACTICE checkout started") || rest.startsWith("practice checkout started")) -> {
                     val e = ep(); e.lastMin = now; e.tries++
                     if (!rest.startsWith("CHECKOUT")) e.practice = true
-                    if (e.price == null && e.tries == 1 && !e.practice) e.price = PRICE.find(rest)?.value
+                    // (the price the checkout started at - never the cap: "CHECKOUT started (cap $300.00)" has no price to show)
+                    if (e.price == null && e.tries == 1 && !e.practice) e.price = PRICE.find(rest.substringBefore("cap $"))?.value
                     e.result = null; e.tone = 0
                 }
                 product.isNotEmpty() && rest.startsWith("BOUGHT") -> {
-                    val e = ep(); e.lastMin = now
+                    val e = ep(); e.lastMin = now; lastBought[product] = key
                     e.result = "bought" + (PRICE.find(rest)?.let { " at ${it.value}" } ?: "") + (Regex("order ([0-9-]+)").find(rest)?.let { " · order ${it.groupValues[1]}" } ?: "")
                     e.tone = 1
                 }
-                product.isNotEmpty() && Regex("^(\\d+ of \\d+ bought|all \\d+ bought)").containsMatchIn(rest) -> { open[product]?.let { it.result = (it.result ?: "bought") + " · " + rest.trimEnd('.'); it.lastMin = now } }
+                counted -> { open[key]?.let { it.result = (it.result ?: "bought") + " · " + rest.trimEnd('.'); it.lastMin = now } }
                 product.isNotEmpty() && (rest.startsWith("not bought - ") || rest.startsWith("stopped - ")) -> {
                     val e = ep(); e.lastMin = now
                     val why = rest.substringAfter(" - ")
@@ -154,11 +172,11 @@ object ActivityLog {
                     if (why.contains("stopped trying")) e.result += " · paused for a while"
                     e.tone = -1
                 }
-                product.isNotEmpty() && rest.startsWith("order unclear") -> { val e = ep(); e.lastMin = now; e.result = "order unclear - check your Amazon orders"; e.tone = -1; close(e); open.remove(product) }
-                product.isNotEmpty() && rest.startsWith("Practice checkout reached") -> { val e = ep(); e.lastMin = now; e.practice = true; if (e.tries == 0) e.tries = 1; e.result = "reached Place your order (nothing bought)"; close(e); open.remove(product) }
-                product.isNotEmpty() && rest.contains("got to Place your order first") -> { val e = ep(); e.lastMin = now; e.result = "another of your devices ordered it"; close(e); open.remove(product) }
-                product.isNotEmpty() && rest.contains("PC bought it") -> { val e = ep(); e.lastMin = now; e.result = "your PC bought it"; e.tone = 1; close(e); open.remove(product) }
-                product.isNotEmpty() && (rest.startsWith("Place your order allowed") || rest.startsWith("at Place your order") || rest.startsWith("the PC")) -> { open[product]?.lastMin = now }
+                product.isNotEmpty() && rest.startsWith("order unclear") -> { val e = ep(); e.lastMin = now; e.result = "order unclear - check your ${shop ?: "Amazon"} orders"; e.tone = -1; close(e); open.remove(key) }
+                product.isNotEmpty() && rest.startsWith("Practice checkout reached") -> { val e = ep(); e.lastMin = now; e.practice = true; if (e.tries == 0) e.tries = 1; e.result = "reached Place your order (nothing bought)"; close(e); open.remove(key) }
+                product.isNotEmpty() && rest.contains("got to Place your order first") -> { val e = ep(); e.lastMin = now; e.result = "another of your devices ordered it"; close(e); open.remove(key) }
+                product.isNotEmpty() && rest.contains("PC bought it") -> { val e = ep(); e.lastMin = now; e.result = "your PC bought it"; e.tone = 1; close(e); open.remove(key) }
+                product.isNotEmpty() && (rest.startsWith("Place your order allowed") || rest.startsWith("at Place your order") || rest.startsWith("the PC")) -> { open[key]?.lastMin = now }
                 product.isNotEmpty() && rest.startsWith("price drop") -> out += now * 10000 + (n++ % 10000) to Event(day, time, product, rest.trimEnd('.').replaceFirstChar { it.uppercase() }, 0)
                 else -> out += now * 10000 + (n++ % 10000) to Event(day, time, product, rest.trimEnd('.').replaceFirstChar { it.uppercase() }, if (warn) -1 else 0)
             }

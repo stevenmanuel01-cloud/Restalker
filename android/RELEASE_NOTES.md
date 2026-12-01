@@ -18,6 +18,11 @@
   tries for one restock, then the next restock starts afresh); a store that wants you - a sign-in, its word about the payment -
   is left alone until you looked into it in the app's browser; Place order that was pressed without an answer coming back
   counts as "maybe ordered" (you are asked to look in your orders there) and is never pressed a second time.
+- The app's screens know the stores: a purchase is listed under the store it was made at (Bought, by store) with what that store
+  said ("Order confirmed by Target"); Activity shows a store restock as one entry ("In stock at Target $89.99 -> checkout ->
+  bought"); a message about a store has a button that opens that store in the app's browser (its sign-in, your orders there);
+  and Settings has "Other stores" as a part of its own.
+- Activity no longer says "you were sent a message" when the phone could not show one (notifications switched off): it says so.
 - A restock another Restalker saw at one of those stores now makes this device look there at once (until now only Amazon
   sightings were used), and this device's own sightings at those stores go to the crowd too - the product, the store, the price
   and the time, nothing else.

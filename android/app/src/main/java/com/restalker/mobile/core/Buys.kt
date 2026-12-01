@@ -19,7 +19,7 @@ object Buys {
 
     /** What this device sends: its own purchases (newest first). */
     fun post(own: List<Purchase>): List<Map<String, Any?>> = own.sortedByDescending { it.at }.take(MAX_SENT).map {
-        linkedMapOf("t" to it.at / 1000.0, "s" to "Amazon", "n" to it.name.take(160), "p" to it.price, "by" to "the app", "a" to it.asin)
+        linkedMapOf("t" to it.at / 1000.0, "s" to it.store.ifBlank { "Amazon" }.take(20), "n" to it.name.take(160), "p" to it.price, "by" to "the app", "a" to it.asin)
     }
 
     fun fromLink(list: List<Map<String, Any?>>, device: String): List<Buy> = list.map { m ->
@@ -28,7 +28,21 @@ object Buys {
     }
 
     fun mine(own: List<Purchase>, myName: String): List<Buy> = own.map {
-        Buy(it.at, "Amazon", it.name, it.price, "the app", myName, it.asin, true, it.verified, it.note)
+        Buy(it.at, it.store.ifBlank { "Amazon" }, it.name, it.price, "the app", myName, it.asin, true, it.verified, it.note)
+    }
+
+    /** 1.1.11: the small mark under one of this device's own purchases - (words, good). Amazon: what the look into your Amazon
+     *  orders found. Another store: what that store's own page said (its orders are not looked up). null = nothing to say. */
+    fun mark(b: Buy): Pair<String, Boolean>? {
+        if (!b.mine || b.verified == null) return null
+        val amazon = b.store.equals("Amazon", true)
+        return when {
+            b.verified && amazon -> "In your Amazon orders" to true
+            b.verified -> "Order confirmed by ${b.store}" to true
+            b.note.isNotBlank() -> b.note to false
+            amazon -> "Not found in your orders - check Amazon" to false
+            else -> "Check your ${b.store} orders" to false
+        }
     }
 
     /** Everything, newest first; the same purchase heard twice (the same product and store within 2 minutes) is shown once - this

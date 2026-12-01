@@ -752,7 +752,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         storeLast[key] = "${ago(t0)} ${p0.label}: ${look.text}"
         when (look.state) {
             "check", "signin" -> {
-                // never answered. That store's pages rest (30 min, doubling to 2 h); you are told at most once an hour per store
+                // never answered. That store's pages rest (30 min, doubling to 2 h); you are told at most once a day per store
                 stat(key, 6)
                 val n = (storeRestN[key] ?: 0) + 1; storeRestN[key] = n
                 val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(n - 1, 2)))
@@ -864,7 +864,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 store.update(p.id) { it.copy(inProgress = false, purchased = true, attempted = true, buy = false, orderNumber = r.order,
                     status = "BOUGHT at $name" + (r.order?.let { " - order $it" } ?: " (the order number was not shown - see your $name orders)")) }
                 log("${p.label}: BOUGHT at $name for \$${money(r.paid ?: 0.0)}" + (r.order?.let { " - order $it" } ?: " ($name's page confirmed the order; its number was not shown)") + ".")
-                store.addPurchase(Purchase(now(), p.asin, p.label, r.paid, r.order, r.order != null, "at $name"))
+                store.addPurchase(Purchase(now(), p.asin, p.label, r.paid, r.order, r.order != null,
+                    if (r.order != null) "" else "$name confirmed the order - its number was not shown", store = name))
                 alerts.boughtAt(store.product(p.id) ?: p, name, r.paid, r.order, link.store.orders)
                 // Buy 2 / 3 (separate orders): the next one only when THIS order has its number - an order without one is not counted
                 // by the app, and it must never buy one too many
@@ -881,7 +882,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 store.update(p.id) { it.copy(inProgress = false, attempted = true, buy = false, status = "ORDER MAY HAVE BEEN PLACED at $name - check your $name orders") }
                 log("! ${p.label}: order at $name unclear - ${r.reason}. Not bought again (press Re-arm after checking your $name orders).")
                 alerts.problem("${p.label}: order at $name unclear - ${r.reason}")
-                store.addPurchase(Purchase(now(), p.asin, p.label, r.paid, null, false, "unclear - check $name"))
+                store.addPurchase(Purchase(now(), p.asin, p.label, r.paid, null, false, "Unclear - check your $name orders", store = name))
                 alerts.needYou("Check your $name orders", "${p.label}: ${r.reason}. Restalker will not buy it again until you press Re-arm.", p)
             }
             else -> {
@@ -930,7 +931,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                     }
                     "payment" -> {
                         // (the store's own word about the payment: it concerns the account, not this product - nothing is tried at that
-                        //  store until you used the app's browser there, or for an hour)
+                        //  store until you used the app's browser there, or for 6 hours)
                         store.setSettings { it.copy(storeSigninAt = it.storeSigninAt + (key to now())) }
                         alerts.problem("${p.label}: not bought at $name - ${r.reason}")
                         tellOnce("$name did not take the payment", "${p.label}: ${r.reason}. Open $name in the app's browser (Settings, Other stores) and check the card and address there. Nothing is bought at $name until you did.")

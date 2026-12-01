@@ -905,13 +905,44 @@ class ScreenTests {
         compose.onNodeWithTag("product-screen").assertExists()
         assertTrue("not set to buy without a cap", !p("B0TEST0902").buy)
         compose.onNodeWithTag("back").performScrollTo().performClick(); compose.waitForIdle()
-        // Settings: 6 parts
+        // Settings: 7 parts (1.1.11: the other stores have their own - every message about them says "Settings, Other stores")
         compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
-        val parts = listOf("desk", "amazon", "notes", "catalog", "community", "about")
+        val parts = listOf("desk", "amazon", "stores", "notes", "catalog", "community", "about")
         for (k in parts) { compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-$k")) }
         val old = listOf("devices", "phone", "practice", "ntfy", "discord", "crowd", "share", "problems")
-        assertTrue("6 parts, the old ones joined in", old.all { compose.onAllNodesWithTag("sech-$it").fetchSemanticsNodes().isEmpty() })
+        assertTrue("7 parts, the old ones joined in", old.all { compose.onAllNodesWithTag("sech-$it").fetchSemanticsNodes().isEmpty() })
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-desk")); Thread.sleep(300); shot("t26_settings")
+        // 1.1.11: the other stores - looked at, but nothing is bought at any of them until its own switch is on; each can be switched
+        // off again, and looking there too
+        val st0 = RkApp.store().settings()
+        try {
+            RkApp.store().setSettings { it.copy(storesWatch = true, storeBuy = emptyList()) }
+            compose.waitForIdle()
+            compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-stores"))
+            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("only tells you", substring = true))
+            sec("stores")
+            for (k in listOf("target", "walmart", "bestbuy", "gamestop")) {
+                compose.onNodeWithTag("store-buy-$k").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("store-signin-$k").assertExists()
+            }
+            compose.onNodeWithTag("store-buy-target").performScrollTo().performClick()
+            compose.waitUntil(3_000) { RkApp.store().settings().storeBuy == listOf("target") }
+            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("buys at Target", substring = true))
+            compose.onNodeWithTag("store-buy-bestbuy").performScrollTo().performClick()
+            compose.waitUntil(3_000) { RkApp.store().settings().storeBuy == listOf("target", "bestbuy") }
+            compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-stores")); Thread.sleep(300); shot("t26_other_stores")
+            compose.onNodeWithTag("store-buy-target").performScrollTo().performClick()
+            compose.waitUntil(3_000) { RkApp.store().settings().storeBuy == listOf("bestbuy") }
+            compose.onNodeWithTag("store-buy-bestbuy").performScrollTo().performClick()
+            compose.waitUntil(3_000) { RkApp.store().settings().storeBuy.isEmpty() }
+            compose.onNodeWithTag("stores-watch").performScrollTo().performClick()
+            compose.waitUntil(3_000) { !RkApp.store().settings().storesWatch }
+            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("Not looked at", substring = true))
+            compose.onNodeWithTag("stores-watch").performScrollTo().performClick()
+            compose.waitUntil(3_000) { RkApp.store().settings().storesWatch }
+            assertTrue("the switches are written to the log", RkApp.store().log().any { it.contains("Buying at Target switched ON on this device") } &&
+                RkApp.store().log().any { it.contains("Buying at Target switched OFF on this device") })
+        } finally { RkApp.store().setSettings { it.copy(storesWatch = st0.storesWatch, storesOnData = st0.storesOnData, storeBuy = st0.storeBuy) } }
         sec("about")
         compose.onNodeWithTag("glossary").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("report").performScrollTo().assertIsDisplayed()
