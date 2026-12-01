@@ -80,6 +80,8 @@ object CrowdNet {
             val a = root["products"].asList().mapNotNull { it.asMap()?.get("a").asStr() }.filter { Crowd.okAsin(it) }.toSet()
             if (a.isNotEmpty()) { catalog = a; catAt = System.currentTimeMillis() }
         } catch (e: Exception) { catAt = System.currentTimeMillis() - 6 * 3_600_000L + 10 * 60_000L }
+        // 1.1.11: what the release home switches on (paid links, the support page - core/Extras.kt); a miss changes nothing
+        try { RkApp.extrasGot(get(com.restalker.mobile.core.Extras.URL)) } catch (e: Exception) { }
     }
 
     private fun poll() {
@@ -87,7 +89,7 @@ object CrowdNet {
         val since = cs.since.ifBlank { Crowd.FIRST_SINCE }          // 2.8: the first read hears every hello of the last 12 hours
         val body = get("${Crowd.SERVER}/$TOPIC/json?poll=1&since=$since")
         val mine = RkApp.store().products().filter { it.watch }.map { it.asin }.toSet()
-        val looked = cs.take(body.lines(), mine) { a ->
+        val looked = cs.take(body.lines(), mine, ::storeSeen) { a ->
             val e = WatchService.instance?.engine ?: return@take false
             e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
         }
@@ -98,7 +100,7 @@ object CrowdNet {
     fun relayTake(events: List<Map<String, Any?>>) {
         val mine = RkApp.store().products().filter { it.watch }.map { it.asin }.toSet()
         val cs = state()
-        val looked = cs.takeRelay(events, mine) { a ->
+        val looked = cs.takeRelay(events, mine, ::storeSeen) { a ->
             val e = WatchService.instance?.engine ?: return@takeRelay false
             e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
         }
@@ -110,10 +112,23 @@ object CrowdNet {
     /** This phone's own look saw [asin] come in stock on Amazon: the crowd hears it (central-list products only).
      *  1.0.6: on the Restalker relay first (no daily limit; every Restalker from 1.0.6 / PC v147 reads the crowd there), and on the old
      *  crowd channel too while that takes it - versions before read only there. */
-    fun share(asin: String, price: Double?) {
+    /** 1.1.11: another Restalker saw a product this phone watches in stock at another store - the engine looks at that store's page
+     *  (when this phone has that store's link for the product, and looking at the other stores is on). */
+    private fun storeSeen(asin: String, store: String, price: Double?): Boolean {
+        val st = RkApp.store()
+        if (!st.settings().storesWatch) return false
+        val p = st.products().firstOrNull { it.asin == asin && it.watch } ?: return false
+        if (com.restalker.mobile.core.Stores.links(p).none { it.store.key == store }) return false
+        val e = WatchService.instance?.engine ?: return false
+        e.send(Engine.Cmd.StoreSeen(asin, store, price)); storeLooks++
+        return true
+    }
+    @Volatile var storeLooks = 0; private set
+
+    fun share(asin: String, price: Double?, store: String = "Amazon") {
         if (!RkApp.store().settings().crowd || asin !in catalog) return
         Thread({
-            val sg = Crowd.sighting(state().myId(), asin, price, System.currentTimeMillis() / 1000.0)
+            val sg = Crowd.sighting(state().myId(), asin, price, System.currentTimeMillis() / 1000.0, store)
             val took = try { Relay.share(sg) } catch (e: Exception) { false }
             if (took) relayShared++
             try { post(sg); shared++ }

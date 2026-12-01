@@ -23,7 +23,11 @@ object CoreTests {
         var lockSeenAtReply: Boolean? = null; var store: Store? = null; var replyOk: Boolean? = null
         private val msgs = ArrayList<Map<String, Any?>>(); private var n = 0L; private var waitingAsin: String? = null
         private fun push(m: Map<String, Any?>): Long { n++; msgs.add(m + ("n" to n)); return n }
-        override fun goto(url: String, timeoutMs: Long): Boolean { this.url = url; gotoCount++; gone.add(url); asks.add(clock.t); clock.sleep(800); return !loadFails }
+        val storeOpens = ArrayList<Pair<String, Long>>()        // 1.1.11: every page of another store that was opened, and when
+        override fun goto(url: String, timeoutMs: Long): Boolean {
+            this.url = url; gotoCount++; gone.add(url)
+            if (Stores.ofUrl(url) != null) storeOpens.add(url to clock.t) else asks.add(clock.t)
+            clock.sleep(800); return !loadFails }
         // 1.1.9: the light look - Amazon's offers list per product (null = an empty list), when each question was asked, the page with Amazon as the seller
         var peekOn = false; var peeks = 0; val peeked = ArrayList<Pair<String, Long>>(); val lists = HashMap<String, Map<String, Any?>>(); val gone = ArrayList<String>(); val asks = ArrayList<Long>()
         val pinItems = HashMap<String, Item>()
@@ -40,9 +44,22 @@ object CoreTests {
         val seen = ArrayList<String>()
         override fun visited(): List<String> { val l = seen.toList(); seen.clear(); return l }
         private fun asinHere() = Regex("/dp/([A-Z0-9]{10})").find(url)?.groupValues?.get(1)
+        // 1.1.11: the other stores' pages in the same browser (FakeShop answers what the desktop's page part answers)
+        var shop: FakeShop? = null
+        val pressed = ArrayList<String>()            // every request put ONCE (the pressing ones), in order
+        val asked = ArrayList<String>()              // every request put the asking way at a store's page
+        override fun url(): String = url
+        override fun askOnce(msg: Map<String, Any?>, timeoutMs: Long): Map<String, Any?>? {
+            val sh = shop
+            if (sh == null || Stores.ofUrl(url) == null) return ask(msg, timeoutMs)
+            pressed.add(msg["bb"].toString()); clock.sleep(30)
+            return sh.answer(this, msg)
+        }
         override fun ask(msg: Map<String, Any?>, timeoutMs: Long): Map<String, Any?>? {
             if (silent) { clock.sleep(timeoutMs); return null }
             clock.sleep(20)
+            val sh = shop
+            if (sh != null && Stores.ofUrl(url) != null) { asked.add(msg["bb"].toString()); return sh.answer(this, msg) }
             when (msg["bb"]) {
                 "reset" -> { msgs.clear(); waitingAsin = null; return mapOf("ok" to true) }
                 "picture" -> return mapOf("picture" to (pictureUrl ?: "https://m.media-amazon.com/images/I/${asinHere()}._AC_SL1500_.jpg"))
@@ -98,6 +115,101 @@ object CoreTests {
         }
     }
 
+    /** 1.1.11: a stand-in for Target / Walmart / Best Buy / GameStop - it answers the requests of the desktop's page parts
+     *  (store_content.js / bb_content.js: pdp, add, cart, ship, tocheckout, checkout, place, confirm ...) the way those parts do, from
+     *  a small shop of its own: product pages by address, ONE cart, a checkout with its sums, and an order when Place order is pressed. */
+    class FakeShop(val st: Stores.S) {
+        class Item(var title: String, var sku: String, var price: Double?, var stock: Boolean = true, var buyNow: Boolean = false, var storeOnly: Boolean = false)
+        val items = HashMap<String, Item>()                         // product page address -> what it shows
+        val cart = ArrayList<MutableMap<String, Any?>>()            // lines: title, sku, qty, price
+        var check: String? = null                                   // a human / security check on every page
+        var checkAtCheckout: String? = null
+        var signinAtCheckout = false
+        var taxRate = 0.08; var shipping: Double? = 0.0; var fees: Double? = null; var cvv = false; var pickup = false; var pickupStuck = false
+        var problems: List<String> = emptyList(); var totalOff = 0.0; var identityAtCheckout = true; var qtyAtCheckout: Int? = null
+        var placeRefused: String? = null                            // the store says the order was NOT placed
+        var noConfirm = false                                       // Place order pressed, then nothing
+        var placeLost = false                                       // the press gets no answer (the page moved on)
+        var placeMissing = false                                    // the Place order button is greyed out: nothing is pressed
+        var noPlaceButton = false                                   // the checkout page has no Place order button at all
+        var orderShown = true; var addQty = 1; var cartPrice: Double? = null; var addFails: String? = null
+        var places = 0; val orders = ArrayList<String>(); var cvvTyped = 0
+        var lockAtPlace: Boolean? = null; var store: Store? = null; var asinAtPlace = ""
+        private var want: Map<String, Any?> = emptyMap()
+        private fun mine(l: Map<String, Any?>) = want["sku"] != null && l["sku"].toString() == want["sku"].toString()
+        private fun item(u: String) = items[u.replace(Regex("[?#].*"), "")]
+        private fun onConfirm(u: String) = u.contains("thankyou")
+        /** Where the store sends a browser that must sign in (its own sign-in address). */
+        private fun signinPage() = st.origin + when (st.key) { "target" -> "/login?client_id=ecom-web"; "walmart" -> "/account/login"; "bestbuy" -> "/identity/signin?token=x"; else -> "/login/" }
+        fun answer(pg: FakeAmazon, msg: Map<String, Any?>): Map<String, Any?>? {
+            msg["want"].asMap()?.let { want = it }
+            val u = pg.url
+            val chk = check ?: (if (st.isCheckout(u)) checkAtCheckout else null)
+            when (msg["bb"]) {
+                "ping" -> return mapOf("ok" to true, "url" to u, "ready" to "complete", "check" to chk)
+                "pdp" -> {
+                    if (chk != null) return mapOf("ok" to true, "check" to chk, "title" to "")
+                    val it = item(u) ?: return mapOf("ok" to true, "title" to "", "inStock" to false, "soldOut" to false, "button" to null, "check" to null)
+                    return mapOf("ok" to true, "page" to "product", "url" to u, "title" to it.title, "sku" to it.sku, "price" to it.price, "buyNow" to (it.buyNow && it.stock),
+                        "button" to (if (it.stock) "add to cart" else "sold out"), "inStock" to it.stock, "soldOut" to !it.stock, "inCart" to false, "check" to null,
+                        "storeOnly" to it.storeOnly, "ships" to !it.storeOnly)
+                }
+                "buynow" -> { val it = item(u) ?: return mapOf("ok" to false, "error" to "no Buy now button")
+                    cart.clear(); cart.add(mutableMapOf("title" to it.title, "sku" to it.sku, "qty" to 1, "price" to it.price))
+                    pg.url = if (signinAtCheckout) signinPage() else st.origin + "/checkout/review"; return mapOf("ok" to true, "pressed" to true) }
+                "add" -> {
+                    addFails?.let { return mapOf("ok" to false, "error" to it) }
+                    val it = item(u) ?: return mapOf("ok" to false, "error" to "no Add to cart button")
+                    if (!it.stock) return mapOf("ok" to false, "soldOut" to true)
+                    cart.add(mutableMapOf("title" to it.title, "sku" to it.sku, "qty" to addQty, "price" to (cartPrice ?: it.price)))
+                    return mapOf("ok" to true)
+                }
+                "cart" -> {
+                    if (chk != null) return mapOf("ok" to true, "check" to chk, "count" to 0, "items" to emptyList<Any?>())
+                    val m = cart.filter { mine(it) }
+                    return mapOf("ok" to true, "page" to "cart", "count" to cart.size.toLong(), "items" to cart.map { it + ("mine" to mine(it)) },
+                        "target" to (if (m.size == 1) m[0].toMap() else null), "check" to null)
+                }
+                "removeover" -> { val cap = msg["cap"].asDouble() ?: 0.0; val m = cart.filter { mine(it) }.sortedBy { it["price"].asDouble() ?: 1e9 }
+                    val keep = m.firstOrNull { (it["price"].asDouble() ?: 1e9) <= cap } ?: return mapOf("ok" to false, "reason" to "no line within the cap")
+                    cart.removeAll { mine(it) && it !== keep }; return mapOf("ok" to true) }
+                "qty1" -> { cart.filter { mine(it) }.forEach { it["qty"] = 1 }; return mapOf("ok" to true) }
+                "ship" -> { if (pickupStuck) return mapOf("ok" to true, "chosen" to "pickup"); pickup = false; return mapOf("ok" to true) }
+                "remove" -> { cart.removeAll { mine(it) }; return mapOf("ok" to true) }
+                "tocheckout" -> { if (chk != null) return mapOf("ok" to false, "check" to chk, "error" to chk)
+                    pg.url = if (signinAtCheckout) signinPage() else st.origin + "/checkout/review"; return mapOf("ok" to true) }
+                "dismiss" -> return mapOf("ok" to true)
+                "advance" -> return mapOf("ok" to true, "ready" to true)
+                "checkout" -> {
+                    if (chk != null) return mapOf("ok" to true, "check" to chk)
+                    val l = cart.firstOrNull { mine(it) }
+                    val base = l?.get("price").asDouble(); val ship = shipping
+                    val tax = base?.let { Math.round((it + (ship ?: 0.0)) * taxRate * 100) / 100.0 }
+                    val total = base?.let { Math.round((it + (tax ?: 0.0) + (ship ?: 0.0) + (fees ?: 0.0)) * 100) / 100.0 }
+                    return mapOf("ok" to true, "page" to "checkout", "identity" to (l != null && identityAtCheckout),
+                        "qtyOne" to ((qtyAtCheckout ?: (l?.get("qty") as? Int ?: 1)) == 1 && cart.size == 1), "pickup" to pickup, "base" to base, "tax" to tax, "shipping" to ship,
+                        "total" to total, "placeAmount" to total?.let { it + totalOff }, "fees" to fees, "cvv" to cvv, "cvvFilled" to false, "place" to !noPlaceButton,
+                        "problems" to problems, "check" to null)
+                }
+                "cvv", "cvvsubmit" -> { cvvTyped++; return mapOf("ok" to true) }
+                "place" -> {
+                    if (placeMissing) return mapOf("ok" to false, "error" to "the Place Your Order button is missing or greyed out")
+                    places++
+                    lockAtPlace = store?.products()?.firstOrNull { it.asin == asinAtPlace }?.attempted
+                    if (placeRefused == null && !noConfirm) { orders.add("ORD-${1000 + orders.size}"); cart.clear(); pg.url = st.origin + "/co-thankyou" }
+                    else if (noConfirm) { orders.add("ORD-${1000 + orders.size}"); cart.clear() }      // (ordered, but the page never says so)
+                    return if (placeLost) null else mapOf("ok" to true)
+                }
+                "confirm" -> {
+                    if (placeRefused != null && places > 0) return mapOf("ok" to true, "placed" to false, "order" to null, "failed" to placeRefused)
+                    if (onConfirm(u)) return mapOf("ok" to true, "placed" to true, "order" to (if (orderShown) orders.lastOrNull() else null), "failed" to null)
+                    return mapOf("ok" to true, "placed" to false, "order" to null, "failed" to null)
+                }
+            }
+            return mapOf("ok" to false, "error" to "unknown request")
+        }
+    }
+
     /** 1.1.9: Amazon's offers list as the page part hands it over (web/AmazonWeb.peek): (seller, price, new?) each; the first may be the featured one. */
     fun offers(vararg o: Triple<String, Double?, Boolean?>, pinnedFirst: Boolean = false): Map<String, Any?> = mapOf("id" to "x", "done" to true, "status" to 200L, "ms" to 400L, "len" to 31000L,
         "out" to mapOf("ok" to true, "offers" to o.mapIndexed { i, x -> mapOf("seller" to x.first, "price" to x.second, "new" to x.third, "pinned" to (pinnedFirst && i == 0)) }))
@@ -114,6 +226,9 @@ object CoreTests {
         override fun problem(what: String) { problems.add(what) }
         var noShow: String? = null
         override fun cannotShow(kind: String): String? = noShow
+        val storeRestocks = ArrayList<String>(); val storeBought = ArrayList<String>()
+        override fun restockAt(p: Product, storeName: String, price: Double?, url: String) { storeRestocks.add("${p.asin}|$storeName|$price") }
+        override fun boughtAt(p: Product, storeName: String, price: Double?, order: String?, ordersUrl: String) { storeBought.add("${p.asin}|$storeName|$order") }
     }
 
     class World(practice: Boolean = false, buying: Boolean = true, var net: String? = "wifi", var desk: Boolean = false) {
@@ -126,9 +241,27 @@ object CoreTests {
         val verdicts = HashMap<String, Pair<String, Long>>()
         var verdictFn: ((String) -> Pair<String, Long>?)? = null
         var place = 0 to 1; val sightings = ArrayList<Pair<String, Double?>>(); val own = ArrayList<Pair<String, Double?>>()
+        val storeSightings = ArrayList<String>(); var race = false; var raceAnswer: Boolean? = null; val raceLog = ArrayList<String>()
         val engine = Engine(store, amz, said, clock, { net }, { desk }, { other }, { mode }, { a -> verdictFn?.invoke(a) ?: verdicts[a] },
             failover = { fo }, pcHanded = { handed }, pcWatches = { pcw }, battery = { batt }, onSighting = { a, p -> sightings.add(a to p) },
-            turn = { place }, onOwn = { a, p -> own.add(a to p) })
+            turn = { place }, onOwn = { a, p -> own.add(a to p) }, onStoreSighting = { a, st, p -> storeSightings.add("$a|$st|$p") },
+            raceOn = { race }, raceLock = { a -> raceLog.add("claim $a"); raceAnswer }, raceRelease = { a, how -> raceLog.add("release $a $how") })
+        /** 1.1.11: a watched product with a link to another store (the central list's kind of row), and that store's stand-in page. */
+        fun atStore(asin: String, key: String, cap: Double, buy: Boolean, price: Double? = 89.99, stock: Boolean = true, storeOn: Boolean = true,
+                    name: String = "The Hobbit Collector Booster Box", kind: String = "box", sku: String = "1001234567"): FakeShop {
+            val st = Stores.byKey(key)!!
+            val u = when (key) { "target" -> "https://www.target.com/p/the-hobbit-collector-booster-box/-/A-$sku"; "walmart" -> "https://www.walmart.com/ip/The-Hobbit-Collector-Booster-Box/$sku"
+                "bestbuy" -> "https://www.bestbuy.com/site/the-hobbit-collector-booster-box/$sku.p?skuId=$sku"; else -> "https://www.gamestop.com/toys-games/trading-cards/products/the-hobbit-collector-booster-box/$sku.html" }
+            if (store.products().none { it.asin == asin }) add(asin, cap, buy, stock = false)
+            store.update(p(asin).id) { it.copy(name = name, kind = kind, set = "The Hobbit", tokens = Tokens.fromTitle(name), cap = cap, buy = buy,
+                others = it.others + linkedMapOf<String, Any?>("s" to st.name, "st" to "", "pr" to null, "at" to 0L, "u" to u)) }
+            val shop = amz.shop?.takeIf { it.st.key == key } ?: FakeShop(st).also { amz.shop = it }
+            shop.items[u.replace(Regex("[?#].*"), "")] = FakeShop.Item("Magic: The Gathering $name (12 Packs)", sku, price, stock)
+            shop.store = store; shop.asinAtPlace = asin
+            if (storeOn) store.setSettings { it.copy(storeBuy = (it.storeBuy + key).distinct()) }
+            return shop
+        }
+        fun row(asin: String, key: String) = Stores.links(p(asin)).first { it.store.key == key }
         /** Lets the engine run for [ms] of its own clock. */
         fun runFor(ms: Long) { val end = clock.t + ms; var g = 0; while (clock.t < end && g++ < 200_000) engine.step() }
         init { store.setSettings { it.copy(watching = true, buying = buying, practice = practice) } }
@@ -2392,13 +2525,459 @@ object CoreTests {
             val gaps = all.zipWithNext().map { (x, y) -> y - x }
             val half = gaps.isNotEmpty() && gaps.all { it in 38_000L..52_000L }                    // together: every 45 s (each alone: every 90 s)
             val each = ta.zipWithNext().drop(1).all { (x, y) -> y - x in 84_000L..96_000L }
-            val said = a.engine.lightText().contains("this phone is number 1 of 2") && b.said.last.contains("taking turns with your 1 other phone")
+            val said = a.engine.lightText().contains("this phone is number 1 of 2") && b.said.last.contains("at its own moments beside your 1 other phone(s) - none waits for another")
             val h = world(0, 1); h.runFor(3 * 60_000L)
             h.engine.send(Engine.Cmd.Crowd("B0TEST0003")); h.engine.step()                         // a sign of a restock: hot for 6 hours
             h.runFor(Engine.CLOSE_FOR_MS + 60_000L); val t1 = h.clock.t; h.runFor(15 * 60_000L)
             val hot = h.amz.peeked.count { it.first == "B0TEST0003" && it.second >= t1 }; val cold = h.amz.peeked.count { it.first == "B0TEST0001" && it.second >= t1 }
             println("    248: $half $each $said gaps=$gaps hot=$hot cold=$cold")
             half && each && said && hot in (cold * 2 - 4)..(cold * 2 + 4) && cold in 8..11
+        }
+        t("256_the_line_the_relay_hands_a_device_that_is_linked_to_nothing_makes_this_app_look") {
+            // 1.1.11 (owner, 2026-11-30: "for my unlinked device, it should still see the data being provided by the PC ... an absolute
+            // requirement"). The line below is, to the letter, what the relay's own code pushed to two devices with random codes and no
+            // link after PC v164's own code told it of a sighting (tools/crowd_unlinked_test.mjs, the relay run locally). Here the
+            // app's own reader takes it - as an app that has never been linked to anything, with only the product on its watch list.
+            val heard = "{\"t\":\"m\",\"ch\":\"crowd\",\"id\":\"2\",\"time\":1796081473.8,\"event\":\"message\",\"message\":\"{\\\"v\\\":1,\\\"c\\\":\\\"883ef131abb3\\\",\\\"k\\\":\\\"s\\\",\\\"a\\\":\\\"B09VB14M3X\\\",\\\"s\\\":\\\"Amazon\\\",\\\"st\\\":\\\"in\\\",\\\"t\\\":1796081473.8,\\\"p\\\":284.99}\"}"
+            val w = World(); val t = 1_796_081_474_000L                                        // (a fresh install: no link, no desktop, its own random code)
+            val cs = CrowdState(w.store) { t }
+            val o = MiniJson.obj(heard)
+            val looks = ArrayList<String>()
+            val took = cs.takeRelay(listOf(o ?: emptyMap()), setOf("B09VB14M3X")) { a -> looks.add(a); true }
+            val again = cs.takeRelay(listOf(o ?: emptyMap()), setOf("B09VB14M3X")) { a -> looks.add(a); true }       // (the same line twice: one look)
+            val other = CrowdState(World().store) { t }.takeRelay(listOf(o ?: emptyMap()), setOf("B0NOTMINE0")) { a -> looks.add(a); true }   // (a product this device does not watch)
+            println("    256: obj=${o != null} took=$took again=$again other=$other price=${cs.lastPrice["B09VB14M3X"]} counted=${cs.count()}")
+            o != null && took == listOf("B09VB14M3X") && again.isEmpty() && other.isEmpty() && looks == listOf("B09VB14M3X") && cs.lastPrice["B09VB14M3X"] == 284.99 && cs.count() == 2
+        }
+        // ------------------------------------------------------------------ 1.1.11: the other stores on the phone
+        t("257_the_other_stores_links_which_store_its_product_number_and_what_the_apps_browser_may_open") {
+            val tgU = "https://www.target.com/p/the-hobbit-collector-booster-box/-/A-1001234567"
+            val wmU = "https://www.walmart.com/ip/Magic-The-Gathering-The-Hobbit/20238910984?classType=REGULAR"
+            val bbU = "https://www.bestbuy.com/site/wizards-of-the-coast-the-hobbit/6686925.p?skuId=6686925"
+            val gsU = "https://www.gamestop.com/toys-games/trading-cards/products/the-hobbit-box/20036547.html"
+            val tg = Stores.ofUrl(tgU)!!; val wm = Stores.ofUrl(wmU)!!; val bb = Stores.ofUrl(bbU)!!; val gs = Stores.ofUrl(gsU)!!
+            val stores = tg.key == "target" && wm.key == "walmart" && bb.key == "bestbuy" && gs.key == "gamestop"
+            // told by the address alone - a look-alike address, a plain http one, another shop: not a store this phone reads or buys at
+            val others = Stores.ofUrl("https://www.target.com.evil.com/p/x/-/A-1001234567") == null && Stores.ofUrl("http://www.target.com/p/x/-/A-1001234567") == null &&
+                Stores.ofUrl("https://nottarget.com/p/x") == null && Stores.ofUrl("https://www.tcgplayer.com/product/1") == null && Stores.ofUrl(null) == null &&
+                Stores.ofUrl("https://www.amazon.com/dp/B0GXC89N66") == null
+            val skus = Stores.sku(tg, tgU) == "1001234567" && Stores.sku(wm, wmU) == "20238910984" && Stores.sku(wm, "https://www.walmart.com/ip/20238910984") == "20238910984" &&
+                Stores.sku(bb, bbU) == "6686925" && Stores.sku(bb, "https://www.bestbuy.com/product/wizards-hobbit/JXJ2C7XW9K") == null && Stores.sku(gs, gsU) == "20036547" &&
+                Stores.sku(tg, "https://www.target.com/p/-/A-1008962948") == "1008962948"
+            val hosts = Stores.allowedHost("www.amazon.com") && Stores.allowedHost("www.target.com") && Stores.allowedHost("login.target.com") && Stores.allowedHost("gsp.target.com") &&
+                Stores.allowedHost("identity.walmart.com") && Stores.allowedHost("bestbuy.com") && Stores.allowedHost("WWW.GameStop.com") &&
+                !Stores.allowedHost("target.com.evil.com") && !Stores.allowedHost("evilwalmart.com") && !Stores.allowedHost("www.google.com") && !Stores.allowedHost(null)
+            val pages = tg.onCart("https://www.target.com/cart") && !tg.onCart("https://www.target.com/checkout") && tg.isCheckout("https://www.target.com/checkout") &&
+                !wm.isCheckout("https://www.walmart.com/checkout/thankyou") && wm.isCheckout("https://www.walmart.com/checkout/review-order") &&
+                tg.isSignin("https://www.target.com/login?client_id=ecom-web") && bb.isSignin("https://www.bestbuy.com/identity/signin?token=x") && !bb.isSignin(bbU) &&
+                gs.isCheckout("https://www.gamestop.com/spcheckout/") && gs.onCart("https://www.gamestop.com/cart/") && Stores.ofName("Best Buy")?.key == "bestbuy" && Stores.ofName("GameStop")?.key == "gamestop" && Stores.ofName("Costco") == null
+            // a product's rows: one per store (the first), https only, a known store only; the PC's time (seconds) and the phone's (ms) both read
+            val p = Product(id = "x", asin = "B0GXC89N66", others = listOf(
+                mapOf("s" to "Target", "st" to "out", "pr" to null, "at" to 1_796_000_000.0, "u" to tgU), mapOf("s" to "Target", "st" to "in", "pr" to 1.0, "at" to 5L, "u" to "https://www.target.com/p/other/-/A-2"),
+                mapOf("s" to "TCGplayer", "st" to "in", "pr" to 400.0, "at" to 5L, "u" to "https://www.tcgplayer.com/product/1"), mapOf("s" to "Walmart", "st" to "", "pr" to null, "at" to 0L, "u" to "http://www.walmart.com/ip/1"),
+                mapOf("s" to "Whatever the row says", "st" to "over", "pr" to 120.0, "at" to 1_796_000_000_000L, "u" to gsU)))
+            val ls = Stores.links(p)
+            val rows = ls.map { it.store.key } == listOf("target", "gamestop") && ls[0].at == 1_796_000_000_000L && ls[1].at == 1_796_000_000_000L && ls[1].price == 120.0 && ls[0].url == tgU
+            val q = Stores.seen(p, "target", "in", 89.99, 1_796_000_100_000L)
+            val wrote = Stores.links(q)[0].let { it.st == "in" && it.price == 89.99 && it.at == 1_796_000_100_000L && it.url == tgU } && q.others[1] == p.others[1] && q.others.size == 5 &&
+                Stores.seen(p, "walmart", "in", 1.0, 5L) == p                                       // (no row of that store this phone can use: nothing changes)
+            println("    257: stores=$stores others=$others skus=$skus hosts=$hosts pages=$pages rows=$rows wrote=$wrote")
+            stores && others && skus && hosts && pages && rows && wrote
+        }
+        t("258_a_stores_page_is_this_product_by_its_number_its_kind_its_set_and_its_name") {
+            val nm = "The Hobbit Collector Booster Box"
+            val p = Product(id = "x", asin = "B0GXC89N66", name = nm, kind = "box", set = "The Hobbit", tokens = Tokens.fromTitle(nm), cap = 500.0, watch = true)
+            val tg = Stores.byKey("target")!!; val url = "https://www.target.com/p/the-hobbit/-/A-1001234567"
+            fun why(title: String, sku: String?, pp: Product = p, u: String = url, st: Stores.S = tg) = Stores.identityProblem(pp, st, u, title, sku)
+            val right = why("Magic: The Gathering The Hobbit Collector Booster Box", "1001234567") == "" && why("Magic The Gathering: The Hobbit Collector Booster Display (12 packs)", "1001234567") == ""
+            val otherNumber = why("Magic: The Gathering The Hobbit Collector Booster Box", "1009999999").contains("another product")
+            // the link's own number, but the page is a pack / a bundle / another set's box (a wrong link in the list): never this product
+            val otherKind = why("Magic: The Gathering The Hobbit Collector Booster", "1001234567").contains("box") && why("Magic: The Gathering The Hobbit Bundle", "1001234567").isNotEmpty()
+            val otherSet = why("Magic: The Gathering Lorwyn Eclipsed Collector Booster Box", "1001234567").contains("set") && why("Magic: The Gathering Lorwyn Eclipsed Collector Booster Box", null).contains("set")
+            val noNumber = why("Magic: The Gathering - The Hobbit Collector Booster Box", null) == "" && why("", "1001234567").contains("could not be read")
+            // a Play Booster box of the same set is another product (and cheaper - it would pass the cap): never taken for the Collector box
+            val booster = why("Magic: The Gathering The Hobbit Play Booster Box", null).contains("Collector Booster") && why("Magic: The Gathering The Hobbit Play Booster Box", "1001234567").contains("Collector Booster") &&
+                why("Magic: The Gathering The Hobbit Collector's Booster Box", "1001234567") == "" &&
+                Stores.identityProblem(p.copy(name = "The Hobbit Play Booster Box", tokens = Tokens.fromTitle("The Hobbit Play Booster Box")), tg, url, "Magic: The Gathering The Hobbit Collector Booster Box", "1001234567").contains("Play Booster") &&
+                Stores.identityProblem(p.copy(name = "Bloomburrow Bundle", kind = "bundle", set = "Bloomburrow", tokens = Tokens.fromTitle("Bloomburrow Bundle")), tg, url, "Magic: The Gathering Bloomburrow Bundle - 9 Play Boosters, 30 Lands", "1001234567") == ""
+            // names the stores write differently: apostrophes, a shortened set name, "Single" left out
+            val bg = Product(id = "y", asin = "B09VB14M3X", name = "Commander Legends: Battle for Baldur's Gate Collector Booster Box", kind = "box", set = "Commander Legends Battle For Baldur's Gate",
+                tokens = Tokens.fromTitle("Commander Legends: Battle for Baldur's Gate Collector Booster Box"))
+            val bb = Stores.byKey("bestbuy")!!; val bbU = "https://www.bestbuy.com/site/legends-baldurs-gate/6500001.p?skuId=6500001"
+            val shortName = why("Wizards of The Coast - Magic: The Gathering Legends Baldurs Gate Collector Booster Box", "6500001", bg, bbU, bb) == "" &&
+                why("Wizards of The Coast - Magic: The Gathering Legends Baldurs Gate Collector Booster Box", null, bg, bbU, bb) == ""
+            val pk = Product(id = "z", asin = "B0H6H4TXPZ", name = "Star Trek Single Collector Booster", kind = "pack", set = "Star Trek", tokens = Tokens.fromTitle("Star Trek Single Collector Booster"))
+            val pkU = "https://www.bestbuy.com/site/star-trek-collector-booster/6686925.p?skuId=6686925"
+            val pack = why("Wizards of The Coast - Magic: The Gathering Star Trek Collector Booster", "6686925", pk, pkU, bb) == "" &&
+                why("Wizards of The Coast - Magic: The Gathering Star Trek Collector Booster Box", "6686925", pk, pkU, bb).contains("pack") &&
+                why("Wizards of The Coast - Magic: The Gathering Star Trek Beam Me Up Bundle", "6686925", pk, pkU, bb).isNotEmpty()
+            val shapes = Stores.shapeProblem("box", "Hobbit Collector Booster Box") == "" && Stores.shapeProblem("box", "Hobbit Collector Boosters - 12 Packs") == "" && Stores.shapeProblem("box", "Hobbit Bundle Box").isNotEmpty() &&
+                Stores.shapeProblem("bundle", "Star Trek Beam Me Up Bundle") == "" && Stores.shapeProblem("bundle", "Star Trek Collector Booster").isNotEmpty() && Stores.shapeProblem("other", "anything at all") == ""
+            println("    258: right=$right otherNumber=$otherNumber otherKind=$otherKind otherSet=$otherSet noNumber=$noNumber booster=$booster shortName=$shortName pack=$pack shapes=$shapes")
+            right && otherNumber && otherKind && otherSet && noNumber && booster && shortName && pack && shapes
+        }
+        t("259_a_look_at_another_store_writes_down_what_it_saw_tells_you_once_and_tells_the_crowd_once") {
+            val A = "B0TEST0001"
+            val w = World(); w.batt = 80 to true
+            val shop = w.atStore(A, "target", 100.0, buy = false, price = 89.99, storeOn = false)
+            w.runFor(25 * 60_000L)
+            val row = w.row(A, "target")
+            val looks = w.amz.storeOpens.size                                                     // each link at most every 10 minutes: 3 looks in 25 minutes
+            val seenIt = row.st == "in" && row.price == 89.99 && row.at > 0 && looks == 3
+            val toldOnce = w.said.storeRestocks == listOf("$A|Target|89.99") && w.storeSightings == listOf("$A|Target|89.99") && w.said.restocks.isEmpty()
+            val onlyRead = w.amz.pressed.isEmpty() && shop.cart.isEmpty() && shop.places == 0     // a look presses nothing and adds nothing
+            // sold out, then back: the row follows, and the NEW restock is told again (once)
+            shop.items.values.first().stock = false; w.runFor(11 * 60_000L)
+            val out = w.row(A, "target").st == "out"
+            shop.items.values.first().also { it.stock = true; it.price = 79.99 }; w.runFor(11 * 60_000L)
+            val again = w.row(A, "target").let { it.st == "in" && it.price == 79.99 } && w.said.storeRestocks.size == 2 && w.storeSightings.last() == "$A|Target|79.99"
+            // over your cap: written down as such, no message; a page of ANOTHER product: not counted at all
+            shop.items.values.first().price = 140.0; w.runFor(11 * 60_000L)
+            val over = w.row(A, "target").let { it.st == "over" && it.price == 140.0 } && w.said.storeRestocks.size == 2
+            shop.items.values.first().also { it.price = 60.0; it.title = "Magic: The Gathering Lorwyn Eclipsed Collector Booster Box" }; w.runFor(11 * 60_000L)
+            val wrong = w.row(A, "target").st == "" && w.said.storeRestocks.size == 2 && w.engine.storesText().contains("another product's page 1")
+            println("    259: looks=$looks seenIt=$seenIt toldOnce=$toldOnce onlyRead=$onlyRead out=$out again=$again over=$over wrong=$wrong | ${w.engine.storesText().take(300)}")
+            seenIt && toldOnce && onlyRead && out && again && over && wrong
+        }
+        t("260_amazon_stays_first_no_store_page_on_mobile_data_none_while_your_pc_watches_and_only_a_few") {
+            val A = "B0TEST0001"
+            fun world(f: (World) -> Unit = {}): World { val w = World(); w.batt = 80 to true; w.atStore(A, "target", 100.0, false, storeOn = false); w.atStore(A, "walmart", 100.0, false, storeOn = false); f(w); w.runFor(31 * 60_000L); return w }
+            val base = World().also { it.batt = 80 to true; it.add(A, 100.0, false, stock = false); it.runFor(31 * 60_000L) }
+            val on = world()
+            val amazonSame = Math.abs(on.amz.asks.size - base.amz.asks.size) <= 1                 // Amazon is looked at as often as without any store link
+            val t = on.amz.storeOpens.map { it.second }
+            val few = t.size in 6..8 && t.zipWithNext().all { (a, b) -> b - a >= Engine.STORE_GAP_MS }   // two links, each every 10 minutes; never two store pages within 30 s
+            val cell = world { it.net = "mobile" }.amz.storeOpens.isEmpty()                       // mobile data: none (a store page is 1-3 MB) ...
+            val cellOk = world { w -> w.net = "mobile"; w.store.setSettings { it.copy(storesOnData = true) } }.amz.storeOpens.size in 6..8      // ... unless you allow it
+            val pc = world { it.mode = "both"; it.pcw = true }.amz.storeOpens.isEmpty()           // your PC is watching: it reads them (far more often)
+            val off = world { w -> w.store.setSettings { it.copy(storesWatch = false) } }.amz.storeOpens.isEmpty()
+            val bat = world { it.batt = 80 to false }.amz.storeOpens.map { it.second }
+            val onBattery = bat.size in 4..8 && bat.zipWithNext().all { (a, b) -> b - a >= Engine.STORE_GAP_BATTERY_MS }     // not charging: at most one store page every 2 minutes
+            val low = world { it.batt = 20 to false }.amz.storeOpens.size in 2..4                 // battery at 25 % or less: every 15 minutes, like Amazon's own looks
+            // a restock at Amazon is being watched closely: no store page is opened meanwhile
+            val cw = World(); cw.batt = 80 to true; cw.amz.peekOn = true; cw.atStore(A, "target", 100.0, false, storeOn = false)
+            cw.runFor(60_000L); val before = cw.amz.storeOpens.size
+            cw.engine.send(Engine.Cmd.Tracker(A, "Trackalacker", 50.0)); cw.runFor(4 * 60_000L)
+            val closeFirst = cw.amz.storeOpens.size == before && cw.amz.peeks >= 20
+            // many products: the next Amazon look is never 8 s away - the other stores are still read (a link nobody read for 20 minutes
+            // gets its page anyway), and Amazon loses next to nothing for it; Wi-Fi only is kept for a reported restock too
+            fun many(n: Int, link: Boolean): World { val w = World(); w.batt = 80 to true; w.amz.peekOn = true; w.store.setSettings { it.copy(intervalSec = 60) }
+                (1..n).forEach { w.add("B0TEST00%02d".format(it), 100.0, false, stock = false) }
+                if (link) w.atStore("B0TEST0001", "target", 100.0, false, storeOn = false)
+                w.runFor(65 * 60_000L); return w }
+            val m0 = many(12, false); val m1 = many(12, true)                                      // 12 products: a gap of 8 s still comes up now and then - the usual turns
+            val m2 = many(30, false); val m3 = many(30, true)                                      // 30 products: Amazon looks back to back - the link is read every 20 minutes anyway
+            val notStarved = m1.amz.storeOpens.size in 5..7 && m1.amz.asks.size >= m0.amz.asks.size * 97 / 100 &&
+                m3.amz.storeOpens.size in 3..4 && m3.amz.asks.size >= m2.amz.asks.size * 97 / 100
+            val wo = World(); wo.net = "mobile"; wo.atStore(A, "target", 100.0, false, storeOn = false); wo.store.setSettings { it.copy(wifiOnly = true, storesOnData = true) }
+            wo.engine.send(Engine.Cmd.StoreSeen(A, "target", 89.99)); wo.runFor(60_000L)
+            val wifiOnly = wo.amz.storeOpens.isEmpty()
+            println("    260: amazon ${on.amz.asks.size}/${base.amz.asks.size} storePages=${t.size} few=$few cell=$cell cellOk=$cellOk pc=$pc off=$off battery=${bat.size} $onBattery low=$low close=$closeFirst (peeks ${cw.amz.peeks}, store pages $before -> ${cw.amz.storeOpens.size}) many: amazon ${m1.amz.asks.size}/${m0.amz.asks.size} store pages ${m1.amz.storeOpens.size}; back to back: amazon ${m3.amz.asks.size}/${m2.amz.asks.size} store pages ${m3.amz.storeOpens.size} wifiOnly=$wifiOnly")
+            amazonSame && few && cell && cellOk && pc && off && onBattery && low && closeFirst && notStarved && wifiOnly
+        }
+        t("261_bought_at_target_the_whole_checkout_one_order_the_lock_written_before_place_order") {
+            val A = "B0TEST0001"
+            val w = World(); w.batt = 80 to true
+            val shop = w.atStore(A, "target", 100.0, buy = true, price = 89.99)
+            w.runFor(3 * 60_000L)
+            val p = w.p(A)
+            val ordered = shop.places == 1 && shop.orders == listOf("ORD-1000") && shop.lockAtPlace == true && shop.cart.isEmpty()
+            val booked = p.purchased && p.attempted && !p.buy && !p.inProgress && p.orderNumber == "ORD-1000" && w.store.log().any { it.contains("BOUGHT at Target for \$89.99 - order ORD-1000") } &&
+                w.store.purchases().let { it.size == 1 && it[0].order == "ORD-1000" && it[0].note == "at Target" && it[0].price == 89.99 && it[0].asin == A }
+            val told = w.said.storeBought == listOf("$A|Target|ORD-1000") && w.said.bought.isEmpty() && w.said.storeRestocks.isEmpty()
+            // every request that presses a button was put ONCE (never the asking way, which asks again when no answer comes)
+            val PRESS = setOf("buynow", "add", "removeover", "qty1", "ship", "remove", "tocheckout", "dismiss", "advance", "place", "cvv", "cvvsubmit")
+            val once = w.amz.pressed == listOf("add", "ship", "tocheckout", "dismiss", "place") && w.amz.asked.none { it in PRESS }
+            val order = w.amz.asked.filter { it != "ping" }.let { it.indexOf("pdp") < it.indexOf("cart") && it.indexOf("cart") < it.indexOf("checkout") && it.indexOf("checkout") < it.indexOf("confirm") }
+            w.runFor(40 * 60_000L)
+            val never2 = shop.places == 1 && w.store.purchases().size == 1                        // one order: it is never bought again by itself
+            val report = w.engine.storesText().let { it.contains("it may buy at: Target") && it.contains("checkouts 1, bought 1") } && w.engine.lightText().contains("at Target: seen -> checkout started")
+            println("    261: ordered=$ordered booked=$booked told=$told once=$once (${w.amz.pressed}) order=$order never2=$never2 report=$report")
+            ordered && booked && told && once && order && never2 && report
+        }
+        t("262_nothing_is_bought_at_a_store_you_did_not_switch_on_or_while_a_linked_pc_buys") {
+            val A = "B0TEST0001"
+            fun world(buy: Boolean = true, cap: Double = 100.0, on: Boolean = true, price: Double? = 89.99, f: (World) -> Unit = {}): Pair<World, FakeShop> {
+                val w = World(); w.batt = 80 to true; val sh = w.atStore(A, "target", cap, buy, price = price, storeOn = on); f(w); w.runFor(12 * 60_000L); return w to sh }
+            val (a, sa) = world(on = false)                                                       // the store is not switched on (the default): a message, no order
+            val notOn = sa.places == 0 && sa.cart.isEmpty() && a.amz.pressed.isEmpty() && a.said.storeRestocks.size == 1 && !a.p(A).purchased && a.p(A).buy
+            val (b, sb) = world { it.mode = "pc"; it.desk = true }                                // a linked PC buys: it does the other stores itself
+            val pcBuys = sb.places == 0 && sb.cart.isEmpty() && b.said.storeRestocks.size == 1
+            val (b2, sb2) = world { it.mode = "both"; it.desk = true }                            // ... also with "all buy together" (two devices in one store cart would spoil each other's order)
+            val pcBoth = sb2.places == 0 && sb2.cart.isEmpty() && b2.said.storeRestocks.size == 1
+            val (c, sc) = world(buy = false)                                                      // Buy is off for the product
+            val buyOff = sc.places == 0 && c.said.storeRestocks.size == 1
+            val (d, sd) = world(cap = 0.0, buy = false)                                           // watched without a cap: told at any price, never bought
+            val noCap = sd.places == 0 && d.said.storeRestocks.size == 1 && d.row(A, "target").st == "in"
+            val (e, se) = world(price = 120.0)                                                    // over the cap: nothing
+            val over = se.places == 0 && e.said.storeRestocks.isEmpty() && e.row(A, "target").st == "over" && e.amz.pressed.isEmpty()
+            val (f, sf) = world { w -> w.store.setSettings { it.copy(buying = false) } }          // Buy automatically is off
+            val master = sf.places == 0 && f.said.storeRestocks.size == 1
+            val (g, sg) = world { w -> w.store.update(w.p(A).id) { it.copy(attempted = true) } }  // already ordered once (at Amazon, say): not again at a store
+            val locked = sg.places == 0 && g.amz.pressed.isEmpty()
+            val (h, sh) = world { w -> w.store.setSettings { it.copy(practice = true) } }         // practice mode: it stops before Place order, the cart is emptied again
+            val practice = sh.places == 0 && sh.cart.isEmpty() && h.amz.pressed.contains("tocheckout") && !h.p(A).attempted && !h.p(A).purchased
+            println("    262: notOn=$notOn pcBuys=$pcBuys pcBoth=$pcBoth buyOff=$buyOff noCap=$noCap over=$over master=$master locked=$locked practice=$practice")
+            notOn && pcBuys && pcBoth && buyOff && noCap && over && master && locked && practice
+        }
+        t("263_every_money_check_stops_the_checkout_before_place_order_and_the_cart_is_emptied_again") {
+            val A = "B0TEST0001"
+            fun run(f: (FakeShop) -> Unit): Triple<World, FakeShop, String> {
+                val w = World(); w.batt = 80 to true; val sh = w.atStore(A, "target", 100.0, buy = true, price = 89.99); f(sh); w.runFor(3 * 60_000L)
+                return Triple(w, sh, w.store.log().filter { it.contains("not bought at Target") }.joinToString(" | ")) }      // (what Activity says about it)
+            val bad = ArrayList<String>()
+            fun stops(name: String, words: String, needYou: Boolean = false, f: (FakeShop) -> Unit) {
+                val (w, sh, status) = run(f)
+                val ok = sh.places == 0 && sh.orders.isEmpty() && !w.p(A).purchased && !w.p(A).attempted && !w.p(A).inProgress && status.contains(words) && sh.cart.none { it["sku"] == "1001234567" } &&
+                    w.store.purchases().isEmpty() && (!needYou || w.said.needYou.any { it.contains(words) })
+                if (!ok) bad += "$name [places=${sh.places} status='$status' cart=${sh.cart.size} needYou=${w.said.needYou.take(1)}]"
+            }
+            stops("the cart shows a higher price than the page", "the cart price \$120.00 is over the cap") { it.cartPrice = 120.0 }
+            stops("another item is in the cart already", "the cart has 2 different items") { it.cart.add(mutableMapOf("title" to "Something else of yours", "sku" to "777", "qty" to 1, "price" to 5.0)) }
+            stops("the checkout stays on store pickup", "store pickup (never allowed)") { it.pickup = true; it.pickupStuck = true }
+            stops("tax of more than 12 %", "is more than 12 % of item + shipping", needYou = true) { it.taxRate = 0.2 }
+            stops("extra fees over \$6", "extra fees", needYou = true) { it.fees = 9.0 }
+            stops("shipping over \$20", "shipping \$25.00 is over \$20", needYou = true) { it.shipping = 25.0 }
+            stops("the button's amount is not the total", "the Place order button and the total differ") { it.totalOff = 5.0 }
+            stops("the checkout shows another product", "the checkout page does not show this product") { it.identityAtCheckout = false }
+            stops("the checkout shows two of it", "the checkout does not show exactly one item") { it.qtyAtCheckout = 2 }
+            stops("no saved card is selected", "no saved payment card is selected", needYou = true) { it.problems = listOf("no saved payment card is selected") }
+            stops("the store asks for the card's security code", "security code", needYou = true) { it.cvv = true }
+            stops("no Place order button", "no Place order button on the checkout page") { it.noPlaceButton = true }
+            stops("Place order is greyed out", "ORDER NOT PLACED - the Place Your Order button is missing or greyed out") { it.placeMissing = true }
+            stops("Add to cart does not work", "Add to Cart: the item could not be added") { it.addFails = "the item could not be added" }
+            // the other item of yours stays in the cart (only this product's line is taken out again); the security code is never typed
+            val (w1, s1, _) = run { it.cart.add(mutableMapOf("title" to "Something else of yours", "sku" to "777", "qty" to 1, "price" to 5.0)) }
+            val keepsYours = s1.cart.size == 1 && s1.cart[0]["sku"] == "777"
+            val (_, s2, _) = run { it.cvv = true }
+            val noCode = s2.cvvTyped == 0
+            // two of it in the cart: made one, then bought; a price on the page that is not shown: the cart and the checkout decide
+            val (w3, s3, _) = run { it.addQty = 2 }
+            val madeOne = s3.places == 1 && w3.amz.pressed.contains("qty1") && w3.p(A).purchased
+            val (w4, s4, _) = run { it.items.values.first().price = null; it.cartPrice = 89.99 }
+            val noPagePrice = s4.places == 1 && w4.p(A).purchased
+            val (w5, s5, st5) = run { it.items.values.first().price = null; it.cartPrice = 130.0 }
+            val noPagePriceOver = s5.places == 0 && st5.contains("the cart price \$130.00 is over the cap")
+            w5.runFor(25 * 60_000L)
+            val heldAfterOver = w5.amz.pressed.count { it == "add" } == 1                         // ... and a page without a price does not start it again for 2 hours
+            println("    263: bad=$bad keepsYours=$keepsYours noCode=$noCode madeOne=$madeOne noPagePrice=$noPagePrice over=$noPagePriceOver held=$heldAfterOver ${w1.said.problems.take(1)}")
+            bad.isEmpty() && keepsYours && noCode && madeOne && noPagePrice && noPagePriceOver && heldAfterOver
+        }
+        t("264_a_robot_check_or_a_sign_in_is_never_answered_the_store_rests_and_you_are_told_once") {
+            val A = "B0TEST0001"
+            // a check on the product page: nothing is pressed, that store's pages rest 30 minutes (then 60), one message an hour
+            val w = World(); w.batt = 80 to true
+            val shop = w.atStore(A, "target", 100.0, buy = true, price = 89.99); shop.check = "Target shows a human / security check"
+            w.runFor(29 * 60_000L)
+            val rested = w.amz.storeOpens.size == 1 && w.amz.pressed.isEmpty() && w.said.needYou.count { it.contains("Target wants to check it's you") } == 1 && shop.places == 0
+            w.runFor(60 * 60_000L)
+            val longer = w.amz.storeOpens.size == 2 && w.said.needYou.count { it.contains("Target wants to check it's you") } == 1      // 30 min, then 60: the second look, no second message within the hour
+            shop.check = null; w.runFor(70 * 60_000L)
+            val back = shop.places == 1 && w.p(A).purchased                                       // the check is gone (you answered it): it goes on by itself
+            // a check at the checkout: stopped there, nothing ordered
+            val w2 = World(); w2.batt = 80 to true
+            val s2 = w2.atStore(A, "target", 100.0, buy = true, price = 89.99); s2.checkAtCheckout = "Target shows a human / security check"
+            w2.runFor(3 * 60_000L)
+            val atCheckout = s2.places == 0 && !w2.p(A).attempted && w2.said.needYou.any { it.contains("Target wants to check it's you") } && w2.store.log().any { it.contains("not bought at Target - Target shows a human / security check") }
+            // the store wants a sign-in at its checkout: you are told, and nothing is tried there until the app's browser was used
+            val w3 = World(); w3.batt = 80 to true
+            val s3 = w3.atStore(A, "target", 100.0, buy = true, price = 89.99); s3.signinAtCheckout = true
+            w3.runFor(25 * 60_000L)
+            val signin = s3.places == 0 && w3.said.needYou.count { it.startsWith("Sign in to Target") } == 1 && (w3.store.settings().storeSigninAt["target"] ?: 0L) > 0 &&
+                w3.amz.pressed.count { it == "tocheckout" } == 1                                   // one try; not again while it waits for you
+            s3.signinAtCheckout = false; w3.store.setSettings { it.copy(storeSigninAt = emptyMap()) }      // (what closing the app's browser does)
+            w3.runFor(25 * 60_000L)
+            val afterSignin = s3.places == 1 && w3.p(A).purchased
+            println("    264: rested=$rested longer=$longer (${w.amz.storeOpens.size}) back=$back atCheckout=$atCheckout signin=$signin (places ${s3.places} needYou ${w3.said.needYou.map { it.take(30) }} at ${w3.store.settings().storeSigninAt} tocheckout ${w3.amz.pressed.count { it == "tocheckout" }}) after=$afterSignin")
+            rested && longer && back && atCheckout && signin && afterSignin
+        }
+        t("265_place_order_pressed_and_no_answer_counts_as_maybe_ordered_never_as_not_ordered") {
+            val A = "B0TEST0001"
+            fun world(f: (FakeShop) -> Unit): Pair<World, FakeShop> { val w = World(); w.batt = 80 to true; val sh = w.atStore(A, "target", 100.0, buy = true, price = 89.99); f(sh); w.runFor(5 * 60_000L); return w to sh }
+            // pressed, and the store never says anything: maybe ordered - not bought again, you are asked to look
+            val (a, sa) = world { it.noConfirm = true }
+            val unclear = sa.places == 1 && a.p(A).attempted && !a.p(A).purchased && !a.p(A).buy && a.store.log().any { it.contains("order at Target unclear") } &&
+                a.said.needYou.any { it.startsWith("Check your Target orders") } && a.store.purchases().let { it.size == 1 && it[0].order == null && it[0].note.contains("unclear") }
+            a.runFor(40 * 60_000L)
+            val notAgain = sa.places == 1
+            // the press got no answer back (the page moved on), and the store's thank-you page came: bought
+            val (b, sb) = world { it.placeLost = true }
+            val lostButPlaced = sb.places == 1 && b.p(A).purchased && b.p(A).orderNumber == "ORD-1000"
+            // the press got no answer AND nothing came: maybe ordered (never "not placed")
+            val (c, sc) = world { it.placeLost = true; it.noConfirm = true }
+            val lostAndSilent = sc.places == 1 && c.p(A).attempted && !c.p(A).buy && !c.p(A).purchased && c.store.log().any { it.contains("order at Target unclear") }
+            // the store itself says the order was NOT placed: it may be tried again (a new look later), and it is
+            val (d, sd) = world { it.placeRefused = "payment was declined" }
+            val refused = sd.places == 1 && !d.p(A).attempted && d.p(A).buy && !d.p(A).purchased && d.store.log().any { it.contains("not bought at Target - ORDER NOT PLACED - payment was declined") } && d.said.problems.any { it.contains("payment was declined") }
+            sd.placeRefused = null; d.runFor(25 * 60_000L)
+            val triedAgain = sd.places == 2 && d.p(A).purchased
+            // the thank-you page shows no order number: bought and told - but "Buy 2" does not go on by itself without a number
+            val (e, se) = world { it.orderShown = false }
+            val noNumber = se.places == 1 && e.p(A).purchased && e.p(A).orderNumber == null && e.said.storeBought == listOf("$A|Target|null")
+            val w2 = World(); w2.batt = 80 to true; val s2 = w2.atStore(A, "target", 100.0, buy = true, price = 89.99)
+            w2.store.update(w2.p(A).id) { it.copy(qty = 2, qtySince = w2.clock.t) }; w2.runFor(30 * 60_000L)
+            val buyTwo = s2.places == 2 && w2.store.purchases().size == 2 && w2.p(A).purchased && !w2.p(A).buy
+            val w3 = World(); w3.batt = 80 to true; val s3 = w3.atStore(A, "target", 100.0, buy = true, price = 89.99); s3.orderShown = false
+            w3.store.update(w3.p(A).id) { it.copy(qty = 2, qtySince = w3.clock.t) }; w3.runFor(30 * 60_000L)
+            val buyTwoNoNumber = s3.places == 1 && w3.p(A).purchased
+            println("    265: unclear=$unclear notAgain=$notAgain lostButPlaced=$lostButPlaced lostAndSilent=$lostAndSilent refused=$refused triedAgain=$triedAgain (${sd.places}) noNumber=$noNumber buyTwo=$buyTwo (${s2.places}) buyTwoNoNumber=$buyTwoNoNumber")
+            unclear && notAgain && lostButPlaced && lostAndSilent && refused && triedAgain && noNumber && buyTwo && buyTwoNoNumber
+        }
+        t("266_another_restalker_saw_it_at_a_store_this_phone_looks_there_at_once_and_buys_what_it_sees_itself") {
+            val A = "B0TEST0001"
+            val w = World(); w.net = "mobile"; w.batt = 80 to false                               // (mobile data, on battery: no store page by itself)
+            val shop = w.atStore(A, "walmart", 100.0, buy = true, price = 89.99)
+            w.runFor(20 * 60_000L)
+            val quiet = w.amz.storeOpens.isEmpty()
+            val cs = CrowdState(w.store) { w.clock.t }
+            fun line(store: String, price: Double?, id: String, c: String = "aaaaaaaaaaaa") = mapOf<String, Any?>("id" to id, "event" to "message", "message" to MiniJson.write(
+                linkedMapOf<String, Any?>("v" to 1, "c" to c, "k" to "s", "a" to A, "s" to store, "st" to "in", "t" to w.clock.t / 1000.0).also { if (price != null) it["p"] = price }))
+            fun take(ev: Map<String, Any?>) = cs.takeRelay(listOf(ev), setOf(A), { a, k, pr -> if (Stores.links(w.p(a)).none { it.store.key == k }) false else { w.engine.send(Engine.Cmd.StoreSeen(a, k, pr)); true } }) { false }
+            val over = take(line("Walmart", 150.0, "1")); w.runFor(5_000L)                          // seen at a price over THIS phone's cap: not looked at for that
+            val overNotLooked = over == listOf("$A|walmart") && w.amz.storeOpens.isEmpty()
+            w.clock.t += 3 * 60_000L
+            val noLink = take(line("Target", 80.0, "2"))                                           // a store this phone has no link for (this product): nothing
+            val took = take(line("Walmart", 89.99, "3", c = "bbbbbbbbbbbb")); val twice = take(line("Walmart", 89.99, "4", c = "cccccccccccc"))      // the same news again within 2 minutes: one look
+            w.runFor(60_000L)
+            val looked = took == listOf("$A|walmart") && noLink.isEmpty() && twice.isEmpty() && w.amz.storeOpens.isNotEmpty()
+            val boughtItself = shop.places == 1 && w.p(A).purchased && w.said.storeBought == listOf("$A|Walmart|ORD-1000") && cs.count() == 4
+            // the crowd's word alone never buys: the store says sold out when this phone looks -> nothing
+            val w2 = World(); w2.net = "mobile"; val s2 = w2.atStore(A, "walmart", 100.0, buy = true, price = 89.99, stock = false)
+            w2.engine.send(Engine.Cmd.StoreSeen(A, "walmart", 89.99)); w2.runFor(60_000L)
+            val wordAlone = s2.places == 0 && w2.amz.storeOpens.size == 1 && w2.row(A, "walmart").st == "out" && w2.amz.pressed.isEmpty()
+            // this phone's own store sighting goes to the crowd with the store's name
+            val sg = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9, "Best Buy"); val sg0 = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9); val sgBad = Crowd.sighting("aaaaaaaaaaaa", A, 89.99, 1.8e9, "Somewhere")
+            val shares = sg["s"] == "Best Buy" && sg0["s"] == "Amazon" && sgBad["s"] == "Amazon" && Crowd.clean(sg, 1.8e9)?.s == "Best Buy" && w.storeSightings == listOf("$A|Walmart|89.99")
+            println("    266: quiet=$quiet overNotLooked=$overNotLooked looked=$looked ($took $noLink $twice) boughtItself=$boughtItself wordAlone=$wordAlone shares=$shares")
+            quiet && overNotLooked && looked && boughtItself && wordAlone && shares
+        }
+        t("267_your_devices_take_a_stores_one_cart_one_at_a_time_the_claim_is_made_before_anything_is_added") {
+            val A = "B0TEST0001"
+            val w = World(); w.batt = 80 to true; w.mode = "both"; w.race = true; w.raceAnswer = false      // another of your devices has claimed it
+            val shop = w.atStore(A, "target", 100.0, buy = true, price = 89.99)
+            w.runFor(3 * 60_000L)
+            val stoodBack = shop.places == 0 && shop.cart.isEmpty() && w.amz.pressed.isEmpty() && w.raceLog == listOf("claim $A") && !w.p(A).attempted && !w.p(A).inProgress
+            val w2 = World(); w2.batt = 80 to true; w2.mode = "both"; w2.race = true; w2.raceAnswer = true      // this device has it
+            val s2 = w2.atStore(A, "target", 100.0, buy = true, price = 89.99)
+            w2.runFor(3 * 60_000L)
+            val won = s2.places == 1 && w2.raceLog == listOf("claim $A", "release $A bought")
+            val w3 = World(); w3.batt = 80 to true; w3.mode = "both"; w3.race = true; w3.raceAnswer = true
+            val s3 = w3.atStore(A, "target", 100.0, buy = true, price = 89.99); s3.taxRate = 0.3
+            w3.runFor(3 * 60_000L)
+            val freed = s3.places == 0 && w3.raceLog == listOf("claim $A", "release $A failed")   // not bought: the others are let in again at once
+            val w4 = World(); w4.batt = 80 to true; w4.race = true; w4.raceAnswer = null          // the lock could not be asked (no link): this device goes on alone
+            val s4 = w4.atStore(A, "target", 100.0, buy = true, price = 89.99); w4.runFor(3 * 60_000L)
+            val alone = s4.places == 1 && w4.raceLog == listOf("claim $A")
+            println("    267: stoodBack=$stoodBack won=$won (${w2.raceLog}) freed=$freed (${w3.raceLog}) alone=$alone")
+            stoodBack && won && freed && alone
+        }
+        t("268_walmart_best_buy_and_gamestop_buy_now_two_sellers_in_the_cart_and_the_settings_are_kept") {
+            val A = "B0TEST0001"
+            // Walmart: Buy now goes straight to the checkout (no cart step)
+            val w = World(); w.batt = 80 to true
+            val shop = w.atStore(A, "walmart", 100.0, buy = true, price = 89.99); shop.items.values.first().buyNow = true
+            w.runFor(3 * 60_000L)
+            val buyNow = shop.places == 1 && w.amz.pressed.first() == "buynow" && "add" !in w.amz.pressed && w.said.storeBought == listOf("$A|Walmart|ORD-1000")
+            // Target's Buy now is a pop-up, not a way to the checkout: never pressed there
+            val wt = World(); wt.batt = 80 to true
+            val st = wt.atStore(A, "target", 100.0, buy = true, price = 89.99); st.items.values.first().buyNow = true
+            wt.runFor(3 * 60_000L)
+            val targetNoBuyNow = st.places == 1 && "buynow" !in wt.amz.pressed
+            // Walmart: the product is in the cart from two sellers - the one over the cap goes, the one within it is bought
+            val w2 = World(); w2.batt = 80 to true
+            val s2 = w2.atStore(A, "walmart", 100.0, buy = true, price = 89.99)
+            s2.cart.add(mutableMapOf("title" to "Magic: The Gathering The Hobbit Collector Booster Box (12 Packs)", "sku" to "1001234567", "qty" to 1, "price" to 139.0))
+            w2.runFor(3 * 60_000L)
+            val twoSellers = s2.places == 1 && w2.amz.pressed.contains("removeover") && w2.store.purchases().single().price == 89.99
+            // Best Buy and GameStop: the same checkout (Best Buy has no "dismiss" / "advance" steps)
+            val wb = World(); wb.batt = 80 to true; val sb = wb.atStore(A, "bestbuy", 100.0, buy = true, price = 89.99); wb.runFor(3 * 60_000L)
+            val wg = World(); wg.batt = 80 to true; val sg = wg.atStore(A, "gamestop", 100.0, buy = true, price = 89.99); wg.runFor(3 * 60_000L)
+            val bestBuy = sb.places == 1 && "dismiss" !in wb.amz.pressed && "advance" !in wb.amz.pressed && wb.said.storeBought == listOf("$A|Best Buy|ORD-1000")
+            val gameStop = sg.places == 1 && "advance" in wg.amz.pressed && wg.said.storeBought == listOf("$A|GameStop|ORD-1000")
+            // in store only (it cannot be shipped): told as not in stock, never bought (store pickup is never allowed)
+            val wp = World(); wp.batt = 80 to true; val sp = wp.atStore(A, "bestbuy", 100.0, buy = true, price = 89.99); sp.items.values.first().storeOnly = true; wp.runFor(12 * 60_000L)
+            val storeOnly = sp.places == 0 && wp.amz.pressed.isEmpty() && wp.row(A, "bestbuy").st == "out" && wp.said.storeRestocks.isEmpty()
+            // the settings: defaults, kept, and a store that is not one of the four is dropped
+            val d = Settings.fromMap(emptyMap()); val dflt = d.storesWatch && !d.storesOnData && d.storeBuy.isEmpty() && d.storeSigninAt.isEmpty()
+            val kept = Settings.fromMap(Settings(storesWatch = false, storesOnData = true, storeBuy = listOf("target", "walmart"), storeSigninAt = mapOf("target" to 5L)).toMap())
+                .let { !it.storesWatch && it.storesOnData && it.storeBuy == listOf("target", "walmart") && it.storeSigninAt == mapOf("target" to 5L) }
+            val cleaned = Settings.fromMap(mapOf("storeBuy" to listOf("target", "ebay", "target"), "storeSigninAt" to mapOf("ebay" to 5L))).let { it.storeBuy == listOf("target") && it.storeSigninAt.isEmpty() }
+            println("    268: buyNow=$buyNow (${w.amz.pressed}) targetNoBuyNow=$targetNoBuyNow twoSellers=$twoSellers bestBuy=$bestBuy (${wb.amz.pressed}) gameStop=$gameStop (${wg.amz.pressed}) storeOnly=$storeOnly dflt=$dflt kept=$kept cleaned=$cleaned")
+            buyNow && targetNoBuyNow && twoSellers && bestBuy && gameStop && storeOnly && dflt && kept && cleaned
+        }
+        t("269_paid_links_and_the_support_page_are_off_until_the_release_home_switches_them_on_and_never_amazons") {
+            val tg = "https://www.target.com/p/the-hobbit/-/A-1001234567"; val wm = "https://www.walmart.com/ip/The-Hobbit/20238910984?classType=REGULAR#reviews"
+            val tcg = "https://www.tcgplayer.com/product/654321"; val amz = "https://www.amazon.com/dp/B0GXC89N66"
+            // no file, a broken file, another version of it, every store "off": nothing changes on any link, nothing is shown
+            val offs = listOf(null, "", "{", "[]", """{"v":2,"paid":{"target":{"on":true,"params":"x=1"}}}""",
+                """{"v":1,"paid":{"target":{"on":false,"wrap":"https://goto.target.com/c/1/2/3?u="},"walmart":{"params":"affp1=abc"}},"support":{"on":false,"url":"https://example.org/support"}}""")
+            val allOff = offs.all { j -> val c = Extras.parse(j); listOf(tg, wm, tcg, amz).all { Extras.paidLink(it, c) == (it to false) } && c.supportUrl == "" && c.codes.isEmpty() && c.merchUrl == "" && c.shops.isEmpty() }
+            // switched on: the partner network's address with the store page behind it, or a tag on the store page's own address
+            val on = Extras.parse("""{"v":1,"paid":{"target":{"on":true,"wrap":"https://goto.target.com/c/1/2/3?u="},"walmart":{"on":true,"params":"affp1=abc&wmlspartner=xyz"},
+                "tcgplayer":{"on":true,"params":"partner=RSTLK&utm_source=RSTLK"},"amazon":{"on":true,"params":"tag=nope-20"},"ebay":{"on":true,"params":"x=1"},
+                "bestbuy":{"on":true,"wrap":"http://plain.example/?u="},"gamestop":{"on":true,"params":"bad value"}},
+                "support":{"on":true,"url":"https://example.org/support","play":false,"codes":["${Extras.codeMark("RSTK-THANK-YOU-0001")}","not-a-mark"]},
+                "merch":{"on":true,"url":"https://example.org/shop"},"shops":[{"on":true,"name":"Card Kingdom","url":"https://www.cardkingdom.com/"},{"on":false,"name":"Off","url":"https://x.example/"}]}""")
+            val wrapped = Extras.paidLink(tg, on) == ("https://goto.target.com/c/1/2/3?u=" + java.net.URLEncoder.encode(tg, "UTF-8") to true)
+            val tagged = Extras.paidLink(wm, on) == ("https://www.walmart.com/ip/The-Hobbit/20238910984?classType=REGULAR&affp1=abc&wmlspartner=xyz#reviews" to true) &&
+                Extras.paidLink(tcg, on) == ("$tcg?partner=RSTLK&utm_source=RSTLK" to true) &&
+                Extras.paidLink("$tcg?partner=RSTLK&utm_source=RSTLK", on).second == false          // (already tagged: left as it is)
+            // never Amazon's, never a site that is not one of the stores, never by a rule that is not a safe https address / tag
+            val never = Extras.paidLink(amz, on) == (amz to false) && Extras.paidLink("https://www.ebay.com/itm/1", on).second == false &&
+                Extras.paidLink("https://www.bestbuy.com/site/x/6686925.p?skuId=6686925", on).second == false && Extras.paidLink("https://www.gamestop.com/products/x/20036547.html", on).second == false &&
+                Extras.paidLink("https://www.target.com.evil.com/p/x", on).second == false && Extras.paidLink("http://www.target.com/p/x", on).second == false
+            // the support page, the thank-you code (a star - nothing else), what waits for later
+            val support = on.supportUrl == "https://example.org/support" && !on.supportInPlay && on.codes.size == 1 &&
+                Extras.supporter("RSTK-THANK-YOU-0001", on) && Extras.supporter(" rstk thank you 0001 ", on) && !Extras.supporter("RSTK-THANK-YOU-0002", on) && !Extras.supporter("", on) && !Extras.supporter("short", on) &&
+                !Extras.supporter("RSTK-THANK-YOU-0001", Extras.Cfg())
+            val later = on.merchUrl == "https://example.org/shop" && on.shops.map { it.name } == listOf("Card Kingdom")
+            val kept = Settings.fromMap(Settings(supporterCode = "RSTK-THANK-YOU-0001").toMap()).supporterCode == "RSTK-THANK-YOU-0001" && Settings.fromMap(emptyMap()).supporterCode == ""
+            // the file as it is in the release home today: everything off
+            val shipped = try { java.io.File(System.getProperty("rk.links") ?: "/nonexistent").readText() } catch (e: Exception) { null }
+            val shippedOff = shipped == null || Extras.parse(shipped).let { c -> c.paid.isEmpty() && c.supportUrl == "" && c.codes.isEmpty() && c.merchUrl == "" && c.shops.isEmpty() }
+            println("    269: allOff=$allOff wrapped=$wrapped tagged=$tagged never=$never support=$support later=$later kept=$kept shipped file read=${shipped != null} off=$shippedOff")
+            allOff && wrapped && tagged && never && support && later && kept && shippedOff
+        }
+        t("254_an_offer_over_your_cap_is_told_to_the_crowd_once_per_price_a_buyable_one_at_every_change") {
+            // 1.1.11: a reseller's standing offer over the cap (the list cannot be read for one look in between) is the same offer, not news
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true
+            w.add("B0TEST0001", 50.0, false, stock = false); w.add("B0TEST0002", 50.0, false, stock = false)
+            w.runFor(40_000L)
+            w.amz.lists["B0TEST0001"] = offers(Triple("Card Shop", 79.99, true)); w.runFor(4 * 60_000L)
+            val first = w.sightings.count { it.first == "B0TEST0001" }
+            w.amz.lists.remove("B0TEST0001"); w.runFor(4 * 60_000L)                              // (gone for a few looks ...)
+            w.amz.lists["B0TEST0001"] = offers(Triple("Card Shop", 79.99, true)); w.runFor(4 * 60_000L)   // (... and there again at the same price)
+            val again = w.sightings.count { it.first == "B0TEST0001" }
+            w.amz.lists.remove("B0TEST0001"); w.runFor(4 * 60_000L)
+            w.amz.lists["B0TEST0001"] = offers(Triple("Card Shop", 74.99, true)); w.runFor(4 * 60_000L)   // (another price: that is news)
+            val newPrice = w.sightings.count { it.first == "B0TEST0001" }
+            w.amz.lists.remove("B0TEST0001"); w.runFor(Engine.OVER_SAME_MS + 60_000L)
+            w.amz.lists["B0TEST0001"] = offers(Triple("Card Shop", 74.99, true)); w.runFor(4 * 60_000L)   // (the same price more than 6 hours later: told again)
+            val later = w.sightings.count { it.first == "B0TEST0001" }
+            // an offer AT or UNDER the cap is told at every change, as before
+            w.amz.lists["B0TEST0002"] = offers(Triple("Amazon.com", 45.0, true)); w.runFor(4 * 60_000L)
+            val buy1 = w.sightings.count { it.first == "B0TEST0002" }
+            w.amz.lists.remove("B0TEST0002"); w.runFor(6 * 60_000L)
+            w.amz.lists["B0TEST0002"] = offers(Triple("Amazon.com", 45.0, true)); w.runFor(4 * 60_000L)
+            val buy2 = w.sightings.count { it.first == "B0TEST0002" }
+            println("    254: first=$first again=$again newPrice=$newPrice later=$later buy1=$buy1 buy2=$buy2")
+            first == 1 && again == 1 && newPrice == 2 && later == 3 && buy1 == 1 && buy2 == 2    // (while it stays in the list: once; gone and back: once more)
+        }
+        t("255_charging_on_wifi_this_device_looks_at_its_full_pace_whatever_the_pc_or_the_other_devices_do") {
+            fun world(): World { val w = World(); w.amz.peekOn = true; listOf("B0TEST0001", "B0TEST0002").forEach { w.add(it, 50.0, false, stock = false) }; return w }
+            val slow = world(); slow.mode = "both"; slow.desk = true; slow.pcw = true; slow.batt = 80 to false; slow.runFor(31 * 60_000L)
+            val unplugged = slow.amz.asks.size in 6..8                                             // the PC is watching, not charging: every 10 minutes, as before
+            val full = world(); full.mode = "both"; full.desk = true; full.pcw = true; full.batt = 80 to true; full.runFor(31 * 60_000L)
+            val charging = full.amz.asks.size in 36..46 && full.engine.fullPace                    // charging on Wi-Fi: every 90 s per product (2 products, 31 minutes)
+            val saidFull = full.said.last.contains("full pace (charging on Wi-Fi)")
+            val cell = world(); cell.mode = "both"; cell.desk = true; cell.pcw = true; cell.batt = 80 to true; cell.net = "mobile"; cell.runFor(31 * 60_000L)
+            val mobileData = cell.amz.asks.size in 6..8 && !cell.engine.fullPace                   // charging but on mobile data: the saving pace (the data plan)
+            val sb = world(); sb.mode = "pc"; sb.desk = true; sb.batt = 80 to true; sb.runFor(31 * 60_000L)
+            val standby = sb.amz.asks.size in 36..46 && sb.said.last.contains("stands by and watches at full pace")   // "PC only": it still does not buy, but it watches at full pace
+            val low = world(); low.mode = "solo"; low.batt = 20 to true; low.runFor(31 * 60_000L)
+            val lowCharging = low.amz.asks.size in 36..46                                          // a low battery that is charging was never slowed
+            println("    255: unplugged=${slow.amz.asks.size} charging=${full.amz.asks.size} said=$saidFull mobile=${cell.amz.asks.size} standby=${sb.amz.asks.size} '${sb.said.last.take(90)}' low=${low.amz.asks.size}")
+            unplugged && charging && saidFull && mobileData && standby && lowCharging
         }
         t("249_the_safeguards_hold_with_the_light_look_pc_watching_battery_stand_by_wifi_only") {
             fun world(): World { val w = World(); w.amz.peekOn = true; listOf("B0TEST0001", "B0TEST0002").forEach { w.add(it, 50.0, false, stock = false) }; return w }

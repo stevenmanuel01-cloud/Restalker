@@ -62,6 +62,18 @@ test("restock message: name, store, price vs MSRP and TCG, devices, link, pictur
   assert.equal(w.embeds[0].fields[2].value, "1 Restalker device");
   assert.equal(w.content, "");
   assert.equal(L.restockMessage({ ...ev, s: "Target" }, prods[0], null, []).embeds[0].url, undefined);   // no link known: none made up
+  // 1.1.11: paid links - off until the settings switch a store on; a post with one says so
+  const plain = L.restockMessage(ev, prods[0], 410.5, []);
+  for (const off of [undefined, null, {}, { Amazon: { on: false, params: "tag=x-20" } }, { Amazon: { params: "tag=x-20" } }, { Walmart: { on: true, params: "tag=x-20" } }, { Amazon: { on: true, params: "bad value" } }, { Amazon: { on: true, wrap: "http://plain.example/?u=" } }])
+    assert.deepEqual(L.restockMessage(ev, prods[0], 410.5, [], off), plain);
+  const tagged = L.restockMessage(ev, prods[0], 410.5, [], { Amazon: { on: true, params: "tag=rstk-20" } });
+  assert.equal(tagged.embeds[0].url, plain.embeds[0].url + "?tag=rstk-20");
+  assert.match(tagged.embeds[0].footer.text, /paid link: Restalker may earn a commission/);
+  assert.doesNotMatch(plain.embeds[0].footer.text, /paid link/);
+  assert.deepEqual(L.paidLink("https://www.walmart.com/ip/x/1?a=1#r", "Walmart", { Walmart: { on: true, params: "a=2&affp1=z" } }), { url: "https://www.walmart.com/ip/x/1?a=1&affp1=z#r", paid: true });
+  assert.deepEqual(L.paidLink("https://www.target.com/p/x/-/A-1", "Target", { Target: { on: true, wrap: "https://goto.target.com/c/1/2/3?u=" } }),
+    { url: "https://goto.target.com/c/1/2/3?u=" + encodeURIComponent("https://www.target.com/p/x/-/A-1"), paid: true });
+  assert.deepEqual(L.paidLink(null, "Target", { Target: { on: true, params: "x=1" } }), { url: null, paid: false });
 });
 
 test("daily summary and price movers", () => {

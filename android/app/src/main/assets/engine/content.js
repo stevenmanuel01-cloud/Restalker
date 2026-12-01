@@ -820,9 +820,22 @@ async function resume(){
   // had drawn the order. The checkout now waits by the CLOCK (up to CHECKOUT_WAIT_MS) for the order to appear, and presses one plain
   // "Continue" step if Amazon shows one first. Every money check below is unchanged.
   // v91: the 15 s are counted for EACH checkout step (a step that moves on starts its own 15 s), at most CHECKOUT_MAX_MS in all.
+  const DIRECT_ENTRY_MS=6000,DIRECT_AWAY_MS=2000;   // v164: (see f.direct below)
   const CHECKOUT_WAIT_MS=15000,CHECKOUT_MAX_MS=40000,loopT0=Date.now();let lastContinue=0,stepT0=Date.now(),stepKey='',presses=0,stepNotes='',stepSends=0;
   for(let i=0;Date.now()-stepT0<CHECKOUT_WAIT_MS&&Date.now()-loopT0<CHECKOUT_MAX_MS;i++){
     if(L.challenge(body()))return send('ACTION_REQUIRED',p.id,{reason:'Amazon verification challenge at checkout'});
+    // v164: a checkout opened straight from the offers list (f.direct). When Amazon does NOT open its checkout for the offer - it sends
+    // the browser somewhere else, or stays on the entry address without an order - that is said quickly (routeFailed), so that this
+    // browser tries the product page in the same try instead of waiting out the checkout's 15 s. Once the checkout page with the
+    // product has been seen it is an ordinary checkout and nothing here applies any more. A sign-in page is left to the rule below.
+    if(f.direct&&!f.directSeen){
+      const onEntry=/^\/checkout\/entry\//i.test(location.pathname),inCheckout=checkoutPath()&&!onEntry,age=Date.now()-loopT0,read=document.readyState!=='loading';
+      if(inCheckout||checkoutIdentity(p,f.cp)||placeOrderButton()){f.directSeen=true;void saveFlow(f)}
+      else if(read&&!/^\/ap\//i.test(location.pathname)&&age>(onEntry?DIRECT_ENTRY_MS:DIRECT_AWAY_MS)){
+        const said=checkoutNotes()[0];
+        return send('FLOW_BLOCKED',p.id,{routeFailed:true,reason:'Amazon did not open its checkout for the offer from the offers list (page '+stepPath()+')'+(said?' - Amazon says: "'+said.slice(0,120)+'"':'')});
+      }
+    }
     // v91: a new checkout step (address -> items -> review ...): its own clock, and one line in the diagnostics saying what it is
     if(location.pathname!==stepKey){if(stepKey)stepT0=Date.now();stepKey=location.pathname;stepNotes='';stepSends=0;presses=0}
     {const notes=checkoutNotes(),sig=notes.join('|');
@@ -995,7 +1008,40 @@ chrome.runtime.onMessage.addListener((m,_s,r)=>{if(m&&m.type==='RK_FETCH')return
  if(m.type==='CHECK_PRODUCT'||m.type==='DISCOVER_PRODUCT'||m.type==='EXTRACT_CUSTOM_META'){if(document.readyState==='loading'&&!(m.type==='CHECK_PRODUCT'&&productPageTitle()&&purchaseEntry()))await untilRead()}
  if(m.type==='CHECK_PRODUCT'){watchedProduct={...p};return r((await check(p))||{ok:false})}
  if(m.type==='DISCOVER_PRODUCT'){watchedProduct=null;return r((await discover(p))||{ok:false})}
- if(m.type==='BEGIN_PURCHASE'){{const why=rkShapeProblem(p,productPageTitle());if(why){send('FLOW_BLOCKED',p.id,{reason:'Not bought - this page is not the product of your table row: '+why});return r({ok:false,reason:why})}}void begin(p,m.listingPrice,m.hitDetectedAt).catch(e=>send('FLOW_BLOCKED',p.id,{reason:'Purchase runtime error: '+String(e?.message||e)}));return r({ok:true,started:true})}
+ if(m.type==='BEGIN_DIRECT'){
+   // v164: Amazon's checkout was opened for ONE offer straight from Amazon's offers list - Amazon's own offer, seen there a moment ago at
+   // or under the cap, by its own Buy Now address (no product page, no button, no cart; only in the other buying browsers). The
+   // purchase goes on from its CHECKOUT step, where every check is made on Amazon's checkout page itself, exactly as after a Buy now
+   // press: the exact product, quantity one, the price at or under the cap, shipping, the one-order latch before Place your order.
+   const lp=Number(m.listingPrice),cap=Number(p.cap);
+   if(!Number.isFinite(cap)||cap<=0)return r({ok:false,reason:'Missing/invalid cap'});
+   if(!Number.isFinite(lp)||lp<=0||!L.priceAtOrBelowCap(lp,cap))return r({ok:false,reason:'the offer\'s price is not at or under the cap'});
+   if(!/^[A-Z0-9]{10}$/.test(String(p.asin||'').toUpperCase()))return r({ok:false,reason:'no exact product number'});
+   {const ls=p.limitSellers;if(ls&&typeof ls==='object'){const now=Date.now(),hit=Object.entries(ls).find(([k,v])=>Number(v?.until)>now&&(k==='*'||k==='ATVPDKIKX0DER'||/^n:amazon(\.com)?$/.test(k)));
+     if(hit)return r({ok:false,limited:true,limitSeller:hit[0],reason:'purchase limit for this seller (Amazon.com)'})}}
+   const hit=Number.isFinite(Number(m.hitDetectedAt))?Number(m.hitDetectedAt):Date.now(),now=Date.now();
+   const f={id:p.id,seller:{id:'ATVPDKIKX0DER',name:'Amazon.com',key:'ATVPDKIKX0DER'},direct:true,directAt:now,preDom:false,lp,cp:lp,cap,asin:String(p.asin).toUpperCase(),name:p.name,
+     tokens:Array.isArray(p.tokens)?p.tokens.slice(0,16):[],forbid:Array.isArray(p.forbid)?p.forbid.slice(0,16):[],customProduct:!!p.customProduct,step:'checkout',mode:'buy_now',priceDeferred:false,
+     started:hit,addStarted:now,cartBefore:null,purchaseClickAt:now,perf:{eligibleHitAt:hit,eventPushedAt:null,controlClickAt:now}};
+   if(!await saveFlow(f))return r({ok:false,reason:'Purchase state could not be persisted'});
+   queueMicrotask(()=>void resumeSafe());return r({ok:true,started:true,direct:true});
+ }
+ if(m.type==='BEGIN_PURCHASE'){
+   // v164 (the owner's PC, 2026-11-24: a Nauctis restock ended as "not the product of your table row: the product name on the page
+   // could not be read" - the purchase was asked for at a moment the page was blank / still arriving, and a page WITHOUT a name was
+   // taken for the WRONG product and given up at once). A page that shows no product name yet is waited for: as long as the page is
+   // still arriving (at most 5 s), then 400 ms more - the purchase goes on the moment the name is there. The name check itself is
+   // unchanged: a page that names another product is never bought. A page that stays without a name is said as that.
+   if(!productPageTitle()){
+     const t0=Date.now();let readAt=document.readyState==='loading'?0:t0;
+     while(!productPageTitle()&&Date.now()-t0<5400){
+       if(!readAt&&document.readyState!=='loading')readAt=Date.now();
+       if(readAt&&Date.now()-readAt>=400)break;
+       await new Promise(z=>setTimeout(z,25));
+     }
+     if(!productPageTitle()){const lk=pageLook();send('FLOW_BLOCKED',p.id,{reason:'Not bought - Amazon sent a page without the product name ("'+(lk.title||'no title')+'", waited '+(Date.now()-t0)+' ms) - looked at again at once'});return r({ok:false,reason:'the page shows no product name',lost:false,blank:true})}
+   }
+   {const why=rkShapeProblem(p,productPageTitle());if(why){send('FLOW_BLOCKED',p.id,{reason:'Not bought - this page is not the product of your table row: '+why});return r({ok:false,reason:why})}}void begin(p,m.listingPrice,m.hitDetectedAt).catch(e=>send('FLOW_BLOCKED',p.id,{reason:'Purchase runtime error: '+String(e?.message||e)}));return r({ok:true,started:true})}
  r({ok:false});
  })().catch(e=>{try{r({ok:false,error:'content handler error: '+String(e?.message||e)})}catch{}});return true});
 // v155: this page part is in the page from its first moment now (so that "buyable" can be answered as soon as the buy box is read).

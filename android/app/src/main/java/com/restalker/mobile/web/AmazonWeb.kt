@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.restalker.mobile.core.MiniJson
+import com.restalker.mobile.core.Stores
 import com.restalker.mobile.core.Page
 import java.io.ByteArrayInputStream
 import java.security.SecureRandom
@@ -40,6 +41,14 @@ class AmazonWeb(private val appCtx: Context) : Page {
     @Volatile private var startedNav = -1
     private val token = ByteArray(9).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val script: String by lazy { build(appCtx, token) }
+    /** 1.1.11: the desktop's page part for the other stores (store_content.js / bb_content.js), wrapped the way the desktop wraps
+     *  it for its other buying browsers (multibuy.py _part_source) - made once per part. */
+    private val storeScripts = ConcurrentHashMap<String, String>()
+    private fun scriptFor(u: Uri): String? {
+        if (amazon(u)) return script
+        val st = Stores.ofUrl(u.toString()) ?: return null
+        return storeScripts.getOrPut(st.part) { buildStore(appCtx, token, st.part) }
+    }
     private val pending = ConcurrentHashMap<String, AtomicReference<Map<String, Any?>?>>()
     private val latches = ConcurrentHashMap<String, CountDownLatch>()
     @Volatile private var loadDone = CountDownLatch(1)
@@ -78,7 +87,9 @@ class AmazonWeb(private val appCtx: Context) : Page {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(w, "RkHost", setOf("https://amazon.com", "https://*.amazon.com")) { _, message, _, isMainFrame, _ ->
+            // (1.1.11: the other stores' pages answer the app the same way - their own sites only, core/Stores.kt)
+            val sites = LinkedHashSet<String>().apply { add("https://amazon.com"); add("https://*.amazon.com"); Stores.ALL.forEach { add("https://${it.host}"); add("https://*.${it.host}") } }
+            WebViewCompat.addWebMessageListener(w, "RkHost", sites) { _, message, _, isMainFrame, _ ->
                 if (!isMainFrame) return@addWebMessageListener
                 val m = MiniJson.obj(message.data) ?: return@addWebMessageListener
                 val id = m["id"] as? String ?: return@addWebMessageListener
@@ -127,13 +138,13 @@ class AmazonWeb(private val appCtx: Context) : Page {
         // loaded - so the product page can be asked while it arrives. (Put in again when the page has finished: it does nothing twice.)
         override fun onPageCommitVisible(view: WebView, url: String) {
             currentUrl = url
-            if (baseNav != nav && allowed(Uri.parse(url))) view.evaluateJavascript(script, null)
+            if (baseNav != nav) scriptFor(Uri.parse(url))?.let { view.evaluateJavascript(it, null) }
             if (startedNav == nav) { committedNav = nav; commitDone.countDown() }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             currentUrl = url
-            if (baseNav != nav && allowed(Uri.parse(url))) view.evaluateJavascript(script, null)      // (1.1.9: not into the light look's empty document)
+            if (baseNav != nav) scriptFor(Uri.parse(url))?.let { view.evaluateJavascript(it, null) }      // (1.1.9: not into the light look's empty document)
             lastFinished = url
             if (startedNav == nav) { commitDone.countDown(); loadDone.countDown() }       // (only the page asked for - not the end of the one before it)
             onPageShown?.invoke(url)
@@ -210,11 +221,48 @@ class AmazonWeb(private val appCtx: Context) : Page {
             if (v != null && v !== NONE) return v
             if (v === NONE && !injectedAgain && (lastFinished.isNotEmpty() || committedNav == nav)) {      // the page is there but has no part: put it in again
                 injectedAgain = true
-                onMain { if (allowed(Uri.parse(web.url ?: ""))) web.evaluateJavascript(script, null) }
+                onMain { scriptFor(Uri.parse(web.url ?: ""))?.let { web.evaluateJavascript(it, null) } }
             }
             Thread.sleep(150)
         }
         return null
+    }
+
+    /** 1.1.11: put ONCE (a request that presses a button). The page part is put in first when the page has none yet - that is not
+     *  the request itself. null = no answer came (the page may have moved on because of the press). */
+    override fun askOnce(msg: Map<String, Any?>, timeoutMs: Long): Map<String, Any?>? {
+        wake()
+        val until = System.currentTimeMillis() + timeoutMs
+        val json = MiniJson.write(msg)
+        // is the part there? (asked without the request; put in when missing - at most a few times while the page arrives)
+        var tries = 0
+        while (System.currentTimeMillis() < until && tries < 8) {
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript("(typeof window['__rk_$token']==='function')?'yes':'no'") { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(3, TimeUnit.SECONDS)
+            if (ref.get()?.contains("yes") == true) break
+            onMain { scriptFor(Uri.parse(web.url ?: ""))?.let { web.evaluateJavascript(it, null) } }
+            tries++; Thread.sleep(250)
+        }
+        val id = token.take(6) + System.nanoTime().toString(36)
+        val ref = AtomicReference<Map<String, Any?>?>(null); val l = CountDownLatch(1)
+        pending[id] = ref; latches[id] = l
+        val js = "(function(){var P=window.RkHost,f=window['__rk_$token'];if(!P)return 'nohost';" +
+            "if(!f){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
+            "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
+        onMain { web.evaluateJavascript(js, null) }
+        l.await((until - System.currentTimeMillis()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+        pending.remove(id); latches.remove(id)
+        val v = ref.get()
+        return if (v != null && v !== NONE) v else null
+    }
+
+    /** 1.1.11: the address of the page that is open (as the browser itself knows it - a page that moved without loading anew too). */
+    override fun url(): String {
+        val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+        onMain { try { ref.set(web.url) } catch (e: Exception) { } finally { l.countDown() } }
+        l.await(2, TimeUnit.SECONDS)
+        return ref.get() ?: currentUrl
     }
 
     // ------------------------------------------------------------------ 1.1.9: the light look (core/ListLook.kt)
@@ -229,7 +277,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
      *  only carries Amazon's address - nothing of Amazon's is loaded for it, no picture, no script. The answer is read as text by
      *  assets/engine/rk_peek.js. -> its result (ListLook.read), null when this phone's browser cannot do it. */
     override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
-        if (!available || !allowed(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
+        if (!available || !amazon(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
         val wall0 = System.currentTimeMillis(); var baseMs = 0L
         wake()
         if (baseNav != nav || !baseReady(150)) {
@@ -306,7 +354,12 @@ class AmazonWeb(private val appCtx: Context) : Page {
         /** Tests only: a stand-in site answers every request (nothing reaches the real internet while it is set). */
         @Volatile var testSite: ((url: String, method: String) -> Pair<String, String>?)? = null
 
-        fun allowed(u: Uri): Boolean {
+        /** The addresses the app's browser may open: Amazon's and (1.1.11) the other stores' own sites - Target, Walmart, Best Buy,
+         *  GameStop, their sign-in pages included (core/Stores.kt). Anything else is refused. */
+        fun allowed(u: Uri): Boolean = u.scheme == "https" && Stores.allowedHost(u.host)
+
+        /** Amazon's own pages (the Amazon checkout part and the light look belong there only). */
+        fun amazon(u: Uri): Boolean {
             val h = (u.host ?: "").lowercase()
             return u.scheme == "https" && (h == "amazon.com" || h.endsWith(".amazon.com"))
         }
@@ -334,6 +387,20 @@ class AmazonWeb(private val appCtx: Context) : Page {
         fun desktopAgent(own: String): String {
             val chrome = Regex("Chrome/([0-9]+)").find(own)?.groupValues?.get(1) ?: "131"
             return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome.0.0.0 Safari/537.36"
+        }
+
+        /** 1.1.11: the desktop's page part for Target / Walmart / GameStop (store_content.js) or Best Buy (bb_content.js), UNCHANGED,
+         *  wrapped exactly as the desktop wraps it for its other buying browsers (multibuy.py _part_source): `chrome` is a local
+         *  stand-in, its answer function is registered on window under this browser's own random name (the same name the Amazon
+         *  part uses on Amazon's pages - a page has one or the other), and its "already here" flag is under that name too. */
+        fun buildStore(ctx: Context, token: String, part: String): String {
+            val src = ctx.assets.open("engine/$part").bufferedReader().use { it.readText() }
+            return wrapStore(src, token, part)
+        }
+        fun wrapStore(src: String, token: String, part: String): String {
+            val flag = if (part == "bb_content.js") "__RK_BB_CONTENT__" else "__RK_ST_CONTENT__"
+            return "(() => { const chrome = {runtime: {onMessage: {addListener(fn) { Object.defineProperty(window, '__rk_$token', {value: fn}); }}," +
+                " sendMessage: () => Promise.resolve()}};\n" + src.replace(flag, "__rk_${token}_on") + "\n})();"
         }
 
         /** The page part, built exactly as the desktop builds it (multibuy.py _part_source), plus the phone wrapper. */

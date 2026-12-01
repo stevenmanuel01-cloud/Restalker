@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>{{TITLE}} : Stand-in store</title></head><body>
+<header><a href="/cart" data-testid="cart-count" aria-label="cart, {{COUNT}} items">cart ({{COUNT}})</a></header>
+<h1 data-test="product-title">{{TITLE}}</h1>
+<div><span data-test="product-price">{{PRICE}}</span></div>
+<div id="ful"><p>{{FULFILLMENT}}</p></div>
+<div id="buybox"><button id="main-button" {{DISABLED}} onclick="add()">{{BUTTON}}</button></div>
+<div id="msg"></div>
+<script>
+function add() {
+  fetch('/__add?u=' + encodeURIComponent(location.pathname)).then(function () {
+    document.getElementById('msg').innerHTML = '<p>Added to cart</p><a href="/cart" role="button">View cart &amp; check out</a>';
+    var c = document.querySelector('[data-testid="cart-count"]'); c.setAttribute('aria-label', 'cart, 1 items'); c.textContent = 'cart (1)';
+  });
+}
+</script>
+</body></html>

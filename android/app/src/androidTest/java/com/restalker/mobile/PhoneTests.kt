@@ -16,6 +16,8 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
 import com.restalker.mobile.core.Engine
 import com.restalker.mobile.core.Product
+import com.restalker.mobile.core.Stores
+import com.restalker.mobile.core.Tokens
 import com.restalker.mobile.ui.MainActivity
 import com.restalker.mobile.web.AmazonWeb
 import org.junit.After
@@ -667,5 +669,71 @@ class PhoneTests {
         assertTrue("not shown when that kind is off: ${titles()}", titles().none { it.contains("second box") || it == "PC:  " })
         RkApp.store().setSettings { it.copy(nBuy = true) }
         nm.activeNotifications.filter { it.notification?.extras?.getCharSequence("android.title")?.toString()?.startsWith("PC: ") == true }.forEach { nm.cancel(it.id) }
+    }
+
+    // ------------------------------------------------------------------ 1.1.11: the other stores, on a phone
+    // The real app, its real browser and the desktop's own store page part (assets/engine/store_content.js), against a stand-in store
+    // at Target's address (FakeStoreSite; the same pages are read by that part in a computer's browser in tools/phone_store_test.mjs).
+    private fun withStore(storeOn: Boolean, f: (FakeStoreSite) -> Unit = {}): FakeStoreSite {
+        val shop = FakeStoreSite(); f(shop)
+        AmazonWeb.testSite = { url, method -> shop.handle(url, method) ?: site.handle(url, method) }
+        // (the virtual phone may count as on mobile data: the store pages are allowed there for the test)
+        RkApp.store().setSettings { it.copy(storesOnData = true, storeBuy = if (storeOn) listOf("target") else emptyList()) }
+        return shop
+    }
+    /** A watched product whose Amazon page is sold out (the stand-in Amazon's B0TEST0002) and that has a link to the stand-in store. */
+    private fun atTarget(shop: FakeStoreSite, buy: Boolean) = Product(id = "s1", asin = "B0TEST0002", name = "The Hobbit Collector Booster Box", kind = "box", set = "The Hobbit",
+        tokens = Tokens.fromTitle("The Hobbit Collector Booster Box"), cap = 100.0, watch = true, buy = buy,
+        others = listOf(linkedMapOf<String, Any?>("s" to "Target", "st" to "", "pr" to null, "at" to 0L, "u" to shop.url)))
+    private fun tail() = RkApp.store().log().takeLast(14).joinToString(" | ")
+
+    @Test fun t21_otherStore_boughtAtTheStore_withTheDesktopsOwnPagePart() {
+        val shop = withStore(storeOn = true)
+        start(false, true, atTarget(shop, buy = true))
+        val ok = waitFor(240_000) { shop.places >= 1 && p("B0TEST0002").purchased }
+        shot("t21_after_store_purchase"); dumpLog("t21")
+        try { java.io.File(java.io.File(ctx.filesDir, "shots"), "t21.store.txt").writeText(shop.requests.joinToString("\n")) } catch (e: Exception) { }
+        assertTrue("ordered at the stand-in store: places=${shop.places} - ${tail()}", ok)
+        Thread.sleep(3_000)
+        val q = p("B0TEST0002")
+        assertEquals("ONE order at the store", 1, shop.places)
+        assertEquals("none at Amazon", 0, site.places)
+        assertTrue("bought, Buy is off, the store's order number is kept: $q", q.purchased && q.attempted && !q.buy && q.orderNumber == shop.orders[0])
+        val pu = RkApp.store().purchases()
+        assertTrue("the purchase is written down as bought at Target: $pu", pu.size == 1 && pu[0].note == "at Target" && pu[0].order == shop.orders[0] && pu[0].price == 89.99)
+        assertEquals("the store's cart is empty after the order", 0, shop.cartSize())
+        assertTrue("Activity says so: ${tail()}", RkApp.store().log().any { it.contains("BOUGHT at Target") })
+        assertEquals("the row shows what was seen there", "in", Stores.links(q).first().st)
+        // still in stock at the store: it is never bought a second time
+        Thread.sleep(20_000)
+        assertEquals("never a second order", 1, shop.places)
+    }
+
+    @Test fun t22_otherStore_notSwitchedOn_onlyTellsYou() {
+        val shop = withStore(storeOn = false)
+        start(false, true, atTarget(shop, buy = true))
+        val seen = waitFor(180_000) { Stores.links(p("B0TEST0002")).firstOrNull()?.st == "in" }
+        dumpLog("t22")
+        assertTrue("the product's row shows it in stock at the store: ${p("B0TEST0002").others} - ${tail()}", seen)
+        assertEquals(89.99, Stores.links(p("B0TEST0002")).first().price ?: 0.0, 0.001)
+        Thread.sleep(8_000)
+        assertEquals("nothing ordered", 0, shop.places)
+        assertEquals("nothing put into the cart", 0, shop.cartSize())
+        assertTrue("you were told, and why it was not bought: ${tail()}", RkApp.store().log().any { it.contains("in stock at Target") && it.contains("not switched on for buying") })
+        assertTrue(!p("B0TEST0002").purchased && !p("B0TEST0002").attempted)
+    }
+
+    @Test fun t23_otherStore_aRobotCheckIsNeverAnswered_theStoreRests() {
+        val shop = withStore(storeOn = true) { it.check = true }
+        start(false, true, atTarget(shop, buy = true))
+        val told = waitFor(180_000) { RkApp.store().log().any { it.contains("Target shows a human / security check") } }
+        dumpLog("t23")
+        assertTrue("the check is seen and said: ${tail()}", told)
+        Thread.sleep(6_000)                       // (the page's own late requests, e.g. its icon)
+        val n = shop.requests.size
+        Thread.sleep(45_000)
+        assertEquals("the store is left alone while it rests: ${shop.requests.takeLast(4)}", n, shop.requests.size)
+        assertEquals("nothing ordered", 0, shop.places)
+        assertEquals("nothing put into the cart", 0, shop.cartSize())
     }
 }

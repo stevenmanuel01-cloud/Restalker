@@ -529,7 +529,7 @@ export class Hub {
     const tcg = await this.tcgNow(ev.a);
     const roles = CFG.roles || {};
     const ping = [prod && (roles.sets || {})[prod.gs], (roles.stores || {})[ev.s]];
-    return { main: L.restockMessage(ev, prod, tcg, ping), store: L.restockMessage(ev, prod, tcg, []) };
+    return { main: L.restockMessage(ev, prod, tcg, ping, CFG.paid), store: L.restockMessage(ev, prod, tcg, [], CFG.paid) };      // (CFG.paid: paid links, off until set - logic.js)
   }
 
   async post(ev) {

@@ -61,11 +61,23 @@ class RkApp : Application() {
             return s
         }
 
+        /** 1.1.11: what the release home's links.json switches on (core/Extras.kt) - everything off until that file says otherwise. */
+        @Volatile private var _extras: com.restalker.mobile.core.Extras.Cfg? = null
+        fun extras(): com.restalker.mobile.core.Extras.Cfg = _extras ?: (try { com.restalker.mobile.core.Extras.parse(store().readFile(com.restalker.mobile.core.Extras.FILE)) }
+            catch (e: Exception) { com.restalker.mobile.core.Extras.Cfg() }).also { _extras = it }
+        fun extrasGot(body: String) {
+            val c = com.restalker.mobile.core.Extras.parse(body)
+            try { store().writeFile(com.restalker.mobile.core.Extras.FILE, body.take(60_000)) } catch (e: Exception) { }
+            _extras = c; changed()
+        }
+        /** This device carries a thank-you code (a star beside the app's name - nothing else depends on it). */
+        fun supporter(): Boolean = try { com.restalker.mobile.core.Extras.supporter(store().settings().supporterCode, extras()) } catch (e: Exception) { false }
+
         /** Tests only: start again with an empty folder. */
         /** Tests: read everything again from the files (as when the app is started again). */
         @Synchronized fun resetStoreKeepFiles() { val d = lastDir; _store = null; store(d) }
 
-        @Synchronized fun resetForTests(dir: File) { dir.deleteRecursively(); _store = null; store(dir); DeskLink.reset(); CrowdNet.reset() }
+        @Synchronized fun resetForTests(dir: File) { dir.deleteRecursively(); _store = null; _extras = null; store(dir); DeskLink.reset(); CrowdNet.reset() }
     }
 }
 

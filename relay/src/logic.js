@@ -62,8 +62,28 @@ export function storeLink(prod, store, asin) {
 
 export const money = v => v == null ? "?" : "$" + Number(v).toFixed(2);
 
+// 1.1.11 (owner, 2026-11-29/30: links that pay the owner a commission keep Restalker free without adverts - "have a few just waiting in
+// the background for after launch"): a store's link in a Discord post may carry the owner's partner tag. OFF for every store until the
+// relay's settings (discord.json, "paid") switch that store on - which needs the store's partner programme to have accepted the owner
+// first. [paid]: {"<store name>": {on: true, wrap: "<the partner network's address>"} or {on: true, params: "tag=..."}}.
+// -> {url, paid}: the link to post, and whether it is a paid one (the post then says so).
+const PAID_PARAMS = /^[A-Za-z0-9_.~%=&-]{3,200}$/;
+export function paidLink(url, store, paid) {
+  const r = paid && typeof paid === "object" ? paid[store] : null;
+  if (!url || !r || r.on !== true) return { url, paid: false };
+  if (typeof r.wrap === "string" && /^https:\/\/[^\s"<>]{8,280}$/.test(r.wrap)) return { url: r.wrap + encodeURIComponent(url), paid: true };
+  if (typeof r.params === "string" && PAID_PARAMS.test(r.params)) {
+    const have = new Set([...url.matchAll(/[?&]([^=&#]+)=/g)].map(m => m[1]));
+    const add = r.params.split("&").filter(x => x.includes("=") && !have.has(x.split("=")[0]));
+    if (!add.length) return { url, paid: false };
+    const i = url.indexOf("#"), base = i < 0 ? url : url.slice(0, i), frag = i < 0 ? "" : url.slice(i);
+    return { url: base + (base.includes("?") ? "&" : "?") + add.join("&") + frag, paid: true };
+  }
+  return { url, paid: false };
+}
+
 /** The Discord message for a confirmed restock: {content, embeds, allowed_mentions}. [ping]: role ids to mention (may be empty). */
-export function restockMessage(ev, prod, tcg, ping) {
+export function restockMessage(ev, prod, tcg, ping, paid) {
   const name = (prod && prod.n) || ev.a;
   const msrp = prod && prod.ms;
   let price = money(ev.p);
@@ -71,7 +91,8 @@ export function restockMessage(ev, prod, tcg, ping) {
   if (msrp) vs.push(`MSRP ${money(msrp)}`);
   if (tcg) vs.push(`TCG ${money(tcg)}`);
   if (vs.length) price += `  (${vs.join(" · ")})`;
-  const link = storeLink(prod, ev.s, ev.a);
+  const pl = paidLink(storeLink(prod, ev.s, ev.a), ev.s, paid);
+  const link = pl.url;
   const embed = {
     title: `IN STOCK: ${name}`.slice(0, 250),
     color: 0xF2B134,
@@ -84,6 +105,7 @@ export function restockMessage(ev, prod, tcg, ping) {
     timestamp: new Date(ev.first_at).toISOString(),
   };
   if (link) embed.url = link;
+  if (pl.paid) embed.footer.text += " · paid link: Restalker may earn a commission (your price is the same)";
   // (owner, 2026-11-19: "I like showing the images more than the long URLs. This image should be slightly smaller though. Just
   //  enough for people to be able to see the product") - the central list's 200 px photo, shown as the post's picture; the name is the link
   if (prod && typeof prod.i === "string" && prod.i.startsWith("https://")) embed.image = { url: prod.i };

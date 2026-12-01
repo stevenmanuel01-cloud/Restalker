@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Checkout : Stand-in store</title></head><body>
+<h1>Checkout</h1>
+<div id="items"><p>{{TITLE}}</p><p>Qty: {{QTY}}</p></div>
+<div><p>Shipping address: your saved address</p><p>Payment: card ending in 1234</p></div>
+<table>
+<tr><td>Subtotal (1 item)</td><td>{{SUBTOTAL}}</td></tr>
+<tr><td>Shipping</td><td>{{SHIPPING}}</td></tr>
+<tr><td>Estimated tax</td><td>{{TAX}}</td></tr>
+<tr><td>Total</td><td>{{TOTAL}}</td></tr>
+</table>
+<button data-test="placeOrderButton" onclick="place()">Place your order</button>
+<script>
+function place() { fetch('/__place').then(function () { location.href = '/co-thankyou'; }); }
+</script>
+</body></html>

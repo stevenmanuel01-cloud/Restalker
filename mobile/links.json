@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "_about": "What the Restalker apps switch on without a new version (android core/Extras.kt). Everything here is OFF until a store's partner programme has accepted the owner (paid links) or the page exists (support, merchandise). 'on' must be true for a part to count. Amazon is never tagged in the app.",
+  "paid": {
+    "target":    {"on": false, "wrap": "", "params": ""},
+    "walmart":   {"on": false, "wrap": "", "params": ""},
+    "bestbuy":   {"on": false, "wrap": "", "params": ""},
+    "gamestop":  {"on": false, "wrap": "", "params": ""},
+    "tcgplayer": {"on": false, "wrap": "", "params": ""}
+  },
+  "support": {"on": false, "url": "", "play": false, "codes": []},
+  "merch": {"on": false, "url": ""},
+  "shops": []
+}

@@ -49,8 +49,10 @@ object Crowd {
         return null
     }
 
-    fun sighting(id: String, asin: String, price: Double?, nowS: Double): Map<String, Any?> = linkedMapOf<String, Any?>(
-        "v" to 1, "c" to id, "k" to "s", "a" to asin, "s" to "Amazon", "st" to "in", "t" to Math.round(nowS * 10) / 10.0).also {
+    /** [store]: the store's name as the crowd writes it ("Amazon", "Target", "Walmart", "Best Buy", "GameStop" - 1.1.11: this phone
+     *  sees the other stores too). */
+    fun sighting(id: String, asin: String, price: Double?, nowS: Double, store: String = "Amazon"): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "v" to 1, "c" to id, "k" to "s", "a" to asin, "s" to (store.takeIf { it in STORES } ?: "Amazon"), "st" to "in", "t" to Math.round(nowS * 10) / 10.0).also {
         if (price != null && price > 0 && price < 100000) it["p"] = Math.round(price * 100) / 100.0
     }
 
@@ -93,13 +95,19 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
     /** ntfy's json lines -> contributors counted; a fresh in-stock sighting on Amazon by another contributor, of a product in [mine],
      *  makes [look](asin) run (once per product in LOOK_GAP_MS, LOOKS_PER_HOUR in all). -> the products looked at. */
     val lastPrice = HashMap<String, Double?>()
-    fun take(lines: List<String>, mine: Set<String>, look: (String) -> Boolean): List<String> = takeEvents(lines.mapNotNull { MiniJson.obj(it) }, mine, false, look)
+    fun take(lines: List<String>, mine: Set<String>, storeLook: ((String, String, Double?) -> Boolean)? = null, look: (String) -> Boolean): List<String> =
+        takeEvents(lines.mapNotNull { MiniJson.obj(it) }, mine, false, look, storeLook)
 
     /** 1.0.6: the crowd's new lines from the Restalker relay (the same messages, read there with the device's round) - taken the same
      *  way; a sighting that came both ways makes one look (LOOK_GAP). */
-    fun takeRelay(events: List<Map<String, Any?>>, mine: Set<String>, look: (String) -> Boolean): List<String> = takeEvents(events, mine, true, look)
+    fun takeRelay(events: List<Map<String, Any?>>, mine: Set<String>, storeLook: ((String, String, Double?) -> Boolean)? = null, look: (String) -> Boolean): List<String> =
+        takeEvents(events, mine, true, look, storeLook)
 
-    private fun takeEvents(events: List<Map<String, Any?>>, mine: Set<String>, relay: Boolean, look: (String) -> Boolean): List<String> {
+    /** [storeLook] (1.1.11): a sighting at ANOTHER store of a product this phone watches - (asin, the store's key, the price seen) ->
+     *  true when this phone looks there for it. The same limits as for Amazon: once per product and store every 2 minutes, and the
+     *  40 looks an hour in all. Without it (before 1.1.11) such sightings were dropped. */
+    private fun takeEvents(events: List<Map<String, Any?>>, mine: Set<String>, relay: Boolean, look: (String) -> Boolean,
+                           storeLook: ((String, String, Double?) -> Boolean)? = null): List<String> {
         val now = clock()
         val out = ArrayList<String>()
         for (ev in events) {
@@ -110,7 +118,16 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
                 seen[m.c] = now / 1000
                 if (seen.size > Crowd.SEEN_MAX) seen.entries.sortedBy { it.value }.take(seen.size - Crowd.SEEN_MAX).forEach { seen.remove(it.key) }
             }
-            if (m.k != "s" || m.st != "in" || m.s != "Amazon" || m.c == id || m.a !in mine) continue
+            if (m.k != "s" || m.st != "in" || m.c == id || m.a !in mine) continue
+            if (m.s != "Amazon") {
+                val sk = Stores.ofName(m.s)?.key ?: continue            // (a store this phone does not read: dropped, as before)
+                val f = storeLook ?: continue
+                val key = m.a + "|" + sk
+                hour.removeAll { now - it > 3_600_000L }
+                if (now - (looked[key] ?: 0L) < Crowd.LOOK_GAP_MS || hour.size >= Crowd.LOOKS_PER_HOUR) continue
+                if (f(m.a, sk, m.p)) { looked[key] = now; hour += now; out += key }
+                continue
+            }
             hour.removeAll { now - it > 3_600_000L }
             if (now - (looked[m.a] ?: 0L) < Crowd.LOOK_GAP_MS || hour.size >= Crowd.LOOKS_PER_HOUR) continue
             looked[m.a] = now; hour += now

@@ -1,3 +1,36 @@
+# Restalker Mobile 1.1.11 (2026-11-30)
+- The other stores are on the phone: Target, Walmart, Best Buy and GameStop. Amazon still comes first. For every watched product
+  that has a link to one of them (from the central list, or from your own PC), this device now looks at that store's page itself,
+  shows what it saw (in stock, over your cap, sold out), and tells you about a restock there - once per restock. It looks there on
+  Wi-Fi (mobile data only if you allow it: Settings, Other stores), a page at most every 30 seconds while charging and every
+  2 minutes on battery, each link about every 10 minutes - and not at all while a PC of yours is watching, because the PC reads
+  those stores every few seconds and this device shows the PC's readings.
+- It can buy there too - at the stores YOU switch on. Settings, Other stores: sign in to the store in the app's browser, then switch
+  that store on. From then on a product set to Buy is bought there when this device itself sees it in stock at or under your cap,
+  shipped to you (store pickup is never chosen). The checkout is the PC's own, with the PC's checks: the product page, the cart and
+  the checkout must each show this product, once, at or under your cap; tax of more than 12 %, shipping over $20, extra fees, or
+  a total that does not match stop it and you are told. One order per product, as at Amazon (the lock is written down before
+  Place order is pressed). Nothing changes by itself: every store is off until you switch it on.
+- What the app never does at a store: answer a robot check (that store rests and you are told once a day), type a password, or
+  keep or type a card's security code - if a store asks for one, you are told and finish that order yourself. While a linked PC
+  buys, the PC does these stores and this device only tells you.
+- A restock another Restalker saw at one of those stores now makes this device look there at once (until now only Amazon
+  sightings were used), and this device's own sightings at those stores go to the crowd too - the product, the store, the price
+  and the time, nothing else.
+- Full pace while charging on Wi-Fi. Plugged in and on Wi-Fi, this device looks at its full pace whatever the PC or your other
+  devices do - the two saving paces (every 10 minutes while the PC watches, every 30 while it stands by) exist for the battery and
+  the data plan, and cost nothing there. Your devices look at the same time, each at its own moment; none waits for another.
+- The same standing offer is no longer told to the crowd again and again: an offer over your cap once per price (6 hours), Amazon's
+  own offer in the seller list when it appears and when its price changes.
+- A page that arrives without its product name is waited for (up to 5 seconds) instead of ending the checkout at once with "the
+  product name could not be read".
+- Free, without adverts - and how it stays that way. Two things are prepared and switched OFF: links to a store's page that pay
+  the owner a commission (each will be marked "paid link"; your price is the same; never Amazon's, never a page the app itself
+  opens to watch or buy), and a support page with a thank-you code that shows a star beside the app's name - nothing else in the
+  app will ever depend on it. Neither is on in this version; both are switched from the release home, so no new version is needed.
+- Proven by a test that runs the PC's own code against the relay's own code: a device that is linked to nothing receives a
+  sighting the PC shares, pushed within a second, and the app's own reader turns that very line into a look.
+
 # Restalker Mobile 1.1.10 (2026-11-29)
 - When your PC stops, the phones take over at once. Until now a phone took the PC for running until nothing had been heard of it for
   45 minutes. The relay now tells your own devices the moment the PC's program closes, crashes, or Windows shuts down or restarts;

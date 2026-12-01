@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Cart : Stand-in store</title></head><body>
+<h1>Cart</h1>
+<div id="lines">{{LINES}}</div>
+<div class="summary"><span>Subtotal</span> <span>{{SUBTOTAL}}</span></div>
+<div>{{CHECKOUT}}</div>
+<script>
+function rm(sku) { fetch('/__remove?sku=' + sku).then(function () { location.reload(); }); }
+function q1(sku) { fetch('/__qty1?sku=' + sku).then(function () { location.reload(); }); }
+</script>
+</body></html>

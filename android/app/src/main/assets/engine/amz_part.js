@@ -26,7 +26,8 @@
     const keep = {type: t, productId: m.productId, reason: m.reason || m.decision || null, price: m.price ?? null, orderNumber: m.orderNumber || null,
                   fees: m.fees || null, at: Date.now(), page: location.pathname.slice(0, 60),
                   step: m.page || null, label: m.label || null, headings: m.headings || null, notes: m.notes || null,
-                  limitSeller: m.limitSeller || null, limitSellerName: m.limitSellerName || null};   // v91; v155: which seller Amazon's purchase limit is for
+                  limitSeller: m.limitSeller || null, limitSellerName: m.limitSellerName || null,    // v91; v155: which seller Amazon's purchase limit is for
+                  routeFailed: m.routeFailed || null};                                                // v164: Amazon did not open its checkout from the offers list
     if (t === 'STATUS' || t === 'CHECKOUT_PRICE_EVIDENCE') { if (t === 'CHECKOUT_PRICE_EVIDENCE') push(keep); return {ok: true}; }
     const n = push(keep);
     if (t === 'SUBMITTING') {                 // the ONE-order latch: Restalker answers (ok = this browser presses Place your order)
@@ -56,6 +57,9 @@
         return respond({...(r || {}), kind, ready: document.readyState, title: (document.querySelector('#productTitle') || {}).innerText || document.title});   // (v155 ready: how far the page has been read - every answer says it)
       }
       if (m.bb === 'begin') return respond(await content({type: 'BEGIN_PURCHASE', product: m.product, listingPrice: m.price, hitDetectedAt: m.hit}));
+      // v164: Amazon's checkout was opened for ONE offer straight from the offers list (Amazon's own Buy Now address): the same checkout
+      // goes on from its checkout step - the exact product, quantity one, the price at or under the cap, the one-order latch
+      if (m.bb === 'direct') return respond(await content({type: 'BEGIN_DIRECT', product: m.product, listingPrice: m.price, hitDetectedAt: m.hit}));
       // v114 (diagnostics 92): every order the product is IN (its own link inside the order), not "the code appears somewhere on the
       // page" - Restalker counts only an order that was not there before the checkout began (a "Buy one more" finds the first order too)
       if (m.bb === 'orders') {

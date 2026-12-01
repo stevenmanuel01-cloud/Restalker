@@ -1,0 +1,7 @@
+<div class="cart-line" style="margin:12px 0;padding:8px;border:1px solid #ccc">
+  <a href="{{PATH}}">{{TITLE}}</a>
+  <span class="line-price">{{PRICE}}</span>
+  <select aria-label="quantity" onchange="q1('{{SKU}}')"><option value="1" {{Q1}}>1</option><option value="2" {{Q2}}>2</option></select>
+  <label><input type="radio" name="ful-{{SKU}}" checked> Shipping - arrives in 3 days</label>
+  <button onclick="rm('{{SKU}}')">Remove</button>
+</div>

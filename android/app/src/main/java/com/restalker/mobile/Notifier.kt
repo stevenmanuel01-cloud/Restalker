@@ -40,6 +40,25 @@ class Notifier(private val ctx: Context) : Alerts {
         NtfyOut.send("restock", "IN STOCK: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + (if (p.cap > 0) " (cap \$${Engine.money(p.cap)})" else " (no cap)") + " - seen by ${DeskLink.name()}", p.url)
     }
 
+    /** 1.1.11: a restock at another store (Target, Walmart, Best Buy, GameStop) - with that store's own page. The app buys there by
+     *  itself only when you switched that store on (Settings, Other stores); otherwise Open takes you to the store. */
+    override fun restockAt(p: Product, storeName: String, price: Double?, url: String) {
+        if (!wants("restock")) return
+        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "watching only - no cap set"
+        val b = base(CH_RESTOCK, "IN STOCK at $storeName: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + " ($capWords). Tap Open to see it at $storeName.")
+        b.addAction(0, "Open", openBrowser(url, (p.id + storeName).hashCode()))
+            .addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
+        post(idFor("rs$storeName", p.id), b.build())
+        NtfyOut.send("restock", "IN STOCK at $storeName: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + (if (p.cap > 0) " (cap \$${Engine.money(p.cap)})" else " (no cap)") + " - seen by ${DeskLink.name()}", url)
+    }
+
+    override fun boughtAt(p: Product, storeName: String, price: Double?, order: String?, ordersUrl: String) {
+        val title = "BOUGHT at $storeName: ${p.label}"
+        val text = ((price?.let { "\$${Engine.money(it)}" } ?: "") + (order?.let { " - order $it" } ?: " - $storeName confirmed the order (its number was not shown: see your $storeName orders)")).trim()
+        if (wants("bought")) post(idFor("b$storeName", p.id), base(CH_BUY, title, text).addAction(0, "Your orders", openBrowser(ordersUrl, 8 + storeName.hashCode() % 50)).build())
+        NtfyOut.send("bought", title, text + " (${DeskLink.name()})", ordersUrl)
+    }
+
     override fun bought(p: Product, price: Double?, order: String?, verified: Boolean) {
         val title = if (verified) "BOUGHT: ${p.label}" else "BOUGHT? Check Amazon: ${p.label}"
         val text = (price?.let { "\$${Engine.money(it)}" } ?: "") + (order?.let { " - order $it" } ?: "") +

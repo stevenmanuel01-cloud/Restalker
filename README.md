@@ -14,6 +14,8 @@
 
 How everything works: **[the guide](GUIDE.md)**.
 
+Restalker is free and has no adverts. How to help it stay that way: **[supporting Restalker](SUPPORT.md)**.
+
 ---
 # Restalker
 

@@ -5,8 +5,8 @@ package com.restalker.mobile.core
  *  counting up, and updates go by the code alone (UpdatePlan), so every device still sees 1.0.0 as the newer one.
  *  THREE parts on purpose (1.0.0, 1.0.1, ...): the first versions of 2026-11-16/17 were 1.0 - 1.8 and their releases (mobile-v1.0 ...
  *  mobile-v1.8) are still on GitHub; a two-part 1.x name would meet its old release and never be published. */
-const val APP_VERSION = "1.1.10"
-const val ENGINE_FROM = "v120"            // the desktop Restalker version the Amazon page scripts were copied from (unchanged)
+const val APP_VERSION = "1.1.11"
+const val ENGINE_FROM = "v165"            // the desktop Restalker version the page scripts in assets/engine were copied from (unchanged copies)
 
 /** One product the phone watches (Amazon for now). The purchase fields are the one-per-product lock: once a Place order was pressed
  *  for it (attempted) or it was bought (purchased), it is never bought again until you press Re-arm. */
@@ -225,6 +225,18 @@ data class Settings(
     // 1.1.3 (owner: "When the app is updated, it does not launch automatically. This should be a default setting and changeable in the
     // app settings"): after an update that started while the app's screen was open, the screen is opened again
     val reopenAfterUpdate: Boolean = true,
+    // 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though it is
+    // primary)"): the other stores (Target, Walmart, Best Buy, GameStop - core/Stores.kt).
+    //  storesWatch: this device looks at your watched products' pages at those stores too - when no PC of yours is watching them
+    //    (a linked PC that watches reads them far more often and tells this device), on Wi-Fi unless storesOnData is on.
+    //  storeBuy: the stores this device may BUY at - none until YOU switch one on (after signing in there in the app's browser).
+    //  storeSigninAt: a store that asked to sign in at its checkout - no checkout there until you used the app's browser (or 1 hour).
+    val storesWatch: Boolean = true,
+    val storesOnData: Boolean = false,
+    val storeBuy: List<String> = emptyList(),
+    val storeSigninAt: Map<String, Long> = emptyMap(),
+    // 1.1.11: a thank-you code typed here (Settings, About) - a star beside the app's name, nothing else (core/Extras.kt)
+    val supporterCode: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf("watching" to watching, "buying" to buying, "practice" to practice, "intervalSec" to intervalSec,
         "snoozeUntil" to snoozeUntil, "wifiOnly" to wifiOnly, "signinNeededAt" to signinNeededAt, "reportTopic" to reportTopic, "autoReport" to autoReport, "reportAt" to reportAt, "cooldownUntil" to cooldownUntil, "cooldownStreak" to cooldownStreak, "needYouAt" to needYouAt,
@@ -233,7 +245,8 @@ data class Settings(
         "alertTopic" to alertTopic, "alertsOn" to alertsOn, "nRestock" to nRestock, "nDrop" to nDrop, "nBuy" to nBuy, "nNeed" to nNeed,
         "noticeHidden" to noticeHidden, "noticeV" to 1, "modeV" to modeV, "attnDaily" to attnDaily, "attnSeen" to attnSeen,
         "hoursOn" to hoursOn, "hoursFrom" to hoursFrom, "hoursTo" to hoursTo, "reportAsked" to reportAsked, "batterySave" to batterySave,
-        "setupFolded" to setupFolded, "reopenAfterUpdate" to reopenAfterUpdate)
+        "setupFolded" to setupFolded, "reopenAfterUpdate" to reopenAfterUpdate,
+        "storesWatch" to storesWatch, "storesOnData" to storesOnData, "storeBuy" to storeBuy, "storeSigninAt" to storeSigninAt, "supporterCode" to supporterCode)
     companion object {
         const val MIN_INTERVAL = 60
         val BUY_MODES = listOf("pc", "phone", "both")
@@ -253,7 +266,11 @@ data class Settings(
                 attnSeen = (m["attnSeen"].asMap() ?: emptyMap()).entries.take(50).mapNotNull { (k, v) -> v.asStr()?.let { k.take(60) to it.take(10) } }.toMap(),
                 hoursOn = m["hoursOn"] == true, hoursFrom = ((m["hoursFrom"].asLong() ?: (22 * 60L)).toInt()).coerceIn(0, 1439),
                 hoursTo = ((m["hoursTo"].asLong() ?: (7 * 60L)).toInt()).coerceIn(0, 1439), reportAsked = m["reportAsked"] == true,
-                batterySave = m["batterySave"] != false, setupFolded = m["setupFolded"] == true, reopenAfterUpdate = m["reopenAfterUpdate"] != false)
+                batterySave = m["batterySave"] != false, setupFolded = m["setupFolded"] == true, reopenAfterUpdate = m["reopenAfterUpdate"] != false,
+                storesWatch = m["storesWatch"] != false, storesOnData = m["storesOnData"] == true,
+                storeBuy = m["storeBuy"].asList().mapNotNull { it.asStr() }.filter { Stores.byKey(it) != null }.distinct(),
+                storeSigninAt = (m["storeSigninAt"].asMap() ?: emptyMap()).mapNotNull { (k, v) -> v.asLong()?.takeIf { Stores.byKey(k) != null }?.let { k to it } }.toMap(),
+                supporterCode = (m["supporterCode"].asStr() ?: "").take(40))
         }
     }
 }

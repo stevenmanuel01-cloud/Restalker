@@ -40,7 +40,11 @@ class BrowserActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(24, 16, 24, 8); gravity = Gravity.CENTER_VERTICAL }
         note = TextView(this).apply {
+            // (1.1.11: the other stores have their pages here too - the note names the store whose page was asked for)
+            val other = com.restalker.mobile.core.Stores.ofUrl(url)
             text = if (url == SIGNIN_URL) "Sign in to Amazon yourself. Tick \"Keep me signed in\" so the app stays signed in."
+                   else if (other != null && url == other.signin) "Sign in to ${other.name} yourself. Tick \"Keep me signed in\" so the app stays signed in. Nothing is typed by the app."
+                   else if (other != null) "Restalker's browser at ${other.name} - watching pauses while it is open."
                    else "Restalker's Amazon browser - watching pauses while it is open."
             textSize = 14f; setTextColor(Color.DKGRAY); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -112,6 +116,8 @@ class BrowserActivity : Activity() {
         BrowserShown.on = false
         // you may have signed in: checkouts may try again (if Amazon still wants a sign-in, it asks again and you are told)
         if (RkApp.store().settings().signinNeededAt > 0) { RkApp.store().setSettings { it.copy(signinNeededAt = 0) }; RkApp.store().log("Sign-in hold cleared (the browser was used).") }
+        // (1.1.11: the same for a store that asked to sign in at its checkout)
+        if (RkApp.store().settings().storeSigninAt.isNotEmpty()) { RkApp.store().setSettings { it.copy(storeSigninAt = emptyMap()) }; RkApp.store().log("Store sign-in hold cleared (the browser was used).") }
         CookieManager.getInstance().flush()
         super.onStop()
     }

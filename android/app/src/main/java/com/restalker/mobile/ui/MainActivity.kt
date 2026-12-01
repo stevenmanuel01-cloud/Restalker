@@ -492,7 +492,8 @@ class MainActivity : ComponentActivity() {
                             // 1.0.2 (owner: "For beta versions, let's use a "b" at the end of the version number ... This way when we actually
                             // release a full version, we aren't confusing versions"): a beta shows "v1.0.2b"; the same copy, once released to
                             // everyone, shows "v1.0.2" - nothing is renumbered
-                            Text("Restalker Mobile v" + shownVersion(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 25.sp, maxLines = 3,
+                            // (1.1.11: a thank-you code shows a star here - nothing else depends on it)
+                            Text("Restalker Mobile v" + shownVersion() + (if (RkApp.supporter()) " \u2605" else ""), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 25.sp, maxLines = 3,
                                 modifier = Modifier.testTag("title"))
                             // 2.6 (owner: "small text ... the total number of workers (individual devices contributing) ... XXX total
                             // contributors and counting")
@@ -1066,6 +1067,10 @@ class MainActivity : ComponentActivity() {
     /** 2.2: another store's own product page, in your browser (you buy it there yourself). */
     private val GUIDE_URL = "https://github.com/stevenmanuel01-cloud/Restalker/blob/main/GUIDE.md"
     private fun openOutside(u: String) = try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { }
+    /** 1.1.11: a store's page opened in YOUR browser - with the owner's partner tag where the release home switched that store on
+     *  (core/Extras.kt: off for every store until its programme accepted the owner; never Amazon). [paid] tells the screen to mark it. */
+    private fun openStorePage(u: String) = openOutside(com.restalker.mobile.core.Extras.paidLink(u, RkApp.extras()).first)
+    private fun paid(u: String): Boolean = try { com.restalker.mobile.core.Extras.paidLink(u, RkApp.extras()).second } catch (e: Exception) { false }
 
     @Composable
     fun ProductCard(p: Product, deskBuys: Boolean, tag: String = "product-${p.asin}", bought: Int = 0, onClick: () -> Unit) {
@@ -1262,9 +1267,15 @@ class MainActivity : ComponentActivity() {
                         Text(nowPr?.let { "\$${Engine.money(it)}" + if (elsewhere) "*" else "" } ?: "—", fontWeight = FontWeight.Bold, fontSize = 30.sp)
                         if (elsewhere) Text("@ ${best!!.store} ↗", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Look.Link,
                             textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                            modifier = Modifier.padding(start = 8.dp, bottom = 5.dp).clickable { openOutside(best.url) }.testTag("bestlink-${p.asin}"))
+                            modifier = Modifier.padding(start = 8.dp, bottom = 5.dp).clickable { openStorePage(best.url) }.testTag("bestlink-${p.asin}"))
+                        if (elsewhere && paid(best!!.url)) Text("paid link", fontSize = 11.sp, color = Look.Muted, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("paid-best-${p.asin}"))
                     }
-                    if (elsewhere) Text("* Buy it yourself at ${best!!.store} - Restalker buys on Amazon only (for now). Amazon: " +
+                    // (1.1.11: the app buys at the other stores too - at the ones YOU switched on in Settings, Other stores)
+                    val bestKey = if (elsewhere) com.restalker.mobile.core.Stores.ofUrl(best!!.url)?.key else null
+                    val buysThere = bestKey != null && bestKey in RkApp.store().settings().storeBuy
+                    if (elsewhere) Text((if (buysThere) "* At ${best!!.store} - bought there too when it is set to Buy and at or under your cap (Settings, Other stores). Amazon: "
+                            else if (bestKey != null) "* At ${best!!.store} - Restalker only tells you there (switch ${best.store} on in Settings, Other stores, to have it bought). Amazon: "
+                            else "* Buy it yourself at ${best!!.store}. Amazon: ") +
                         (amz?.let { "\$${Engine.money(it)}" } ?: "not in stock"), color = Look.Muted, fontSize = 12.sp, lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 2.dp).testTag("lowest-note-${p.asin}"))
                     PriceBar(p, nowPr, capNow, onDrag = { drag = it }, onDrop = { v -> drag = null; CapLater.change(p, v) })
@@ -1309,7 +1320,8 @@ class MainActivity : ComponentActivity() {
                         p.msrp?.let { Text("MSRP \$${Engine.money(it)}  ·  ", color = Look.GreyText, fontSize = 13.sp) }
                         Text((p.tcg?.let { "TCG market \$${Engine.money(it)}" } ?: "TCG prices") + " ↗", color = Look.Link, fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                            modifier = Modifier.clickable { openOutside(Tcg.link(p)) }.testTag("tcglink-${p.asin}"))
+                            modifier = Modifier.clickable { openStorePage(Tcg.link(p)) }.testTag("tcglink-${p.asin}"))
+                        if (paid(Tcg.link(p))) Text("  paid link", fontSize = 11.sp, color = Look.Muted, modifier = Modifier.testTag("paid-tcg-${p.asin}"))
                     }
                     // (2.11: the lowest price is the headline above - the separate "Best price" line of 2.5-2.10 is gone)
                 }
@@ -1440,7 +1452,8 @@ class MainActivity : ComponentActivity() {
                             Chip(t + (pr?.let { " · \$${Engine.money(it)}" } ?: ""), bg, fg)
                             // 2.11 (owner: "Provide links to all stores even if out of stock (in case the user wants to watch it separately, add to
                             // favorites, wishlists, etc)")
-                            if (u != null) TextButton(onClick = { openOutside(u) }, modifier = Modifier.testTag("open-$name")) { Text("Open") }
+                            if (u != null && paid(u)) Text("paid link", fontSize = 11.sp, color = Look.Muted, modifier = Modifier.padding(end = 2.dp).testTag("paid-$name"))
+                            if (u != null) TextButton(onClick = { openStorePage(u) }, modifier = Modifier.testTag("open-$name")) { Text("Open") }
                         }
                     }
                 }
@@ -1865,6 +1878,38 @@ class MainActivity : ComponentActivity() {
                     }
                     HorizontalDivider(color = Look.Line)
                     SwitchRow("Wi-Fi only", "Saves mobile data", st.wifiOnly, "wifionly") { on -> store.setSettings { it.copy(wifiOnly = on) }; store.log("Wi-Fi only switched ${if (on) "ON" else "OFF"}.") }
+                    // 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though
+                    // it is primary)"): Target, Walmart, Best Buy, GameStop. Looking there is on; BUYING there is off for every store until
+                    // you switch it on (after signing in there) - nothing about your purchases changes by itself
+                    SubHead("Other stores")
+                    Text("Target, Walmart, Best Buy and GameStop. Amazon always comes first. This device looks at your watched products there " +
+                        "when no PC of yours is watching (a PC reads them far more often and this device shows its readings), and tells you about a restock.",
+                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).testTag("stores-note"))
+                    SwitchRow("Look at the other stores", "Off = only what your PC or other Restalkers report is shown", st.storesWatch, "stores-watch") { on ->
+                        store.setSettings { it.copy(storesWatch = on) }; store.log("Look at the other stores switched ${if (on) "ON" else "OFF"}.")
+                        WatchService.instance?.engine?.send(Engine.Cmd.Wake) }
+                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi (a store page is 1 to 3 MB each time)", st.storesOnData, "stores-data") { on ->
+                        store.setSettings { it.copy(storesOnData = on) }; store.log("Other stores on mobile data switched ${if (on) "ON" else "OFF"}.") }
+                    for (sx in com.restalker.mobile.core.Stores.ALL) {
+                        val buysHere = sx.key in st.storeBuy
+                        HorizontalDivider(color = Look.Line)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 44.dp).testTag("store-${sx.key}"), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(sx.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(if (buysHere) "Buys here: products set to Buy, at or under your cap, shipped (never store pickup)" else "Only tells you - nothing is bought here",
+                                    fontSize = 12.sp, lineHeight = 16.sp, color = if (buysHere) Look.TealText else Look.Muted)
+                            }
+                            TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) { Text("Sign in") }
+                            Switch(checked = buysHere, onCheckedChange = { on ->
+                                store.setSettings { it.copy(storeBuy = if (on) (it.storeBuy + sx.key).distinct() else it.storeBuy - sx.key) }
+                                store.log("Buying at ${sx.name} switched ${if (on) "ON" else "OFF"} on this device.")
+                            }, modifier = Modifier.testTag("store-buy-${sx.key}"), colors = Look.sw())
+                        }
+                    }
+                    Text("Switch a store on only after you signed in there (Sign in - tick \"Keep me signed in\"; the app never types a password). " +
+                        "A store's robot check is never answered and a card's security code is never kept or typed by the app: you are told, and you finish it yourself. " +
+                        "While a linked PC buys, the PC does these stores and this device only tells you.",
+                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp).testTag("stores-rules"))
                     SubHead("Practice checkout")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("practice-any")) {
                         Text("Tests the whole checkout on this phone, without the PC: paste a link of ANY Amazon item that is in stock (a cheap one is fine). " +
@@ -2032,6 +2077,31 @@ class MainActivity : ComponentActivity() {
                             Text("What is sent, to whom, and what never leaves this device", fontSize = 13.sp, color = Look.Muted)
                         }
                         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
+                    }
+                    // 1.1.11 (owner, 2026-11-30: voluntary support, "cosmetic perks only", "after checking Google's payment rules"). Shown only
+                    // when the release home names a support page. Google Play's payments policy lets an app from the Play Store take
+                    // money for something IN the app (even a star) only through Google Play's own billing - so in the Google Play
+                    // edition this row and the code stay hidden unless the release home says the Play rules for it are met.
+                    val ex = RkApp.extras()
+                    if (ex.supportUrl.isNotBlank() && (!BuildConfig.PLAY || ex.supportInPlay)) {
+                        Row(Modifier.fillMaxWidth().clickable { openOutside(ex.supportUrl) }.padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("support"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Support Restalker" + if (RkApp.supporter()) "  \u2605 thank you" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Restalker is free and has no adverts. If you want to help keep it that way: it is up to you, and nothing in the app depends on it.",
+                                    fontSize = 13.sp, color = Look.Muted, lineHeight = 17.sp)
+                            }
+                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
+                        }
+                        var code by remember { mutableStateOf(store.settings().supporterCode) }
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(code, { code = it.take(40) }, singleLine = true, label = { Text("Thank-you code (if you have one)", fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f).testTag("supporter-code"))
+                            TextButton(onClick = {
+                                store.setSettings { it.copy(supporterCode = code.trim()) }
+                                store.log(if (RkApp.supporter()) "Thank-you code accepted - a star shows beside the app's name. Thank you." else if (code.isBlank()) "Thank-you code removed." else "That thank-you code is not known (yet).")
+                            }, modifier = Modifier.testTag("supporter-save")) { Text("Save") }
+                        }
                     }
                     HorizontalDivider(color = Look.Line)
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("about")) {
