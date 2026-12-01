@@ -1963,6 +1963,9 @@ class MainActivity : ComponentActivity() {
                                 Text(sx.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text(if (buysHere) "Buys here: products set to Buy, at or under your cap, shipped (never store pickup)" else "Only tells you - nothing is bought here",
                                     fontSize = 12.sp, lineHeight = 16.sp, color = if (buysHere) Look.TealText else Look.Muted)
+                                // (what stands in the way there right now: its robot check, a sign-in, its word about the payment)
+                                val held = remember(r, st) { try { WatchService.instance?.engine?.storeNote(sx.key) } catch (e: Exception) { null } }
+                                if (held != null) Text(held, fontSize = 12.sp, lineHeight = 16.sp, color = Look.AmberText, modifier = Modifier.padding(top = 2.dp).testTag("store-held-${sx.key}"))
                             }
                             TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) { Text("Sign in") }
                             Switch(checked = buysHere, onCheckedChange = { on ->

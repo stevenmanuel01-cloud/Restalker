@@ -74,7 +74,7 @@ Amazon stays first. A store's page is read by the desktop's own page part for th
 | 30 s (2 min on battery) | Least time between two store pages | A whole page each time: data, battery, and no burst at a store from one phone | Data use |
 | 10 min | Each product at each store | The pace of a backup look; the crowd line brings a restock in under a second in between | - |
 | 20 s | A reported restock (crowd line) opens that page at once, but not again within this time | Several devices report the same restock | - |
-| 30 min, doubling to 2 h | A store that shows a human / security check: none of its pages | Never answered; told once a day per store | - |
+| 30 min, doubling to 2 h | A store that shows a human / security check: none of its pages | Never answered. Told once a day, and only for a store switched on for buying (a store that is only watched rests quietly; Settings says so). Ends when the user opened that store in the app's browser | - |
 | 2 h | A checkout there found the price over the cap | The page showed another price than the checkout | - |
 | 6 h, or until the app's browser was used | A store asked for a sign-in or did not take the payment: no checkout there | It concerns the account, not the product | Settings.storeSigninAt |
 | 3 tries, after 30 s and 60 s | Checkouts for one restock that did not finish for no clear reason | Then the next restock starts afresh | REST_STEPS (shared with Amazon) |

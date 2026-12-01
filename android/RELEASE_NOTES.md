@@ -11,9 +11,11 @@
   the checkout must each show this product, once, at or under your cap; tax of more than 12 %, shipping over $20, extra fees, or
   a total that does not match stop it and you are told. One order per product, as at Amazon (the lock is written down before
   Place order is pressed). Nothing changes by itself: every store is off until you switch it on.
-- What the app never does at a store: answer a robot check (that store rests and you are told once a day), type a password, or
-  keep or type a card's security code - if a store asks for one, you are told and finish that order yourself. While a linked PC
-  buys, the PC does these stores and this device only tells you.
+- What the app never does at a store: answer a robot check, type a password, or keep or type a card's security code - if a store
+  asks for one, you are told and finish that order yourself. A store that shows a robot check rests (30 minutes, up to 2 hours);
+  Settings, Other stores says so, and you get a message about it (once a day) only for a store you switched on for buying. Open
+  the store from there, pass its check yourself, and it is looked at again at once. While a linked PC buys, the PC does these
+  stores and this device only tells you.
 - When a checkout at a store does not finish: a page that did not answer is tried again after 30 and after 60 seconds (three
   tries for one restock, then the next restock starts afresh); a store that wants you - a sign-in, its word about the payment -
   is left alone until you looked into it in the app's browser; Place order that was pressed without an answer coming back

@@ -2788,8 +2788,32 @@ object CoreTests {
             s3.signinAtCheckout = false; w3.store.setSettings { it.copy(storeSigninAt = emptyMap()) }      // (what closing the app's browser does)
             w3.runFor(25 * 60_000L)
             val afterSignin = s3.places == 1 && w3.p(A).purchased
-            println("    264: rested=$rested longer=$longer (${w.amz.storeOpens.size}) back=$back atCheckout=$atCheckout signin=$signin (places ${s3.places} needYou ${w3.said.needYou.map { it.take(30) }} at ${w3.store.settings().storeSigninAt} tocheckout ${w3.amz.pressed.count { it == "tocheckout" }}) after=$afterSignin")
-            rested && longer && back && atCheckout && signin && afterSignin
+            // Settings, Other stores says what stands in the way (the check while it rests; the sign-in while it is waited for)
+            val w3b = World(); w3b.batt = 80 to true
+            val s3b = w3b.atStore(A, "target", 100.0, buy = true, price = 89.99); s3b.signinAtCheckout = true
+            w3b.runFor(5 * 60_000L)
+            val noteSignin = w3b.engine.storeNote("target")?.contains("asked you to sign in") == true && w3b.engine.storeNote("walmart") == null
+            // 1.1.11: a store that is only WATCHED on this device (buying there is not switched on) rests quietly: no message, no
+            // warning in Activity - the line is kept for the report, and Settings says it
+            val w4 = World(); w4.batt = 80 to true
+            val s4 = w4.atStore(A, "target", 100.0, buy = true, price = 89.99, storeOn = false); s4.check = "Target shows a human / security check"
+            w4.runFor(29 * 60_000L)
+            val quiet = w4.amz.storeOpens.size == 1 && w4.said.needYou.none { it.contains("Target") } && w4.said.problems.none { it.contains("Target") } &&
+                w4.store.log().none { it.contains("! Target") } && w4.store.log().any { it.contains("Target shows a human / security check") && it.contains(Store.QUIET) } &&
+                w4.store.log().filter { ActivityLog.important(it) }.none { it.contains("security check") }
+            val noteCheck = w4.engine.storeNote("target")?.contains("human / security check") == true
+            // you opened the store in the app's browser (to pass its check yourself): its rest ends, the next look tells
+            val opens0 = w4.amz.storeOpens.size
+            s4.check = null; w4.engine.send(Engine.Cmd.StoreOpened("target")); w4.runFor(60_000L)
+            val lookedAgain = w4.amz.storeOpens.size == opens0 + 1 && w4.engine.storeNote("target") == null && w4.said.storeRestocks == listOf("$A|Target|89.99")
+            // ... and a store that is not resting is not touched by it (no extra look out of turn)
+            val w5 = World(); w5.batt = 80 to true
+            w5.atStore(A, "target", 100.0, buy = false, price = 89.99, stock = false, storeOn = false)
+            w5.runFor(60_000L); val o5 = w5.amz.storeOpens.size
+            w5.engine.send(Engine.Cmd.StoreOpened("target")); w5.runFor(60_000L)
+            val untouched = o5 == 1 && w5.amz.storeOpens.size == 1
+            println("    264: rested=$rested longer=$longer (${w.amz.storeOpens.size}) back=$back atCheckout=$atCheckout signin=$signin afterSignin=$afterSignin noteSignin=$noteSignin quiet=$quiet noteCheck=$noteCheck lookedAgain=$lookedAgain (${w4.amz.storeOpens.size - opens0} looks, told ${w4.said.storeRestocks}) untouched=$untouched ($o5 -> ${w5.amz.storeOpens.size})")
+            rested && longer && back && atCheckout && signin && afterSignin && noteSignin && quiet && noteCheck && lookedAgain && untouched
         }
         t("265_place_order_pressed_and_no_answer_counts_as_maybe_ordered_never_as_not_ordered") {
             val A = "B0TEST0001"

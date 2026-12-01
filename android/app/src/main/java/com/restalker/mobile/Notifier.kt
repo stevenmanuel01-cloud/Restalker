@@ -76,7 +76,10 @@ class Notifier(private val ctx: Context) : Alerts {
         val n = shop?.let { com.restalker.mobile.core.Stores.ALL.indexOf(it) } ?: 0
         if (shop != null && (title.contains("asks you to sign in") || title.startsWith("Sign in to "))) b.addAction(0, "Sign in at ${shop.name}", openBrowser(shop.signin, 20 + n))
         else if (shop != null && title.startsWith("Check your")) b.addAction(0, "Your ${shop.name} orders", openBrowser(shop.orders, 30 + n))
-        else if (shop != null && !title.contains("check it's you")) b.addAction(0, "Open ${shop.name}", openBrowser(shop.cart, 40 + n))
+        // (a store's check: the app's browser has moved on to other pages since - the store's own front page shows the check again,
+        //  if the store still wants one)
+        else if (shop != null && title.contains("check it's you")) b.addAction(0, "Open ${shop.name}", openBrowser(shop.origin + "/", 50 + n))
+        else if (shop != null) b.addAction(0, "Open ${shop.name}", openBrowser(shop.cart, 40 + n))
         else if (title.contains("check it's you") || title.contains("Sign in")) b.addAction(0, if (title.contains("Sign in")) "Sign in" else "Show browser",
             if (title.contains("Sign in")) openBrowser(BrowserActivity.SIGNIN_URL, 9) else openBrowser(null, 8))
         if (wants("need")) post(idFor("n", title + (p?.id ?: "")), b.build())

@@ -116,6 +116,9 @@ class BrowserActivity : Activity() {
         BrowserShown.on = false
         // you may have signed in: checkouts may try again (if Amazon still wants a sign-in, it asks again and you are told)
         if (RkApp.store().settings().signinNeededAt > 0) { RkApp.store().setSettings { it.copy(signinNeededAt = 0) }; RkApp.store().log("Sign-in hold cleared (the browser was used).") }
+        // (1.1.11: a store you opened here - to sign in, or to pass its check yourself - is looked at again; if it still shows its
+        //  check, it rests again and nothing was lost)
+        com.restalker.mobile.core.Stores.ofUrl(url)?.let { st -> try { WatchService.instance?.engine?.send(com.restalker.mobile.core.Engine.Cmd.StoreOpened(st.key)) } catch (e: Exception) { } }
         // (1.1.11: the same for a store that asked to sign in at its checkout)
         if (RkApp.store().settings().storeSigninAt.isNotEmpty()) { RkApp.store().setSettings { it.copy(storeSigninAt = emptyMap()) }; RkApp.store().log("Store sign-in hold cleared (the browser was used).") }
         CookieManager.getInstance().flush()

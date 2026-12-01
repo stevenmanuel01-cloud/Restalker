@@ -114,6 +114,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         data class Baseline(val id: String) : Cmd()         // 2.15: the first look when the app starts (prices to set a cap by)
         /** 1.1.11: it was seen in stock at another store (by another Restalker, or by your PC) - this phone looks at that store's page now. */
         data class StoreSeen(val asin: String, val store: String, val price: Double? = null, val by: String = "another Restalker") : Cmd()
+        /** 1.1.11: you opened that store in the app's browser (its sign-in, its check): its rest ends - the next look there tells. */
+        data class StoreOpened(val key: String) : Cmd()
         object Wake : Cmd()
         object Quit : Cmd()
     }
@@ -267,6 +269,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         when (c) {
             is Cmd.Quit -> quit = true
             is Cmd.Wake -> {}
+            is Cmd.StoreOpened -> if (storeRest.remove(c.key) != null) { storeRestN.remove(c.key); storeAny = 0L; detail("${Stores.byKey(c.key)?.name ?: c.key}: you opened it in the app's browser - its pages are looked at again.") }
             is Cmd.CheckNow -> store.product(c.id)?.let { check(it, manual = true) }
             is Cmd.Baseline -> {
                 // 2.15 (owner: "When the app starts up, it should do an automatic 1 time check of all products so that the data is included as
@@ -682,16 +685,17 @@ class Engine(private val store: Store, private val page: Page, private val alert
     //  - a human / security check or a sign-in is never answered: that store rests and you are told once.
     private val storeLookAt = HashMap<String, Long>()             // "<product id>|<store>" -> this device's own last look there
     private var storeAny = 0L                                     // this device's last own look at any other store
-    private val storeRest = HashMap<String, Long>()               // store -> none of its pages until then (it showed a check)
+    // (read by the Settings screen and the report while the watcher's own thread writes them: the kind of map that allows it)
+    private val storeRest = java.util.concurrent.ConcurrentHashMap<String, Long>()   // store -> none of its pages until then (it showed a check)
     private val storeRestN = HashMap<String, Int>()
-    private val storeNeed = HashMap<String, Long>()               // store -> the last "it needs you" message (at most one an hour)
+    private val storeNeed = HashMap<String, Long>()               // store -> the last "it needs you" message (a check: once a day; a sign-in / payment: once in 6 hours)
     private val storeIn = HashMap<String, Long>()                 // "<id>|<store>" -> in stock at or under the cap there since
     private val storeTold = HashMap<String, Long>()               // "<id>|<store>" -> the restock (its start) you were told about
     private val storeFail = HashMap<String, Pair<Int, Long>>()    // "<id>|<store>" -> (checkouts that failed in a row, none before)
     private val storeOver = HashMap<String, Long>()               // "<id>|<store>" -> a checkout found it over the cap: held until
     private val storeAgain = HashMap<String, Long>()              // "<id>|<store>" -> a checkout there failed: looked at again at this time (not at its usual turn)
-    private val storeStats = LinkedHashMap<String, IntArray>()    // store -> looks, in stock, over the cap, sold out, not read, wrong page, checks, checkouts, bought
-    private val storeLast = LinkedHashMap<String, String>()       // store -> the last look, in words
+    private val storeStats = java.util.concurrent.ConcurrentHashMap<String, IntArray>()   // store -> looks, in stock, over the cap, sold out, not read, wrong page, checks, checkouts, bought
+    private val storeLast = java.util.concurrent.ConcurrentHashMap<String, String>()      // store -> the last look, in words
     private fun stat(key: String, i: Int) { storeStats.getOrPut(key) { IntArray(9) }[i]++ }
 
     private fun identityAt(p: Product, link: Stores.Link): (String, String?) -> String = { title, sku -> Stores.identityProblem(p, link.store, link.url, title, sku) }
@@ -757,9 +761,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 val n = (storeRestN[key] ?: 0) + 1; storeRestN[key] = n
                 val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(n - 1, 2)))
                 storeRest[key] = now() + rest
-                log("! $name: ${look.text}. Restalker never answers it - $name's pages rest ${rest / 60_000} min on this device.")
-                // (told once a day per store: a store that shows its check to every look of this device's browser must not nag you)
-                if (now() - (storeNeed[key] ?: 0L) > 24 * 3_600_000L) {
+                // You are told only about a store you switched on for buying here (there it stands between you and an order) - and
+                // then once a day: a store that shows its check to every look of this device's browser must not nag you. A store
+                // that is only watched rests quietly: Settings, Other stores says so, and the report keeps the line.
+                val mine = key in s().storeBuy
+                val line = "$name: ${look.text}. Restalker never answers it - $name's pages rest ${rest / 60_000} min on this device."
+                if (mine) log("! $line") else detail(line)
+                if (mine && now() - (storeNeed[key] ?: 0L) > 24 * 3_600_000L) {
                     storeNeed[key] = now()
                     alerts.needYou(if (look.state == "signin") "$name asks you to sign in" else "$name wants to check it's you",
                         "Open the app, Settings, Other stores, $name - and finish it yourself in the app's browser. Restalker never answers it; $name rests ${rest / 60_000} min on this device meanwhile.", p0)
@@ -950,12 +958,22 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private fun ago(t: Long): String = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
 
     /** For the report: what this device did at the other stores. */
+    /** For Settings, Other stores: what stands in the way at that store right now, in plain words (null = nothing). */
+    fun storeNote(key: String): String? {
+        val name = Stores.byKey(key)?.name ?: return null
+        val rest = storeRest[key] ?: 0L
+        if (rest > now()) return "$name shows a human / security check to this device. Restalker never answers it: tap Sign in and pass it yourself - until then its pages rest (${(rest - now()) / 60_000 + 1} more min)."
+        val si = s().storeSigninAt[key] ?: 0L
+        if (si > 0 && now() - si < STORE_HOLD_MS) return "$name asked you to sign in, or did not take the payment. Tap Sign in and look into it - nothing is bought at $name until you did."
+        return null
+    }
+
     fun storesText(): String {
         val st = s()
         val head = "Other stores (1.1.11; Target, Walmart, Best Buy, GameStop): this device looks there " + (if (!st.storesWatch) "NOT (switched off)" else if (st.storesOnData) "on Wi-Fi and on mobile data" else "on Wi-Fi only") +
             "; it may buy at: " + (st.storeBuy.mapNotNull { Stores.byKey(it)?.name }.joinToString(", ").ifBlank { "none (no store switched on)" })
         if (storeStats.isEmpty()) return "$head; no page of another store was looked at since the app started"
-        return head + "\n  " + storeStats.entries.joinToString("\n  ") { (k, a) ->
+        return head + "\n  " + Stores.ALL.mapNotNull { x -> storeStats[x.key]?.let { x.key to it } }.joinToString("\n  ") { (k, a) ->
             val nm = Stores.byKey(k)?.name ?: k
             "$nm: ${a[0]} looks - in stock ${a[1]}, over the cap ${a[2]}, sold out ${a[3]}, not read ${a[4]}, another product's page ${a[5]}, checks ${a[6]}; checkouts ${a[7]}, bought ${a[8]}" +
                 ((storeRest[k] ?: 0L).takeIf { it > now() }?.let { "; resting ${(it - now()) / 60_000 + 1} more min (it showed a check)" } ?: "") +
