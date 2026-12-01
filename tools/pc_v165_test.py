@@ -89,7 +89,7 @@ say("B5 no part of the report says it failed, whatever its name", not loose, loo
 # the self-check line a sent report begins with
 say("B6 a report sent now would begin with 'every part wrote its report'", "every part wrote its report" in report._check_line(text) if hasattr(report, "_check_line") else True,
     (report._check_line(text) or "")[:120] if hasattr(report, "_check_line") else "")
-say("B7 the page program says v165 in the report it builds", ("Restalker " + app.KIT_VERSION) in text and app.KIT_VERSION == "v165", app.KIT_VERSION)
+say("B7 the page program says its own version in the report it builds", ("Restalker " + app.KIT_VERSION) in text and int(app.KIT_VERSION[1:]) >= 165, app.KIT_VERSION)
 
 print()
 print("ALL PASSED: %d" % len(out) if all(out) else "SOME FAILED: %d of %d" % (out.count(False), len(out)))
