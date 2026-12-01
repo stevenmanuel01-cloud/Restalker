@@ -65,7 +65,8 @@ object Stores {
     fun sku(s: S, url: String?): String? {
         val u = url ?: return null
         val rx = when (s.key) {
-            "bestbuy" -> listOf("[?&]skuId=(\\d{5,9})(?:&|#|$)", "/(\\d{6,9})\\.p(?:[?#]|$)")
+            // (Best Buy's newer links: /product/<name>/<letters and digits>, some with /sku/<number> behind it - the first kind carries no number)
+            "bestbuy" -> listOf("[?&]skuId=(\\d{5,9})(?:&|#|$)", "/(\\d{6,9})\\.p(?:[?#]|$)", "/sku/(\\d{5,9})(?:[/?#]|$)")
             "target" -> listOf("/A-(\\d{5,12})(?:[/?#]|$)")
             "walmart" -> listOf("/ip/(?:[^/?#]+/)?(\\d{5,14})(?:[/?#]|$)")
             "gamestop" -> listOf("/(\\d{5,9})\\.html(?:[?#]|$)")
@@ -122,11 +123,27 @@ object Stores {
         return ""
     }
 
+    /** A kind of booster as a page may spell it ("Collecter Booster Box" is GameStop's own spelling of one of its pages). */
+    private fun boosterRx(b: String) = Regex("\\b" + (if (b == "collector") "collect[oe]r" else b) + "s? boosters?\\b")
+    /** Words that say what KIND of product it is - they do not tell one set's product from another's. */
+    private val GENERIC = setOf("collector", "collecter", "booster", "boosters", "bundle", "display", "play", "draft", "set", "gift", "secret", "lair",
+        "deck", "edition", "single", "case", "commander")
+    /** A product's own name, without what a shop adds to it: Amazon's long title ("... Collector Booster Box | 12 Packs + 1 Foil Box
+     *  Topper Card | Collectible Trading Card Game") names the product before the first "|", " - ", "(" or ",". */
+    private fun nameWords(name: String): List<String> =
+        Tokens.fromTitle(Tcg.query(name).split(" - ", " (", ",").first().trim()).map { flat(it) }.filter { it.length >= 3 }.distinct()
+    private fun word(t: String, w: String) = Regex("\\b" + Regex.escape(w) + "\\b").containsMatchIn(t)
+
     /** Why a store's page is NOT this product ("" = it is). The link is the anchor: it comes from the central list or from your own
      *  PC, and it carries the store's own number for the product - a page that shows ANOTHER number is another product. When the
      *  page shows the link's number, its name only has to be plausible (a third of the product's name words, and the right kind);
-     *  when the numbers cannot be compared, the name must carry most of the product's name words (or the whole set name). */
-    fun identityProblem(p: Product, s: S, url: String, title: String, pageSku: String?): String {
+     *  when the numbers cannot be compared, the name must carry most of the product's name words.
+     *  The rules were set against the real thing: the page names the owner's PC read at the four stores, and every store link of
+     *  the central list (CoreTests 273) - each product's own page is taken, every other product's page at that store is refused.
+     *  [others]: your other products - a page that carries ALL the name words of one of them, and more of them than of this
+     *  product, is that product's page ("Dominaria Remastered ..." for Dominaria United; "... Play Booster Box" for the set's
+     *  Collector box when that one's name does not say Collector). */
+    fun identityProblem(p: Product, s: S, url: String, title: String, pageSku: String?, others: List<Product> = emptyList()): String {
         val t = flat(title)
         if (t.isEmpty()) return "the product name on the page could not be read"
         val linkSku = sku(s, url)
@@ -135,21 +152,31 @@ object Stores {
         // the KIND OF BOOSTER: a Collector Booster box and a Play Booster box of one set are different products at very different
         // prices - when the product's name says which booster it is, the page must say the same, and no other
         val nameFlat = flat(p.name)
-        val mine = BOOSTERS.filter { Regex("\\b${it}s? boosters?\\b").containsMatchIn(nameFlat) }
+        val mine = BOOSTERS.filter { boosterRx(it).containsMatchIn(nameFlat) }
         if (mine.isNotEmpty()) {
-            for (b in mine) if (!Regex("\\b${b}s? boosters?\\b").containsMatchIn(t)) return "the page does not say ${b.replaceFirstChar { it.uppercase() }} Booster: \"${title.take(70)}\""
-            BOOSTERS.firstOrNull { it !in mine && Regex("\\b${it}s? boosters?\\b").containsMatchIn(t) }?.let {
+            for (b in mine) if (!boosterRx(b).containsMatchIn(t)) return "the page does not say ${b.replaceFirstChar { it.uppercase() }} Booster: \"${title.take(70)}\""
+            BOOSTERS.firstOrNull { it !in mine && boosterRx(it).containsMatchIn(t) }?.let {
                 return "the page shows a ${it.replaceFirstChar { c -> c.uppercase() }} Booster product, not this one: \"${title.take(70)}\"" }
         }
-        // the set (when the product's row knows it): at least half of its name's words - a store may shorten a long set name, but a
-        // page that names none of them is another set's product, whatever its number
+        val same = linkSku != null && pageSku != null
+        val toks = nameWords(p.name).ifEmpty { p.tokens.map { flat(it) }.filter { it.length >= 3 }.distinct() }
+        val have = toks.count { it in t }
+        // another product of your own list: the page carries its whole name, and more of it than of this product's
+        for (q in others) {
+            if (q.asin == p.asin) continue
+            val qt = nameWords(q.name)
+            if (qt.size > have && qt.all { word(t, it) }) return "the page is another product of your list (${q.label.take(60)}): \"${title.take(70)}\""
+        }
+        // the set (when the product's row knows it): a short set name whole, a long one nearly (a store may shorten "Streets of New
+        // Capenna") - "Dominaria" alone is not Dominaria United. A page under the link's own number that names the set nowhere is
+        // still this product when it carries the product's own words ("Beam Me Up Bundle Box" - GameStop's name for the Star Trek one)
         val setWords = Tokens.fromTitle(p.set).map { flat(it) }.filter { it.length >= 3 }.distinct()
         val setHave = setWords.count { it in t }
-        if (setWords.isNotEmpty() && (setHave < 1 || setHave * 2 < setWords.size)) return "the page does not name this set (${p.set}): \"${title.take(70)}\""
-        val toks = p.tokens.ifEmpty { Tokens.fromTitle(p.name) }.map { flat(it) }.filter { it.length >= 3 }.distinct()
+        val setNeed = when { setWords.size <= 2 -> setWords.size; setWords.size == 3 -> 2; else -> (setWords.size * 6 + 9) / 10 }
+        val ownWords = toks.filter { it !in setWords && it !in GENERIC }
+        if (setHave < setNeed && !(same && ownWords.isNotEmpty() && ownWords.all { word(t, it) }))
+            return "the page does not name this set (${p.set}): \"${title.take(70)}\""
         if (toks.isEmpty()) return ""
-        val have = toks.count { it in t }
-        val same = linkSku != null && pageSku != null
         val need = if (same) maxOf(1, (toks.size + 2) / 3) else minOf(toks.size, maxOf(2, (toks.size * 6 + 9) / 10))
         return if (have >= need) "" else "the page is \"${title.take(70)}\" - not this product's name"
     }

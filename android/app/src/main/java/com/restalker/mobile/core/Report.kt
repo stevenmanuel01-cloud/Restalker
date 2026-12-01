@@ -10,7 +10,10 @@ object Report {
     /** 1.0.7: a report that goes to the Restalker team (every device but the owner's own) carries no Amazon order number - "order
      *  111-2223334-5556667" becomes "order (hidden)". The numbers stay on the device (Bought) and in what the owner's own devices send. */
     private val ORDER = Regex("\\b\\d{3}-\\d{7}-\\d{7}\\b")
-    fun noOrders(text: String): String = ORDER.replace(text, "(hidden)")
+    /** 1.1.11: the other stores' order numbers have other shapes ("order 102030000000", "order BBY01-806123456789"): whatever stands
+     *  after the word "order" and holds four digits in a row is a number of an order, and is hidden like Amazon's. */
+    private val ORDER_WORD = Regex("\\b(orders?[ :#]+)(?=[A-Za-z0-9-]*\\d{4})[A-Za-z0-9][A-Za-z0-9-]{5,}", RegexOption.IGNORE_CASE)
+    fun noOrders(text: String): String = ORDER_WORD.replace(ORDER.replace(text, "(hidden)")) { it.groupValues[1] + "(hidden)" }
 
     const val SERVER = "https://ntfy.sh"
     // 1.0.4: 2 hours (was 30 minutes). Every report is one of the 250 messages a day the free message service gives a home for ALL its

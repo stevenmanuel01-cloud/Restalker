@@ -2,15 +2,23 @@
 - The other stores are on the phone: Target, Walmart, Best Buy and GameStop. Amazon still comes first. For every watched product
   that has a link to one of them (from the central list, or from your own PC), this device now looks at that store's page itself,
   shows what it saw (in stock, over your cap, sold out), and tells you about a restock there - once per restock. It looks there on
-  Wi-Fi (mobile data only if you allow it: Settings, Other stores), a page at most every 30 seconds while charging and every
-  2 minutes on battery, each link about every 10 minutes - and not at all while a PC of yours is watching, because the PC reads
-  those stores every few seconds and this device shows the PC's readings.
+  Wi-Fi (mobile data only if you allow it: Settings, Other stores) and within a data budget: what a store's page costs is measured
+  at each look, and the round through the stores spends at most 15 MB an hour on them while charging, 6 on battery and 3 on mobile
+  data - so a page every half minute where pages are light, every few minutes where they are heavy; each link at most every
+  10 minutes. A restock another Restalker reports is looked at at once, whatever the budget. It does not look there at all while
+  a PC of yours is watching, because the PC reads those stores every few seconds and this device shows the PC's readings.
 - It can buy there too - at the stores YOU switch on. Settings, Other stores: sign in to the store in the app's browser, then switch
   that store on. From then on a product set to Buy is bought there when this device itself sees it in stock at or under your cap,
   shipped to you (store pickup is never chosen). The checkout is the PC's own, with the PC's checks: the product page, the cart and
   the checkout must each show this product, once, at or under your cap; tax of more than 12 %, shipping over $20, extra fees, or
   a total that does not match stop it and you are told. One order per product, as at Amazon (the lock is written down before
   Place order is pressed). Nothing changes by itself: every store is off until you switch it on.
+- "Is this page really this product?" - tried on the real thing. The rule was checked against the page names your PC really read
+  at the four stores and against every store link of the central list (86 links): each product's own page is taken; another
+  product's page is refused, also under the link's own number - another set's box, the Play Booster box for the Collector box,
+  the bundle for the single booster. Found and put right by it: a product you added yourself (it carries Amazon's long name) was
+  not recognised at Best Buy, whose newer links carry no number; GameStop's own spelling "Collecter"; a page that does not name
+  the set at all ("Beam Me Up Bundle Box").
 - What the app never does at a store: answer a robot check, type a password, or keep or type a card's security code - if a store
   asks for one, you are told and finish that order yourself. A store that shows a robot check rests (30 minutes, up to 2 hours);
   Settings, Other stores says so, and you get a message about it (once a day) only for a store you switched on for buying. Open
@@ -39,6 +47,8 @@
   the owner a commission (each will be marked "paid link"; your price is the same; never Amazon's, never a page the app itself
   opens to watch or buy), and a support page with a thank-you code that shows a star beside the app's name - nothing else in the
   app will ever depend on it. Neither is on in this version; both are switched from the release home, so no new version is needed.
+- A report that goes to the Restalker team carries no order number of any store (until now Amazon's were taken out; the other
+  stores' numbers have other shapes and are taken out too).
 - Proven by a test that runs the PC's own code against the relay's own code: a device that is linked to nothing receives a
   sighting the PC shares, pushed within a second, and the app's own reader turns that very line into a look.
 

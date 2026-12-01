@@ -5,11 +5,11 @@ Restalker is free, has no adverts, and does not sell anything about you. It is m
 
 ## What helps most (and costs nothing)
 
-1. **Share your sightings.** In the app: Settings, "Share with the Restalker crowd" (on by default). Every device that shares makes
+1. **Share your sightings.** In the app: Settings, Community, "Share with the Restalker crowd" (on by default). Every device that shares makes
    restocks show up sooner for everyone. Only the product, the store, the price and the time are shared - never a name, an account,
    an order or an address.
 2. **Tell other players.** The more devices look, the less anyone misses.
-3. **Report what goes wrong.** In the app: Settings, Help and about, "Report a problem". On the PC: the Report button.
+3. **Report what goes wrong.** In the app: Settings, Help and about, "Send a report now". On the PC: the "Report problem" button.
 
 ## Paid links
 

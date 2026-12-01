@@ -1166,7 +1166,8 @@ class ScreenTests {
         val now = System.currentTimeMillis()
         val before = kept(s)
         try {
-            s.products().forEach { s.remove(it.id) }; s.writeFile("folded.json", "[]")
+            // (1.1.11: nothing of the tests before it is in the pictures - their purchases and their lines in a product's "Latest")
+            s.restore(mapOf("products.json" to null, "purchases.json" to null, "log.txt" to null, "folded.json" to "[]"))
             s.setSettings { com.restalker.mobile.core.Settings().copy(watching = false, buying = false, reportAsked = true, autoReport = false) }
             cm.setCookie("https://www.amazon.com", "x-main=storepicture"); cm.flush()
             // (1.1.11: each product is shown with what was last seen of it - the pictures do not depend on how far the first looks got)
@@ -1177,8 +1178,8 @@ class ScreenTests {
                     linkedMapOf<String, Any?>("s" to "Walmart", "st" to "over", "pr" to 529.0, "at" to now - 95_000L, "u" to "https://www.walmart.com/ip/The-Hobbit-Collector-Booster-Box/20238910984"),
                     linkedMapOf<String, Any?>("s" to "Best Buy", "st" to "out", "pr" to null, "at" to now - 130_000L, "u" to "https://www.bestbuy.com/site/the-hobbit-collector-booster-box/6686925.p?skuId=6686925"),
                     linkedMapOf<String, Any?>("s" to "GameStop", "st" to "out", "pr" to null, "at" to now - 170_000L, "u" to "https://www.gamestop.com/toys-games/trading-cards/products/the-hobbit-collector-booster-box/20036547.html"))))
-            // (no store page is opened for the pictures: the rows above are what is shown)
-            s.setSettings { it.copy(storesWatch = false) }
+            // (no store page is opened for the pictures: the rows above were "seen" a moment ago, and a link is looked at again only
+            //  after 10 minutes)
             s.add(prod("B0TEST0003", "Reality Fracture Play Booster Box", "2026", "Reality Fracture", buyable = true, price = 164.99).copy(cap = 170.0, msrp = 164.99))
             s.add(prod("B0TEST0002", "Reality Fracture Secret Lair Bundle", "2026", "Reality Fracture", price = 107.99).copy(cap = 110.0, msrp = 107.99))
             s.add(prod("B0TEST0004", "Edge of Eternities Bundle", "2025", "Edge of Eternities", price = 54.99).copy(cap = 55.0, msrp = 53.99))

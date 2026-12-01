@@ -1953,7 +1953,7 @@ class MainActivity : ComponentActivity() {
                     SwitchRow("Look at the other stores", "Off = only what your PC or other Restalkers report is shown", st.storesWatch, "stores-watch") { on ->
                         store.setSettings { it.copy(storesWatch = on) }; store.log("Look at the other stores switched ${if (on) "ON" else "OFF"}.")
                         WatchService.instance?.engine?.send(Engine.Cmd.Wake) }
-                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi (a store page is 1 to 3 MB each time)", st.storesOnData, "stores-data") { on ->
+                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi. On: at most 3 MB an hour is spent on store pages there (15 while charging on Wi-Fi, 6 on battery)", st.storesOnData, "stores-data") { on ->
                         store.setSettings { it.copy(storesOnData = on) }; store.log("Other stores on mobile data switched ${if (on) "ON" else "OFF"}.") }
                     for (sx in com.restalker.mobile.core.Stores.ALL) {
                         val buysHere = sx.key in st.storeBuy

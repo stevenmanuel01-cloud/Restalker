@@ -24,9 +24,11 @@ object CoreTests {
         private val msgs = ArrayList<Map<String, Any?>>(); private var n = 0L; private var waitingAsin: String? = null
         private fun push(m: Map<String, Any?>): Long { n++; msgs.add(m + ("n" to n)); return n }
         val storeOpens = ArrayList<Pair<String, Long>>()        // 1.1.11: every page of another store that was opened, and when
+        /** 1.1.11: the bytes "received" so far - a store page costs [storePageBytes] (what the engine's data budget goes by). */
+        var rx = 0L; var storePageBytes = 100_000L
         override fun goto(url: String, timeoutMs: Long): Boolean {
             this.url = url; gotoCount++; gone.add(url)
-            if (Stores.ofUrl(url) != null) storeOpens.add(url to clock.t) else asks.add(clock.t)
+            if (Stores.ofUrl(url) != null) { storeOpens.add(url to clock.t); rx += storePageBytes } else asks.add(clock.t)
             clock.sleep(800); return !loadFails }
         // 1.1.9: the light look - Amazon's offers list per product (null = an empty list), when each question was asked, the page with Amazon as the seller
         var peekOn = false; var peeks = 0; val peeked = ArrayList<Pair<String, Long>>(); val lists = HashMap<String, Map<String, Any?>>(); val gone = ArrayList<String>(); val asks = ArrayList<Long>()
@@ -245,7 +247,8 @@ object CoreTests {
         val engine = Engine(store, amz, said, clock, { net }, { desk }, { other }, { mode }, { a -> verdictFn?.invoke(a) ?: verdicts[a] },
             failover = { fo }, pcHanded = { handed }, pcWatches = { pcw }, battery = { batt }, onSighting = { a, p -> sightings.add(a to p) },
             turn = { place }, onOwn = { a, p -> own.add(a to p) }, onStoreSighting = { a, st, p -> storeSightings.add("$a|$st|$p") },
-            raceOn = { race }, raceLock = { a -> raceLog.add("claim $a"); raceAnswer }, raceRelease = { a, how -> raceLog.add("release $a $how") })
+            raceOn = { race }, raceLock = { a -> raceLog.add("claim $a"); raceAnswer }, raceRelease = { a, how -> raceLog.add("release $a $how") },
+            rxBytes = { amz.rx })
         /** 1.1.11: a watched product with a link to another store (the central list's kind of row), and that store's stand-in page. */
         fun atStore(asin: String, key: String, cap: Double, buy: Boolean, price: Double? = 89.99, stock: Boolean = true, storeOn: Boolean = true,
                     name: String = "The Hobbit Collector Booster Box", kind: String = "box", sku: String = "1001234567"): FakeShop {
@@ -1820,7 +1823,22 @@ object CoreTests {
             val out = Report.noOrders(text)
             val w = World(); w.store.setSettings { it.copy(reportAsked = true, autoReport = false) }
             val again = Store(w.dir); val fresh = World()
-            !out.contains("111-1000000-2000001") && !out.contains("113-7654321-1234567") && out.contains("order (hidden) verified=true") && out.contains("order (hidden). Looking") &&
+            // 1.1.11: the other stores' order numbers are hidden too (they have other shapes) - in the purchase list, the product's
+            // status and the log; words after "order" that are no number stay
+            val st = "- 11-30 09:00 Target B0TEST0001 \$89.99 order 102030000000 verified=true\n- 11-30 09:05 Best Buy B0TEST0002 \$54.99 order BBY01-806123456789 verified=true\n" +
+                "- 11-30 09:06 Walmart B0TEST0003 \$20.00 order 2000123-456789 verified=true\n- 11-30 09:07 GameStop B0TEST0004 \$30.00 order - verified=false Unclear - check your GameStop orders\n" +
+                "- B0TEST0001 cap \$100.00 box watch=true buy=false | BOUGHT at Target - order 102030000000 | Hobbit Box\n" +
+                "11-30 09:00:09  Hobbit Box: BOUGHT at Target for \$89.99 - order 102030000000.\n11-30 09:00:10  Hobbit Box: 1 of 2 bought - the next order follows (Buy 2).\n" +
+                "11-30 09:01:00  ! Avatar Box: order at GameStop unclear - Place order was pressed. Not bought again (press Re-arm after checking your GameStop orders).\n" +
+                "reading your orders 12 times; one order per product; ORDER MAY HAVE BEEN PLACED at Target; cap \$120.00; B0TEST0001; 2026-11-30; order 2 of 3; Order: 9912345678"
+            val so = Report.noOrders(st)
+            val stores = listOf("102030000000", "BBY01-806123456789", "2000123-456789", "9912345678").none { so.contains(it) } &&
+                so.contains("Target B0TEST0001 \$89.99 order (hidden) verified=true") && so.contains("Best Buy B0TEST0002 \$54.99 order (hidden) verified=true") &&
+                so.contains("order - verified=false Unclear - check your GameStop orders") && so.contains("BOUGHT at Target - order (hidden) | Hobbit Box") &&
+                so.contains("BOUGHT at Target for \$89.99 - order (hidden).") && so.contains("the next order follows (Buy 2)") && so.contains("order at GameStop unclear - Place order was pressed") &&
+                so.contains("reading your orders 12 times; one order per product; ORDER MAY HAVE BEEN PLACED at Target; cap \$120.00; B0TEST0001; 2026-11-30; order 2 of 3; Order: (hidden)")
+            if (!stores) println("    187: $so")
+            stores && !out.contains("111-1000000-2000001") && !out.contains("113-7654321-1234567") && out.contains("order (hidden) verified=true") && out.contains("order (hidden). Looking") &&
                 out.contains("555-1234567") && out.contains("\$99.99") && out.contains("2026-11-20") && Report.noOrders("") == "" &&
                 again.settings().reportAsked && !again.settings().autoReport && !fresh.store.settings().reportAsked && fresh.store.settings().autoReport }
         t("184_a_message_of_the_pc_is_one_of_this_devices_kinds") {
@@ -3015,6 +3033,149 @@ object CoreTests {
             val twoStores = Buys.all(listOf(Buys.mine(listOf(targetOk, targetOk.copy(store = "Amazon", order = "111-9")), "my phone"))).size == 2
             println("    270: stores=$stores marks=$marks others=$others posted=$posted heard=$heard round=$round oldIsAmazon=$oldIsAmazon blank=$blank twice=$twice twoStores=$twoStores")
             stores && marks && others && posted && heard && round && oldIsAmazon && blank && twice && twoStores
+        }
+        t("273_the_same_product_rule_against_the_real_page_names_and_every_store_link_of_the_central_list") {
+            // 1.1.11: the rule that says "this page is this product" was written from stand-in pages. These are the real ones: the page
+            // names the owner's PC read at the stores (its reports of 2026-11-28..30) and every store link the central list carries.
+            val T = Stores.byKey("target")!!; val W = Stores.byKey("walmart")!!; val B = Stores.byKey("bestbuy")!!; val G = Stores.byKey("gamestop")!!
+            fun prod(name: String, kind: String, set: String) = Product(id = "x$name", asin = "B0" + Math.abs(name.hashCode()).toString().padStart(8, '0').take(8), name = name, kind = kind, set = set, tokens = Tokens.fromTitle(name), cap = 100.0)
+            val hobbitAmazon = "Magic: The Gathering | The Hobbit Collector Booster Box | 12 Packs + 1 Foil Box Topper Card | Collectible Trading Card Game"
+            val tgHobbit = "https://www.target.com/p/magic-the-gathering-the-hobbit-collector-booster-display/-/A-1012055683"
+            val bbBundle = "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7"
+            val bbPack = "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-collector-booster/JJ8VP7ZY5J"
+            val gsCapenna = "https://www.gamestop.com/toys-games/trading-cards/products/wizards-of-the-coast-magic-the-gathering-streets-of-new-capenna-collector-booster-box/341937.html"
+            val hobbit = prod("The Hobbit Collector Booster Box", "box", "The Hobbit")
+            val stBundle = prod("Star Trek Beam Me Up Bundle", "bundle", "Star Trek"); val stPack = prod("Star Trek Collector Booster", "pack", "Star Trek")
+            val capenna = prod("Streets of New Capenna Collector Booster Box", "box", "Streets of New Capenna")
+            val byHand = prod(hobbitAmazon, "box", "")                               // (added by hand: it carries Amazon's long name)
+            // (what, product, store, link, the page's name, the page's number, is it the product)
+            val rows = listOf(
+                listOf("Target Hobbit - real", hobbit, T, tgHobbit, "Magic The Gathering | The Hobbit Collector Booster Display : Target", "1012055683", true),
+                listOf("Target Hobbit, kind not known - real", hobbit.copy(kind = "other"), T, tgHobbit, "Magic The Gathering | The Hobbit Collector Booster Display : Target", "1012055683", true),
+                listOf("Best Buy Star Trek bundle - real", stBundle, B, bbBundle, "Wizards of The Coast - Magic: The Gathering Star Trek Beam Me Up Bundle", "6686939", true),
+                listOf("Best Buy Star Trek single booster - real", stPack, B, bbPack, "Wizards of The Coast - Magic: The Gathering Star Trek Collector Booster", "6686925", true),
+                listOf("GameStop New Capenna - real", capenna, G, gsCapenna, "Wizards of the Coast Magic: The Gathering Streets of New Capenna Collector Booster Box | GameStop", "341937", true),
+                listOf("Target Hobbit, added by hand", byHand, T, tgHobbit, "Magic The Gathering | The Hobbit Collector Booster Display : Target", "1012055683", true),
+                listOf("Target Hobbit, added by hand, the page's number not read", byHand, T, tgHobbit, "Magic The Gathering | The Hobbit Collector Booster Display : Target", null, true),
+                listOf("Best Buy Hobbit, added by hand (no number in Best Buy's link)", byHand, B, "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-the-hobbit-collector-booster-box-12-packs/JJ8VP7KQJ9",
+                    "Wizards of The Coast - Magic: The Gathering The Hobbit Collector Booster Box (12 Packs)", "6686111", true),
+                listOf("Walmart Star Trek booster", stPack, W, "https://www.walmart.com/ip/MTG-STAR-TREK-COLLECTOR-BOOSTER-OMEGA/21055869180?conditionGroupCode=4&classType=REGULAR&from=/search", "MTG STAR TREK COLLECTOR BOOSTER OMEGA", "21055869180", true),
+                listOf("GameStop's own spelling: Collecter", prod("FINAL FANTASY Collector Booster Box", "box", "Final Fantasy"), G, "https://www.gamestop.com/toys-games/trading-cards/products/magic-the-gathering-final-fantasy-collecter-booster-box/420330.html",
+                    "Magic: The Gathering FINAL FANTASY Collecter Booster Box | GameStop", "420330", true),
+                listOf("GameStop's name for the Star Trek bundle (no set in it)", stBundle, G, "https://www.gamestop.com/toys-games/trading-cards/products/magic-the-gathering-beam-me-up-bundle-box/448100.html",
+                    "Magic: The Gathering Beam Me Up Bundle Box | GameStop", "448100", true),
+                // not the product
+                listOf("Target 'Product not found' - real (the dead Lorwyn Eclipsed link)", prod("Lorwyn Eclipsed Collector Booster Box", "box", "Lorwyn Eclipsed"), T, "https://www.target.com/p/-/A-1008962948", "Product not found", null, false),
+                listOf("the same with the number kept", prod("Lorwyn Eclipsed Collector Booster Box", "box", "Lorwyn Eclipsed"), T, "https://www.target.com/p/-/A-1008962948", "Product not found : Target", "1008962948", false),
+                listOf("the Hobbit box page for the Star Trek bundle", stBundle, T, tgHobbit, "Magic The Gathering | The Hobbit Collector Booster Display : Target", "1012055683", false),
+                listOf("the bundle's page for the single booster (Best Buy: no number to go by)", stPack, B, bbPack, "Wizards of The Coast - Magic: The Gathering Star Trek Beam Me Up Bundle", "6686939", false),
+                listOf("the single booster's page for the bundle", stBundle, B, bbBundle, "Wizards of The Coast - Magic: The Gathering Star Trek Collector Booster", "6686925", false),
+                listOf("the Play Booster box for the Collector box", hobbit, G, "https://www.gamestop.com/x/446252.html", "Magic: The Gathering The Hobbit Play Booster Box | GameStop", "446252", false),
+                listOf("another set's box, another number", hobbit, G, "https://www.gamestop.com/x/446252.html", "Wizards of the Coast Magic: The Gathering Streets of New Capenna Collector Booster Box | GameStop", "341937", false),
+                listOf("another set's box under the link's own number", hobbit, G, "https://www.gamestop.com/x/446252.html", "Wizards of the Coast Magic: The Gathering Streets of New Capenna Collector Booster Box | GameStop", "446252", false),
+                listOf("the box for the single booster", stPack, W, "https://www.walmart.com/ip/x/21055869180", "Magic: The Gathering Star Trek Collector Booster Box - 12 Packs", "21055869180", false),
+                listOf("a store's front page", hobbit, W, "https://www.walmart.com/ip/seort/20238910984", "Walmart.com | Save Money. Live Better", null, false),
+                listOf("the bundle for a box added by hand (Best Buy)", byHand, B, "https://www.bestbuy.com/product/x/JJ8VP7KQJ9", "Wizards of The Coast - Magic: The Gathering The Hobbit Bundle", "6686112", false))
+            val wrongRows = rows.filter { r -> (Stores.identityProblem(r[1] as Product, r[2] as Stores.S, r[3] as String, r[4] as String, r[5] as String?) == "") != (r[6] as Boolean) }.map { it[0] }
+            // a page that carries the whole name of ANOTHER product of your list is that product's ("Modern Horizons 3" does not say
+            // which booster - its Play Booster Box sibling's page must not pass for it; "Dominaria" alone is not Dominaria United)
+            val mh3 = prod("Modern Horizons 3", "box", "Modern Horizons 3"); val mh3Play = prod("Modern Horizons 3 Play Booster Box", "other", "Modern Horizons 3")
+            val du = prod("Dominaria United Collector Booster Box", "box", "Dominaria United"); val dr = prod("Dominaria Remastered Collector Booster Box", "box", "Dominaria Remastered")
+            val mine = listOf(mh3, mh3Play, du, dr, hobbit, stPack, stBundle)
+            val u = "https://www.walmart.com/ip/x/123456789"
+            val siblings = Stores.identityProblem(mh3, W, u, "Magic: The Gathering Modern Horizons 3 Play Booster Box - 36 Packs", "123456789", mine).contains("another product of your list") &&
+                Stores.identityProblem(mh3, W, u, "Magic: The Gathering Modern Horizons 3 Collector Booster Display", "123456789", mine) == "" &&     // (its own page - and "display" is not "play")
+                Stores.identityProblem(mh3Play, W, u, "Magic: The Gathering Modern Horizons 3 Play Booster Box - 36 Packs", "123456789", mine) == "" &&
+                Stores.identityProblem(du, W, u, "Magic: The Gathering Dominaria Remastered Collector Booster Box", "123456789", mine) != "" &&
+                Stores.identityProblem(du, W, u, "Magic: The Gathering Dominaria Remastered Collector Booster Box", "123456789") != "" &&      // (also without the sibling in your list: the set's name is asked whole)
+                Stores.identityProblem(du, W, u, "Magic: The Gathering Dominaria United Collector Booster Box", "123456789", mine) == "" &&
+                Stores.identityProblem(stPack, W, u, "Magic: The Gathering Star Trek Collector Booster", "123456789", mine) == ""              // (the box of the same name is no "other product" for the pack)
+            // the links' own numbers, in every shape the central list has them (Best Buy's newest links carry none)
+            val nums = Stores.sku(B, "https://www.bestbuy.com/site/x/6506749.p?skuId=6506749") == "6506749" && Stores.sku(B, bbPack) == null &&
+                Stores.sku(B, "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-tarkir-dragonstorm-collector-booster-box-12-packs/JJ8VP7HV5S/sku/6617571") == "6617571" &&
+                Stores.sku(T, "https://www.target.com/p/-/A-1008962948") == "1008962948" && Stores.sku(T, tgHobbit) == "1012055683" &&
+                Stores.sku(W, "https://www.walmart.com/ip/seort/20238910984") == "20238910984" && Stores.sku(G, gsCapenna) == "341937"
+            // every store link of the central list as it is shipped: the store is known, each product's own page (its name as the
+            // link spells it) is taken, and every other product's page at that store is refused - even under this link's own number
+            val catText = listOf(System.getProperty("rk.links")?.let { java.io.File(it).parentFile }, java.io.File("../../mobile"), java.io.File("../mobile"), java.io.File("mobile"))
+                .firstNotNullOfOrNull { d -> try { d?.let { java.io.File(it, "catalog.json") }?.takeIf { it.isFile }?.readText() } catch (e: Exception) { null } }
+            var own = 0; var ownBad = ArrayList<String>(); var cross = 0; var crossBad = ArrayList<String>(); var unknown = 0; var links = 0
+            if (catText != null) {
+                val items = (MiniJson.obj(catText)?.get("products")).asList().mapNotNull { it.asMap() }
+                class L(val p: Product, val s: Stores.S, val url: String, val title: String)
+                val all = ArrayList<L>()
+                for (m in items) {
+                    val name = m["n"].asStr() ?: ""
+                    val p = Product(id = m["a"].asStr() ?: "", asin = m["a"].asStr() ?: "", name = name, kind = m["k"].asStr() ?: "other", set = m["gs"].asStr() ?: "", tokens = Tokens.fromTitle(name), cap = 100.0)
+                    for (o in m["sx"].asList().mapNotNull { it.asMap() }) {
+                        val url = o["u"].asStr() ?: continue
+                        links++
+                        val st = Stores.ofUrl(url); if (st == null) { unknown++; continue }
+                        all.add(L(p, st, url, (Regex("/(?:site|product|p|ip|products)/([^/?#]+)").find(url)?.groupValues?.get(1) ?: "").replace("-", " ").trim()))
+                    }
+                }
+                val everyone = all.map { it.p }.distinctBy { it.asin }
+                for (l in all) {
+                    if (l.title.length < 12) continue                    // (a link without words: /p/-/A-123, /ip/seort/123)
+                    val num = Stores.sku(l.s, l.url)
+                    own++; Stores.identityProblem(l.p, l.s, l.url, l.title, num, everyone).takeIf { it != "" }?.let { ownBad.add("${l.p.name} at ${l.s.name}: $it") }
+                    for (o in all) {
+                        if (o.s.key != l.s.key || o.p.asin == l.p.asin || o.title.length < 12) continue
+                        cross++; if (Stores.identityProblem(l.p, l.s, l.url, o.title, num, everyone) == "") crossBad.add("${l.p.name} <- ${o.title}")
+                    }
+                }
+            }
+            val catalogOk = catText == null || (links >= 60 && unknown == 0 && own >= 50 && ownBad.isEmpty() && cross >= 1000 && crossBad.isEmpty())
+            println("    273: real rows wrong=$wrongRows siblings=$siblings nums=$nums | central list: " + (if (catText == null) "NOT READ here" else "$links links, unknown store $unknown, own pages $own (refused ${ownBad.take(3)}), other products' pages $cross (taken ${crossBad.take(3)})"))
+            wrongRows.isEmpty() && siblings && nums && catalogOk
+        }
+        t("272_the_round_through_the_stores_keeps_to_a_data_budget_measured_on_the_pages_themselves") {
+            // 1.1.11: a store page every 30 s while charging was a guess about what such a page costs ("1 to 3 MB") - 120 to 360 MB an
+            // hour by that same guess, against the app's own alarm at 60. The cost is measured at each look, and the usual round spends
+            // at most 15 MB an hour on store pages while charging on Wi-Fi, 6 on battery, 3 on mobile data.
+            val A = "B0TEST00"
+            fun world(pageBytes: Long, minutes: Int, f: (World) -> Unit = {}): World {
+                val w = World(); w.batt = 80 to true; w.amz.storePageBytes = pageBytes
+                for (i in 1..6) w.atStore("$A%02d".format(i), listOf("target", "walmart", "bestbuy")[i % 3], 100.0, false, stock = false, storeOn = false, sku = "10012345%02d".format(i))
+                f(w); w.runFor(minutes * 60_000L); return w }
+            fun gaps(w: World) = w.amz.storeOpens.map { it.second }.zipWithNext().map { (a, b) -> b - a }
+            fun mbPerHour(w: World, minutes: Int) = w.amz.rx / 1_048_576.0 / (minutes / 60.0)
+            // light pages (100 KB): the floor decides - a page every 30 s at the most, each link every 10 minutes: 6 links = 36 an hour
+            val light = world(100_000L, 60)
+            val lightOk = light.amz.storeOpens.size in 30..37 && gaps(light).all { it >= Engine.STORE_GAP_MS } && mbPerHour(light, 60) < 4.0
+            // heavy pages (2 million bytes = 1.9 MB): the budget decides - 15 MB an hour = a page every 7.6 minutes, whatever is due
+            val heavy = world(2_000_000L, 120)
+            val g = gaps(heavy)
+            val heavyOk = g.drop(1).all { it >= 7 * 60_000L + 30_000L } && mbPerHour(heavy, 120) <= 15.0 + 2.0 && heavy.amz.storeOpens.size in 13..17
+            // ... on battery 6 MB an hour (a page every 19 minutes), on mobile data - only if you allowed it - 3 (every 38 minutes)
+            val bat = world(2_000_000L, 180) { it.batt = 80 to false }
+            val batOk = gaps(bat).drop(1).all { it >= 19 * 60_000L } && mbPerHour(bat, 180) <= 6.0 + 1.0 && bat.amz.storeOpens.size in 8..10
+            val cell = world(2_000_000L, 240) { w -> w.net = "mobile"; w.batt = 80 to false; w.store.setSettings { it.copy(storesOnData = true) } }
+            val cellOk = gaps(cell).drop(1).all { it >= 38 * 60_000L } && mbPerHour(cell, 240) <= 3.0 + 0.6 && cell.amz.storeOpens.size in 5..7
+            // the first page is not held back by the guess for longer than the guess says (1 MB: 4 minutes while charging), and the
+            // measured size takes over from the second page on
+            val first = heavy.amz.storeOpens.first().second - heavy.amz.storeOpens.first().second == 0L && g.first() >= 7 * 60_000L
+            // pages that get lighter (the browser has the store's scripts by then): the round speeds up by itself
+            val w2 = World(); w2.batt = 80 to true; w2.amz.storePageBytes = 3_000_000L
+            for (i in 1..6) w2.atStore("$A%02d".format(i), "target", 100.0, false, stock = false, storeOn = false, sku = "10012345%02d".format(i))
+            w2.runFor(40 * 60_000L); val slow = w2.amz.storeOpens.size
+            w2.amz.storePageBytes = 150_000L; w2.runFor(60 * 60_000L)
+            val faster = slow in 3..5 && w2.amz.storeOpens.size - slow >= 20
+            // a reported restock is looked at at once, budget or not (and the look after it waits for the budget again)
+            val w3 = world(2_000_000L, 9)
+            val n0 = w3.amz.storeOpens.size
+            w3.engine.send(Engine.Cmd.StoreSeen("${A}03", "target", 80.0)); w3.runFor(20_000L)
+            val atOnce = n0 == 2 && w3.amz.storeOpens.size == 3
+            w3.runFor(6 * 60_000L); val held = w3.amz.storeOpens.size == 3
+            // the report says what a page costs here and what follows from it
+            val txt = heavy.engine.storesText()
+            val said = txt.contains("a store page costs about 1953 KB here (measured over ${heavy.amz.storeOpens.size} looks)") && txt.contains("at most 15 / 6 / 3 MB an hour") &&
+                txt.contains("a page at most every 457 s / 1144 s / 2288 s")
+            val guess = World().engine.storesText().contains("a store page costs about 976 KB here (not measured yet - a guess)")
+            println("    272: light=$lightOk (${light.amz.storeOpens.size} pages, ${"%.1f".format(mbPerHour(light, 60))} MB/h) heavy=$heavyOk (${heavy.amz.storeOpens.size} pages, ${"%.1f".format(mbPerHour(heavy, 120))} MB/h, gaps ${g.take(4).map { it / 1000 }}) " +
+                "battery=$batOk (${bat.amz.storeOpens.size}, ${"%.1f".format(mbPerHour(bat, 180))} MB/h) mobile=$cellOk (${cell.amz.storeOpens.size}, ${"%.1f".format(mbPerHour(cell, 240))} MB/h) first=$first faster=$faster ($slow then ${w2.amz.storeOpens.size - slow}) " +
+                "atOnce=$atOnce ($n0 -> ${w3.amz.storeOpens.size}) held=$held said=$said guess=$guess | ${txt.take(420)}")
+            lightOk && heavyOk && batOk && cellOk && first && faster && atOnce && held && said && guess
         }
         t("271_activity_folds_a_store_restock_into_one_entry_that_names_the_store") {
             // 1.1.11: the other stores' lines ("in stock at Target at ...", "CHECKOUT at Target started", "not bought at Target - ...")

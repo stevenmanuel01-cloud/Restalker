@@ -685,6 +685,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
     //  - a human / security check or a sign-in is never answered: that store rests and you are told once.
     private val storeLookAt = HashMap<String, Long>()             // "<product id>|<store>" -> this device's own last look there
     private var storeAny = 0L                                     // this device's last own look at any other store
+    @Volatile private var storePageBytes = STORE_PAGE_GUESS.toDouble()   // what a store page costs here: measured, the newer looks weigh more
+    @Volatile private var storePagesMeasured = 0
     // (read by the Settings screen and the report while the watcher's own thread writes them: the kind of map that allows it)
     private val storeRest = java.util.concurrent.ConcurrentHashMap<String, Long>()   // store -> none of its pages until then (it showed a check)
     private val storeRestN = HashMap<String, Int>()
@@ -698,7 +700,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private val storeLast = java.util.concurrent.ConcurrentHashMap<String, String>()      // store -> the last look, in words
     private fun stat(key: String, i: Int) { storeStats.getOrPut(key) { IntArray(9) }[i]++ }
 
-    private fun identityAt(p: Product, link: Stores.Link): (String, String?) -> String = { title, sku -> Stores.identityProblem(p, link.store, link.url, title, sku) }
+    private fun identityAt(p: Product, link: Stores.Link): (String, String?) -> String = { title, sku -> Stores.identityProblem(p, link.store, link.url, title, sku, store.products()) }
 
     /** May this device BUY this product at that store now? The Amazon rules (your Buy switch, a cap, the one-order lock, the purchase
      *  limit) and: the store was switched on by you; no linked PC buys; no sign-in is waited for there; no wait after a failure. */
@@ -725,7 +727,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             storeAgain.remove(retry)
             for (p in watched) for (l in Stores.links(p)) if ("${p.id}|${l.store.key}" == retry && now() >= (storeRest[l.store.key] ?: 0L)) { storeLook(p, l, null); return true }
         }
-        val gap = maxOf(if (bat.second) STORE_GAP_MS else STORE_GAP_BATTERY_MS, batMs)
+        val gap = storeGap(net, bat, batMs)
         if (now() - storeAny < gap) return false
         var best: Pair<Product, Stores.Link>? = null; var bestAt = Long.MAX_VALUE
         for (p in watched) for (l in Stores.links(p)) {
@@ -739,6 +741,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
         return true
     }
 
+    /** The least time between two store pages of the usual round: the fixed floors, and what the data budget allows for pages of
+     *  the size measured on this device. */
+    private fun storeGap(net: String?, bat: Pair<Int?, Boolean>, batMs: Long): Long {
+        val mbH = if (net != "wifi") STORE_MB_H_MOBILE else if (bat.second) STORE_MB_H_CHARGING else STORE_MB_H_BATTERY
+        val budget = (storePageBytes / (mbH * 1_048_576.0) * 3_600_000.0).toLong()
+        return maxOf(if (bat.second) STORE_GAP_MS else STORE_GAP_BATTERY_MS, batMs, budget)
+    }
+
     /** One look at a product's page at another store, and what follows from it: the reading is written down, a restock is told to
      *  you and to the crowd once, and it is bought when you set it to Buy and switched that store on. */
     private fun storeLook(p0: Product, link: Stores.Link, tip: String?) {
@@ -747,10 +757,16 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val t0 = now()
         storeLookAt[k] = t0; storeAny = t0
         var look: StoreRun.Look
+        val bytes0 = meter.of("store looks")
         try {
             page.images(false)
             look = meter.run("store looks") { StoreRun(page, clock, link.store).look(link.url, p0.cap, identityAt(p0, link)) }
         } catch (e: Exception) { look = StoreRun.Look("unread", null, "the look stopped: ${e.message?.take(80)}") }
+        // what this page cost (the newer looks weigh more: a browser that has a store's scripts in its cache pays less)
+        (meter.of("store looks") - bytes0).takeIf { it > 0 }?.let { used ->
+            storePageBytes = if (storePagesMeasured == 0) used.toDouble() else storePageBytes * 0.7 + used * 0.3
+            storePagesMeasured++
+        }
         sheet.add("looking at the other stores", now() - t0)
         stat(key, 0)
         storeLast[key] = "${ago(t0)} ${p0.label}: ${look.text}"
@@ -971,7 +987,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun storesText(): String {
         val st = s()
         val head = "Other stores (1.1.11; Target, Walmart, Best Buy, GameStop): this device looks there " + (if (!st.storesWatch) "NOT (switched off)" else if (st.storesOnData) "on Wi-Fi and on mobile data" else "on Wi-Fi only") +
-            "; it may buy at: " + (st.storeBuy.mapNotNull { Stores.byKey(it)?.name }.joinToString(", ").ifBlank { "none (no store switched on)" })
+            "; it may buy at: " + (st.storeBuy.mapNotNull { Stores.byKey(it)?.name }.joinToString(", ").ifBlank { "none (no store switched on)" }) +
+            "; a store page costs about ${(storePageBytes / 1024).toLong()} KB here (" + (if (storePagesMeasured == 0) "not measured yet - a guess" else "measured over $storePagesMeasured looks") +
+            ") and the usual round spends at most ${STORE_MB_H_CHARGING.toInt()} / ${STORE_MB_H_BATTERY.toInt()} / ${STORE_MB_H_MOBILE.toInt()} MB an hour on them (charging on Wi-Fi / on battery / on mobile data): a page at most every " +
+            "${storeGap("wifi", 100 to true, 0L) / 1000} s / ${storeGap("wifi", 100 to false, 0L) / 1000} s / ${storeGap("mobile", 100 to false, 0L) / 1000} s"
         if (storeStats.isEmpty()) return "$head; no page of another store was looked at since the app started"
         return head + "\n  " + Stores.ALL.mapNotNull { x -> storeStats[x.key]?.let { x.key to it } }.joinToString("\n  ") { (k, a) ->
             val nm = Stores.byKey(k)?.name ?: k
@@ -1429,9 +1448,19 @@ class Engine(private val store: Store, private val page: Page, private val alert
         /** 1.1.7: the waits after checkouts in a row that did not finish - short first, longer only while they go on (see buy's end). */
         val REST_STEPS = longArrayOf(30_000L, 60_000L, 120_000L, 300_000L)
         // 1.1.9, the light look - the pace is the safeguard (Amazon is never asked faster than this by one phone, whatever is due):
-        // 1.1.11: the other stores. A store page is a whole page (1-3 MB), so this device's OWN looks there are few: one page of
-        // another store at most every STORE_GAP_MS while charging (STORE_GAP_BATTERY_MS on battery), each link at most every
+        // 1.1.11: the other stores. A store page is a whole page, so this device's OWN looks there are few: one page of another
+        // store at most every STORE_GAP_MS while charging (STORE_GAP_BATTERY_MS on battery), each link at most every
         // STORE_EVERY_MS - and only while the next Amazon look is STORE_SLACK_MS away. A restock somebody reports is looked at at once.
+        // What a store's page costs is MEASURED at every look (the bytes this app received while it was open), and the usual
+        // round through the stores spends at most STORE_MB_H_* an hour on them: the gap between two store pages follows what the
+        // pages really cost on this device, not a guess (a page of 300 KB: every 72 s while charging; one of 1.5 MB: every 6
+        // minutes). The numbers: the app's own "high data use" alarm is 60 MB an hour and watching Amazon takes up to about 25 -
+        // the stores stay well under the rest while charging, take a good third of that on battery, and a fifth on mobile data
+        // (where they are off unless you allow them). A reported restock and the look after a failed checkout are not held back.
+        const val STORE_MB_H_CHARGING = 15.0
+        const val STORE_MB_H_BATTERY = 6.0
+        const val STORE_MB_H_MOBILE = 3.0
+        const val STORE_PAGE_GUESS = 1_000_000L      // a store page before the first one was measured (and where bytes cannot be counted)
         const val STORE_SLACK_MS = 8_000L
         const val STORE_GAP_MS = 30_000L
         const val STORE_GAP_BATTERY_MS = 120_000L
