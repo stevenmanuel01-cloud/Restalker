@@ -20,7 +20,8 @@ say("1b it has its own thread", started == ["self-check"], started)
 report.LOG = lambda m: None; report.TELL = lambda *a: None; report.direct = lambda: True; report.auto_on = lambda: True; report.code = lambda: "rkr-test"
 report.BUILD = lambda: "--- a ---\nall fine\n"
 sent = []
-put = lambda url, headers, body: (sent.append((headers.get("Message"), body.decode()[:200])), 200)[1]
+# (v168: each report is followed by its short summary - a message of its own, not counted as a report here)
+put = lambda url, headers, body: (None if str(headers.get("Title") or "").endswith("(summary)") else sent.append((headers.get("Message"), body.decode()[:200])), 200)[1]
 faults = ["tracker alerts are not heard: the alert browser has not connected for 31 min", "the PC has only 0.6 GB of free memory left"]
 report.HEALTH = lambda: list(faults)
 t0 = 1_800_000_000.0
