@@ -44,10 +44,20 @@ object DeskLink {
 
     /** 2.3: this device only stands by - another phone / tablet is first in line, or (its choice "pc") the PC buys, handed Amazon to
      *  another device, or this one does not take over. Not linked: never. */
-    fun standsBy(): Boolean = try {
+    fun standsBy(): Boolean = role() != "here"
+
+    /** 1.1.13: who buys right now - "here" | "pc" | "other" | "none" (core Link.buyRole: the buying's own rule, for every label). */
+    fun role(): String = try {
         val l = get(); val st = RkApp.store().settings()
-        l.linked() && (l.otherPhoneBuys() || (st.buyMode == "pc" && (!st.failover || l.desktopBuys() || l.pcHanded())))
-    } catch (e: Exception) { false }
+        l.buyRole(st.buyMode, st.failover, Relay.enabled && l.raceReady())
+    } catch (e: Exception) { "here" }
+
+    /** 1.1.13: the words for a device that does not buy now. */
+    fun roleWords(r: String = role()): String = when (r) {
+        "pc" -> "your PC buys"
+        "other" -> "your other phone / tablet buys"
+        "none" -> "nobody buys now - your PC is not running"
+        else -> "this device buys" }
 
     /** 2.3: this device's name for the other linked devices (Settings; empty = the phone's maker and model). */
     fun name(): String = RkApp.store().settings().deviceName.ifBlank {
@@ -56,7 +66,7 @@ object DeskLink {
     /** 2.7: this device is the owner's (no purchase limit) - its report code, the master code typed here, or the owner's linked PC. */
     fun master(): Boolean = try { com.restalker.mobile.core.Limit.isMaster(RkApp.store().settings(), get().pcIsMaster()) } catch (e: Exception) { false }
     /** 2.7: a product's purchases on every linked device (this one, the PC, the other phones / tablets). */
-    fun boughtOf(p: com.restalker.mobile.core.Product): Int = try { com.restalker.mobile.core.Buys.of(get().buys(name()), p.asin, p.label).size } catch (e: Exception) { 0 }
+    fun boughtOf(p: com.restalker.mobile.core.Product): Int = try { com.restalker.mobile.core.Buys.counted(com.restalker.mobile.core.Buys.of(get().buys(name()), p.asin, p.label)) } catch (e: Exception) { 0 }
 
     /** 2.9: the person's one ntfy alerts channel (the linked PC's, else the same one on every linked phone) - null when none yet. */
     fun alertChannel(): String? = try {

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -40,6 +41,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- 1.1.13 (Play Console, 2026-12-01: "Remove resizability and orientation restrictions in your app to support large screen
+             devices"): the only restriction in the app came with the QR scanner's own screen, which its library fixes to landscape.
+             It now follows the device like every other screen (tablets, foldables, split screen). -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="unspecified"
+            android:resizeableActivity="true"
+            tools:replace="android:screenOrientation" />
 
         <activity
             android:name=".ui.BrowserActivity"
