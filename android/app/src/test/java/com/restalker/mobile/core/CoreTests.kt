@@ -3017,7 +3017,9 @@ object CoreTests {
                 "Order confirmed by Target" to true, "Target confirmed the order - its number was not shown" to false,
                 "Unclear - check your Best Buy orders" to false, "Check your GameStop orders" to false)
             // another device's purchase has no mark (its order list is not this device's to look into)
-            val others = Buys.fromLink(Buys.clean(Buys.post(all)), "PC").all { Buys.mark(it) == null }
+            // (1.1.12: a linked device's purchase says whether the store confirmed it - when that device sends it; an older one's list has no mark)
+            val others = Buys.fromLink(Buys.clean(Buys.post(all)), "PC").all { b -> Buys.mark(b)?.let { it.second == b.verified && (if (b.verified == true) it.first == "Confirmed by ${b.store}" else it.first.startsWith("Not confirmed by ${b.store}")) } == true } &&
+                Buys.fromLink(Buys.clean(listOf(mapOf("t" to 1.8e9, "s" to "Walmart", "n" to "x", "p" to 5.0))), "PC").all { Buys.mark(it) == null }
             // what the linked devices get: the store's own name, and it comes back as that store
             val sent = Buys.post(all).associate { it["a"] to it["s"] }
             val posted = sent == mapOf("B0A" to "Amazon", "B0B" to "Amazon", "B0C" to "Amazon", "B0D" to "Target", "B0E" to "Target", "B0F" to "Best Buy", "B0G" to "GameStop")
@@ -3128,6 +3130,94 @@ object CoreTests {
             val catalogOk = catText == null || (links >= 60 && unknown == 0 && own >= 50 && ownBad.isEmpty() && cross >= 1000 && crossBad.isEmpty())
             println("    273: real rows wrong=$wrongRows siblings=$siblings nums=$nums | central list: " + (if (catText == null) "NOT READ here" else "$links links, unknown store $unknown, own pages $own (refused ${ownBad.take(3)}), other products' pages $cross (taken ${crossBad.take(3)})"))
             wrongRows.isEmpty() && siblings && nums && catalogOk
+        }
+        t("274_a_product_set_to_buy_that_is_shown_in_stock_at_a_store_is_looked_at_there_at_once") {
+            // (the owner's phone, 2026-12-03: the PC was stopped, the Gift Bundle stood "in stock at Walmart" on the phone, Buy was set -
+            //  and the phone did not go there: on mobile data and on battery a store page is opened only every 20 minutes, in turn)
+            val A = "B0TEST0001"
+            fun world(buy: Boolean = true, storeOn: Boolean = true, stock: Boolean = true, pcw: Boolean = false): Pair<World, FakeShop> {
+                val w = World(); w.net = "mobile"; w.batt = 80 to false; w.pcw = pcw
+                return w to w.atStore(A, "walmart", 100.0, buy = buy, price = 89.99, stock = stock, storeOn = storeOn)
+            }
+            fun shown(w: World, st: String, price: Double?) = w.store.update(w.p(A).id) { Stores.seen(it, "walmart", st, price, w.clock.t) }
+            val (w, shop) = world(); shown(w, "in", 89.99); w.runFor(45_000L)
+            val bought = shop.places == 1 && w.p(A).purchased
+            // ... also while the linked PC is watching (the PC tells, this device buys)
+            val (wp, sp) = world(pcw = true); shown(wp, "in", 89.99); wp.runFor(45_000L)
+            val withPc = sp.places == 1
+            // nothing by this rule: not set to Buy / buying at that store is off here / shown over the cap / shown sold out
+            val (w1, s1) = world(buy = false); shown(w1, "in", 89.99); w1.runFor(5 * 60_000L)
+            val (w2, s2) = world(storeOn = false); shown(w2, "in", 89.99); w2.runFor(5 * 60_000L)
+            val (w3, s3) = world(); shown(w3, "in", 150.0); w3.runFor(5 * 60_000L)
+            val (w4, s4) = world(); shown(w4, "out", null); w4.runFor(5 * 60_000L)
+            val notThese = listOf(w1, w2, w3, w4).all { it.amz.storeOpens.isEmpty() } && listOf(s1, s2, s3, s4).all { it.places == 0 }
+            // the store says sold out when this device looks: ONE look for that reading - it is not opened again and again
+            val (w5, s5) = world(stock = false); shown(w5, "in", 89.99); w5.runFor(10 * 60_000L)
+            val once = w5.amz.storeOpens.size == 1 && s5.places == 0 && w5.row(A, "walmart").st == "out"
+            // a NEW reading that shows it in stock again is a new reason
+            s5.items.values.forEach { it.stock = true }; w5.clock.t += 61_000L; shown(w5, "in", 89.99); w5.runFor(45_000L)
+            val again = w5.amz.storeOpens.size > 1 && s5.places == 1 && w5.p(A).purchased
+            // set to Buy AFTER it was shown in stock (the re-arm of 2026-12-03): the look comes when Buy is set
+            val (w6, s6) = world(buy = false); shown(w6, "in", 89.99); w6.runFor(3 * 60_000L)
+            val waited = w6.amz.storeOpens.isEmpty()
+            w6.store.update(w6.p(A).id) { it.copy(buy = true) }; w6.runFor(45_000L)
+            val rearmed = waited && s6.places == 1
+            println("    274: bought=$bought withPc=$withPc notThese=$notThese once=$once (${w5.amz.storeOpens.size}) again=$again rearmed=$rearmed")
+            bought && withPc && notThese && once && again && rearmed
+        }
+        t("275_at_a_first_link_both_lists_are_joined_the_lower_cap_and_buy_only_where_both_had_it") {
+            val w = World()
+            fun add(a: String, cap: Double, buy: Boolean, watch: Boolean = true) = w.store.add(Product(id = "id$a", asin = a, name = "Product $a", cap = cap, buy = buy, watch = watch, kind = "box"))
+            add("B0TEST0001", 455.0, true); add("B0TEST0002", 350.0, false); add("B0TEST0003", 90.0, true); add("B0TEST0004", 0.0, false, watch = false); add("B0TEST0005", 100.0, false)
+            val posts = ArrayList<String>(); val inbox = ArrayList<String>()
+            val code = LinkCrypto.make(); val (_, sec) = LinkCrypto.parse(code)!!
+            val net = object : LinkNet {
+                override fun post(url: String, body: String, asFile: Boolean): Int { posts.add(body); return 200 }
+                override fun get(url: String): String = inbox.joinToString("\n")
+            }
+            val l = Link(w.store, net) { w.clock.t }
+            l.connect(code)
+            fun item(a: String, c: Double, b: Boolean, wt: Boolean, t: Double, nc: Boolean = false) =
+                linkedMapOf<String, Any?>("a" to a, "n" to "Product $a", "c" to c, "b" to b, "w" to wt, "k" to "box", "t" to t, "g" to false, "ba" to 0.0).also { if (nc) it["nc"] = true }
+            fun desk(items: List<Map<String, Any?>>, t: Double) {
+                val o = mapOf("v" to 1, "d" to "d-x", "r" to "desktop", "at" to t, "amz" to true, "items" to items)
+                inbox.add(MiniJson.write(mapOf("event" to "message", "id" to "m${inbox.size + 1}", "time" to t, "message" to LinkCrypto.seal(sec, MiniJson.write(o)))))
+            }
+            val t0 = w.clock.t / 1000.0 - 5000
+            desk(listOf(item("B0TEST0001", 485.0, true, true, t0),          // the PC's cap is higher: the phone's lower one stays
+                item("B0TEST0002", 300.0, true, false, t0),                 // the PC's cap is lower, Buy only there, Watch only here
+                item("B0TEST0005", 100.0, false, true, t0),                 // the same on both
+                item("B0TEST0006", 80.0, true, true, t0),                   // only on the PC
+                item("B0TEST0007", 0.0, false, false, t0, nc = true)), t0)  // only on the PC, without a price cap
+            l.cycle()
+            val p1 = w.p("B0TEST0001"); val p2 = w.p("B0TEST0002")
+            val lower = p1.cap == 455.0 && p2.cap == 300.0
+            val buyBoth = p1.buy && !p2.buy
+            val watchEither = p2.watch
+            val kept = w.p("B0TEST0003").let { it.cap == 90.0 && it.buy } && w.p("B0TEST0004").cap == 0.0 && w.p("B0TEST0005").let { it.cap == 100.0 && !it.buy }
+            val added = w.p("B0TEST0006").let { it.cap == 80.0 && it.buy } && w.store.products().firstOrNull { it.asin == "B0TEST0007" }?.let { it.cap == 0.0 && !it.watch && !it.buy } == true
+            val told = w.store.log().count { it.contains("Linked with your PC") } == 2 &&
+                w.store.log().any { it.contains("Product B0TEST0001") && it.contains("the lower of the two") && it.contains("\$455.00") && it.contains("your PC had \$485.00") } &&
+                w.store.log().any { it.contains("Product B0TEST0002") && it.contains("Buy was switched off: it was on only on your PC") }
+            // what this phone sends: every product of its list (the one without a cap too, marked), the joined values as its own NEW change, and "a fresh link"
+            val sent = MiniJson.obj(LinkCrypto.unseal(sec, posts.last())!!)!!
+            val its = sent["items"].asList().mapNotNull { it.asMap() }.associateBy { it["a"].asStr() }
+            val now = w.clock.t / 1000.0
+            val posted = sent["fl"] == true && its.keys.containsAll(listOf("B0TEST0001", "B0TEST0002", "B0TEST0003", "B0TEST0004", "B0TEST0005")) &&
+                its["B0TEST0004"]!!.let { it["nc"] == true && it["c"].asDouble() == 0.0 && it["b"] == false && it["w"] == false } && its["B0TEST0003"]!!["nc"] == null &&
+                its["B0TEST0001"]!!.let { it["c"].asDouble() == 455.0 && Math.abs((it["t"].asDouble() ?: 0.0) - now) < 5 } &&
+                its["B0TEST0002"]!!.let { it["c"].asDouble() == 300.0 && it["b"] == false && it["w"] == true && Math.abs((it["t"].asDouble() ?: 0.0) - now) < 5 } &&
+                its["B0TEST0003"]!!["t"].asDouble() == 1.0
+            // afterwards the usual rule: the newest change wins (a cap RAISED on the PC is taken; nothing is "joined" a second time)
+            w.clock.t += 120_000; val t1 = w.clock.t / 1000.0
+            desk(listOf(item("B0TEST0001", 470.0, true, true, t1)), t1); l.cycle()
+            val later = w.p("B0TEST0001").cap == 470.0 && w.store.log().count { it.contains("Linked with your PC") } == 2
+            // a product the PC has WITHOUT a cap never takes this phone's cap away
+            w.clock.t += 120_000; val t2 = w.clock.t / 1000.0
+            desk(listOf(item("B0TEST0003", 0.0, false, false, t2, nc = true)), t2); l.cycle()
+            val capKept = w.p("B0TEST0003").let { it.cap == 90.0 && it.buy && it.watch }
+            println("    275: lower=$lower buyBoth=$buyBoth watchEither=$watchEither kept=$kept added=$added told=$told posted=$posted (${its["B0TEST0004"]}) later=$later capKept=$capKept")
+            lower && buyBoth && watchEither && kept && added && told && posted && later && capKept
         }
         t("272_the_round_through_the_stores_keeps_to_a_data_budget_measured_on_the_pages_themselves") {
             // 1.1.11: a store page every 30 s while charging was a guess about what such a page costs ("1 to 3 MB") - 120 to 360 MB an

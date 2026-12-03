@@ -44,6 +44,12 @@ class AmazonWeb(private val appCtx: Context) : Page {
     /** 1.1.11: the desktop's page part for the other stores (store_content.js / bb_content.js), wrapped the way the desktop wraps
      *  it for its other buying browsers (multibuy.py _part_source) - made once per part. */
     private val storeScripts = ConcurrentHashMap<String, String>()
+    /** 1.1.12 (the owner's phone, 2026-12-03: every look at another store answered "unknown question" - the words of the AMAZON part.
+     *  A new page had been asked for, the browser said "it is there" for the end of the page BEFORE it, and the question went to that
+     *  old page, an Amazon one). The page that is open when a new one is asked for is marked as old; a question is never put to a
+     *  page that carries the mark - it waits for the new one. A new page never has the mark. */
+    private val oldMark = "__rk_${token}_old"
+    private fun markOld() { try { web.evaluateJavascript("try{window['$oldMark']=1}catch(e){}", null) } catch (e: Exception) { } }
     private fun scriptFor(u: Uri): String? {
         if (amazon(u)) return script
         val st = Stores.ofUrl(u.toString()) ?: return null
@@ -183,7 +189,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         if (!available) return false
         wake()
         val l = CountDownLatch(1)
-        onMain { web.stopLoading(); nav++; loadDone = l; web.loadUrl(url) }
+        onMain { web.stopLoading(); markOld(); nav++; loadDone = l; web.loadUrl(url) }
         val ok = l.await(timeoutMs, TimeUnit.MILLISECONDS)
         if (!ok) onMain { web.stopLoading() }
         Thread.sleep(250)                              // (the page's own scripts start; the part answers right after)
@@ -195,7 +201,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         if (!available) return false
         wake()
         val c = CountDownLatch(1); val l = CountDownLatch(1)
-        onMain { web.stopLoading(); nav++; commitDone = c; loadDone = l; web.loadUrl(url) }
+        onMain { web.stopLoading(); markOld(); nav++; commitDone = c; loadDone = l; web.loadUrl(url) }
         val ok = c.await(timeoutMs, TimeUnit.MILLISECONDS)
         if (!ok) onMain { web.stopLoading() }
         return ok
@@ -211,7 +217,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
             val ref = AtomicReference<Map<String, Any?>?>(null); val l = CountDownLatch(1)
             pending[id] = ref; latches[id] = l
             val js = "(function(){var P=window.RkHost,f=window['__rk_$token'];if(!P)return 'nohost';" +
-                "if(!f){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
+                "if(!f||window['$oldMark']){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
                 "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
             onMain { web.evaluateJavascript(js, null) }
             val left = until - System.currentTimeMillis()
@@ -221,7 +227,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
             if (v != null && v !== NONE) return v
             if (v === NONE && !injectedAgain && (lastFinished.isNotEmpty() || committedNav == nav)) {      // the page is there but has no part: put it in again
                 injectedAgain = true
-                onMain { scriptFor(Uri.parse(web.url ?: ""))?.let { web.evaluateJavascript(it, null) } }
+                onMain { scriptFor(Uri.parse(web.url ?: ""))?.let { web.evaluateJavascript("if(!window['$oldMark']){" + it + "}", null) } }
             }
             Thread.sleep(150)
         }
@@ -238,7 +244,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         var tries = 0
         while (System.currentTimeMillis() < until && tries < 8) {
             val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
-            onMain { try { web.evaluateJavascript("(typeof window['__rk_$token']==='function')?'yes':'no'") { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            onMain { try { web.evaluateJavascript("(typeof window['__rk_$token']==='function'&&!window['$oldMark'])?'yes':'no'") { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
             l.await(3, TimeUnit.SECONDS)
             if (ref.get()?.contains("yes") == true) break
             onMain { scriptFor(Uri.parse(web.url ?: ""))?.let { web.evaluateJavascript(it, null) } }
@@ -248,7 +254,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         val ref = AtomicReference<Map<String, Any?>?>(null); val l = CountDownLatch(1)
         pending[id] = ref; latches[id] = l
         val js = "(function(){var P=window.RkHost,f=window['__rk_$token'];if(!P)return 'nohost';" +
-            "if(!f){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
+            "if(!f||window['$oldMark']){P.postMessage(JSON.stringify({id:'$id',none:1}));return 'none'}" +
             "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
         onMain { web.evaluateJavascript(js, null) }
         l.await((until - System.currentTimeMillis()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
@@ -287,6 +293,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
             val l = CountDownLatch(1)
             onMain {
                 try { web.stopLoading() } catch (e: Exception) { }
+                markOld()
                 nav++; baseNav = nav; loadDone = l; commitDone = CountDownLatch(1)
                 web.loadUrl(BASE_URL)
             }

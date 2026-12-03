@@ -15,16 +15,17 @@ object Buys {
         linkedMapOf<String, Any?>("t" to t, "s" to (m["s"].asStr() ?: "").take(20), "n" to (m["n"].asStr() ?: "").take(160),
             "p" to m["p"].asDouble()?.takeIf { it > 0 && it < 100000 }, "by" to (m["by"].asStr() ?: "").take(60),
             "a" to (m["a"].asStr() ?: "").take(30))
+            .also { o -> (m["cf"] as? Boolean)?.let { o["cf"] = it } }      // 1.1.12: confirmed by the store (its order number, or found in the orders)
     }.take(max)
 
     /** What this device sends: its own purchases (newest first). */
     fun post(own: List<Purchase>): List<Map<String, Any?>> = own.sortedByDescending { it.at }.take(MAX_SENT).map {
-        linkedMapOf("t" to it.at / 1000.0, "s" to it.store.ifBlank { "Amazon" }.take(20), "n" to it.name.take(160), "p" to it.price, "by" to "the app", "a" to it.asin)
+        linkedMapOf("t" to it.at / 1000.0, "s" to it.store.ifBlank { "Amazon" }.take(20), "n" to it.name.take(160), "p" to it.price, "by" to "the app", "a" to it.asin, "cf" to it.verified)
     }
 
     fun fromLink(list: List<Map<String, Any?>>, device: String): List<Buy> = list.map { m ->
         Buy(((m["t"].asDouble() ?: 0.0) * 1000).toLong(), (m["s"].asStr() ?: "").ifBlank { "Amazon" }, m["n"].asStr() ?: "", m["p"].asDouble(),
-            (m["by"].asStr() ?: "").ifBlank { "the buying browser" }, device, m["a"].asStr() ?: "", false)
+            (m["by"].asStr() ?: "").ifBlank { "the buying browser" }, device, m["a"].asStr() ?: "", false, verified = m["cf"] as? Boolean)
     }
 
     fun mine(own: List<Purchase>, myName: String): List<Buy> = own.map {
@@ -34,7 +35,10 @@ object Buys {
     /** 1.1.11: the small mark under one of this device's own purchases - (words, good). Amazon: what the look into your Amazon
      *  orders found. Another store: what that store's own page said (its orders are not looked up). null = nothing to say. */
     fun mark(b: Buy): Pair<String, Boolean>? {
-        if (!b.mine || b.verified == null) return null
+        if (b.verified == null) return null
+        // 1.1.12 (owner, 2026-12-03: the PC "says purchased but I have no way of confirming this"): a purchase made by a linked device
+        // says whether the store confirmed it (the PC, v167 and newer, sends that)
+        if (!b.mine) return if (b.verified) "Confirmed by ${b.store}" to true else "Not confirmed by ${b.store} yet - check your orders there" to false
         val amazon = b.store.equals("Amazon", true)
         return when {
             b.verified && amazon -> "In your Amazon orders" to true

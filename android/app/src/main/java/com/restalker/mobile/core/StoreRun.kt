@@ -245,10 +245,13 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                val price: Double?, val text: String, val title: String = "")
 
     fun look(url: String, cap: Double, identity: (title: String, sku: String?) -> String): Look {
-        // (short waits: Amazon comes first - a store page that is not there in time is read at this link's next turn)
-        if (!page.open(url, 12_000)) return Look("unread", null, "the page did not open")
+        // 1.1.12 (the owner's phone, 2026-12-03: Best Buy "not read" on 14 of 19 looks and Target on 10 of 17 - "the page did not
+        // answer in time" - while Walmart and GameStop were read; a phone with the screen off and the battery saver on needs 10-20 s
+        // for a page, and each page that is given up costs its 1-2 MB for nothing): the page gets up to 20 s to exist and the part up
+        // to 14 s for the product to be drawn. Neither is a fixed wait - each ends the moment the page has what is asked for.
+        if (!page.open(url, 20_000)) return Look("unread", null, "the page did not open")
         // (no "ship": choosing Shipping is a press - a look only reads)
-        val info = ask(mapOf("bb" to "pdp", "want" to mapOf("sku" to Stores.sku(s, url), "tokens" to emptyList<String>(), "forbid" to emptyList<String>()), "wait" to 6_000, "settle" to 2_500), 12)
+        val info = ask(mapOf("bb" to "pdp", "want" to mapOf("sku" to Stores.sku(s, url), "tokens" to emptyList<String>(), "forbid" to emptyList<String>()), "wait" to 14_000, "settle" to 2_500), 20)
         info["check"].asStr()?.takeIf { it.isNotBlank() }?.let { return Look(kindOf(it), null, it) }
         if (info["ok"] != true) return Look("unread", null, "product page: " + (info["error"].asStr() ?: "unreadable"))
         val title = (info["title"].asStr() ?: "").trim()

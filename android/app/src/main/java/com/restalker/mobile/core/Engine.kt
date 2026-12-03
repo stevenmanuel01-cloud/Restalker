@@ -695,6 +695,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private val storeTold = HashMap<String, Long>()               // "<id>|<store>" -> the restock (its start) you were told about
     private val storeFail = HashMap<String, Pair<Int, Long>>()    // "<id>|<store>" -> (checkouts that failed in a row, none before)
     private val storeOver = HashMap<String, Long>()               // "<id>|<store>" -> a checkout found it over the cap: held until
+    private val knownInTried = HashMap<String, Long>()            // 1.1.12: "<id>|<store>" -> the reading (its time) that was already acted on
     private val storeAgain = HashMap<String, Long>()              // "<id>|<store>" -> a checkout there failed: looked at again at this time (not at its usual turn)
     private val storeStats = java.util.concurrent.ConcurrentHashMap<String, IntArray>()   // store -> looks, in stock, over the cap, sold out, not read, wrong page, checks, checkouts, bought
     private val storeLast = java.util.concurrent.ConcurrentHashMap<String, String>()      // store -> the last look, in words
@@ -718,7 +719,26 @@ class Engine(private val store: Store, private val page: Page, private val alert
     /** The other stores' turn: the link whose last reading is the oldest, when one is due. -> true when a page was looked at. */
     private fun storeTurn(watched: List<Product>, net: String?, bat: Pair<Int?, Boolean>, batMs: Long, slack: Boolean): Boolean {
         val st = s()
-        if (!st.storesWatch || !(net == "wifi" || st.storesOnData)) return false
+        if (!st.storesWatch) return false
+        // 1.1.12 (owner, 2026-12-03: the PC was stopped, a product set to Buy stood "in stock at Walmart" on this phone - and the phone
+        // did not go there: "it should not have to wait several minutes before trying to checkout"). A product this device may BUY at
+        // a store, that the newest reading here shows IN STOCK there at or under the cap - whoever read it (your PC, another
+        // Restalker, this phone earlier) and whenever you set it to Buy - is looked at there NOW: no turn, no gap between store
+        // pages, the PC watching or not, on mobile data too. Once per reading: the look itself makes the next reading.
+        if (st.buying && net != null) for (p in watched) {
+            if (!p.buy || p.cap <= 0 || p.purchased || p.attempted) continue
+            for (l in Stores.links(p)) {
+                val k = "${p.id}|${l.store.key}"
+                if (l.st != "in" || l.store.key !in st.storeBuy || now() < (storeRest[l.store.key] ?: 0L)) continue
+                if (l.price != null && l.price > p.cap + 0.001) continue
+                if (l.at <= (knownInTried[k] ?: 0L) || now() - (storeLookAt[k] ?: 0L) < STORE_KNOWN_GAP_MS) continue
+                knownInTried[k] = l.at
+                detail("${p.label}: shown in stock at ${l.store.name} and set to Buy - looking there now.")
+                storeLook(p, l, "it was shown in stock")
+                return true
+            }
+        }
+        if (!(net == "wifi" || st.storesOnData)) return false
         if (try { pcWatches() } catch (e: Exception) { false }) return false          // (your PC reads them, far more often)
         // a checkout there just failed while the product was in stock: its page is looked at again as soon as the short wait after
         // the failure is over - a restock does not wait for the link's usual turn (10 minutes) or for the gap between store pages
@@ -761,6 +781,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         busyWith = "looking at ${p0.label} at $name"
         val t0 = now()
         storeLookAt[k] = t0; storeAny = t0
+        knownInTried[k] = maxOf(knownInTried[k] ?: 0L, link.at)        // (1.1.12: this reading is being acted on now, whoever asked for the look)
         var look: StoreRun.Look
         val bytes0 = meter.of("store looks")
         try {
@@ -801,6 +822,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val st = when (look.state) { "in" -> "in"; "over" -> "over"; "wrong" -> ""; else -> "out" }
         stat(key, when (look.state) { "in" -> 1; "over" -> 2; "wrong" -> 5; else -> 3 })
         store.update(p0.id) { Stores.seen(it, key, st, look.price, now()) }
+        knownInTried[k] = now()                                        // (what this look read is the newest reading: not a reason for another look)
         val p = store.product(p0.id) ?: run { busyWith = "idle"; return }
         if (look.state == "wrong") { storeIn.remove(k); detail("${p.label} at $name: ${look.text} - not counted."); busyWith = "idle"; return }
         if (look.state != "in") {
@@ -1472,6 +1494,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val STORE_GAP_BATTERY_MS = 120_000L
         const val STORE_EVERY_MS = 10 * 60_000L
         const val STORE_HINT_GAP_MS = 20_000L
+        /** 1.1.12: a product shown in stock at a store, set to Buy: its page is looked at for that at most this often. */
+        const val STORE_KNOWN_GAP_MS = 60_000L
         const val STORE_REST_MS = 30 * 60_000L      // a store showed a human / security check: none of its pages for this long (doubling to 2 h)
         const val STORE_REST_MAX_MS = 2 * 3_600_000L
         const val STORE_OVER_MS = 2 * 3_600_000L    // a checkout there found the price over the cap: not started again for this long

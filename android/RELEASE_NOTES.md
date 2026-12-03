@@ -1,3 +1,28 @@
+# Restalker Mobile 1.1.12 (2026-12-03)
+- Other stores, put right. After the app's browser had been opened at a store, every look at any other store failed ("unknown
+  question"): the question had gone to the page that was open BEFORE the store's page. A question is now never put to the page
+  before - it waits for the page that was asked for. Store pages also get more time to arrive on a phone whose screen is off or
+  that saves battery (up to 20 seconds for the page, 14 for the product on it; no fixed wait - each ends the moment the page has
+  what is asked for): Best Buy had gone unread on 14 of 19 looks and Target on 10 of 17.
+- A product set to Buy that is shown in stock at a store is looked at there AT ONCE - whoever read it (your PC, another
+  Restalker, this device earlier) and whenever you set it to Buy. No turn, no gap between store pages, while your PC watches or
+  not, on mobile data too; once per reading. Your PC (v167 and newer) also signals a restock at Target, Walmart, Best Buy and
+  GameStop straight to this device, the way it already did for Amazon. This device still buys only what IT sees in stock at or
+  under your cap, at a store you switched on.
+- Why it is not bought at a store: on a product's page, under each other store's price, a warning says so for a product set to
+  Buy - buying at that store is switched off on this device, the device does not look at the other stores, or the store needs
+  your sign-in. One tap leads to Settings, Other stores.
+- Linking with a PC joins both lists. Nothing of either list is lost. A product both have gets the LOWER of the two price caps,
+  Watch stays on if it was on at either, and Buy stays on only if it was on at both - each change is written to Activity as
+  something for you to look at. Products without a price cap are shared too (they wait for a cap on the other side). Until now
+  the PC's values simply replaced the phone's.
+- Bought, by a linked device: each purchase of your PC or another phone says whether the store confirmed it.
+- Reports: a report the message service does not take (it has one daily allowance for all devices at home) now goes through
+  Restalker's own relay. "Send diagnostics yourself" is in Settings, Help and about, next to "Send a report now".
+- Settings: "Words used" is now "Glossary" and is folded until you open it. "Trackers on this phone" lists only the apps that
+  really sent a restock alert, each with one switch.
+- Wording: the limit of 3 purchases reads "limit: 1 of 3 used", apart from the count of a Buy 2 / Buy 3.
+
 # Restalker Mobile 1.1.11 (2026-11-30)
 - The other stores are on the phone: Target, Walmart, Best Buy and GameStop. Amazon still comes first. For every watched product
   that has a link to one of them (from the central list, or from your own PC), this device now looks at that store's page itself,

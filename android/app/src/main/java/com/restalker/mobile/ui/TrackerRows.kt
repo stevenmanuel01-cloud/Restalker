@@ -27,12 +27,8 @@ fun TrackerRows() {
     val allowed = remember(tick) { Trackers.allowed(ctx) }
     val apps = remember(tick) { Trackers.apps() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("trackers")) {
-        Text("Do you get restock alerts from another app - TrackaLacker, a Discord server, a channel? Restalker hears them: when any app " +
-            "on this phone alerts for a product you watch, this phone looks at that product at once (and buys it if it is in stock at " +
-            "or under your cap). Every app is heard from the start - switch off below any you do not want read.", fontSize = 13.sp, color = Look.Muted, lineHeight = 18.sp)
-        Text("A notification is only checked for one thing: is it a restock alert about a product you watch? Its words are never kept " +
-            "or sent anywhere. If you share with the Restalker crowd, only the product, the tracker's name and the price are passed " +
-            "on, so every Restalker watching that product can look too.", fontSize = 13.sp, color = Look.Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("When another app on this phone (TrackaLacker, a Discord server ...) alerts for a product you watch, this phone looks at " +
+            "that product at once. Nothing of the alert is kept. Each app that sent a restock alert gets a switch here.", fontSize = 13.sp, color = Look.Muted, lineHeight = 18.sp)
     }
     if (!allowed) {
         Row(Modifier.fillMaxWidth().clickable { try { ctx.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { } }
@@ -44,7 +40,7 @@ fun TrackerRows() {
             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
         }
     } else {
-        if (apps.isEmpty()) Text("Allowed - every app's restock alerts are heard. Each app appears here when it shows a notification, with a switch to turn it off.",
+        if (apps.isEmpty()) Text("On - every app's restock alerts are heard. No app has sent one yet.",
             fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("trackers-none"))
         apps.forEach { (pkg, label, on) ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -52,7 +48,7 @@ fun TrackerRows() {
                 Switch(on, { v -> Trackers.choose(pkg, label, v) }, Modifier.testTag("tracker-$pkg"), colors = Look.sw())
             }
         }
-        Text("Restock alerts heard: ${Trackers.heardN}, about a product you watch: ${Trackers.matchedN}" + (if (Trackers.last.isNotEmpty()) " (last: ${Trackers.last})" else ""),
+        if (Trackers.last.isNotEmpty()) Text("Last alert about a product you watch: ${Trackers.last}",
             fontSize = 12.sp, color = Look.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("trackers-count"))
     }
 }

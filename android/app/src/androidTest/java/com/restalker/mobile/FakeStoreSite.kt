@@ -13,6 +13,7 @@ class FakeStoreSite {
     @Volatile var price = 89.99
     @Volatile var stock = true
     @Volatile var check = false                        // a human / security check on every page
+    @Volatile var slowMs = 0L                          // 1.1.12: the product page takes this long to arrive (a throttled phone, a slow store)
     @Volatile var taxRate = 0.08
     @Volatile var shipping = 0.0
     @Volatile var places = 0
@@ -36,8 +37,9 @@ class FakeStoreSite {
         val p = u.path ?: "/"
         if (check && !p.startsWith("/__")) return "text/html" to t("check.html")
         when {
-            p == path -> return "text/html" to fill(t("pdp.html"), mapOf("TITLE" to title, "PRICE" to money(price), "COUNT" to cart.size.toString(),
-                "BUTTON" to (if (stock) "Add to cart" else "Sold out"), "DISABLED" to (if (stock) "" else "disabled"), "FULFILLMENT" to "Shipping: Free - get it by Friday"))
+            p == path -> { if (slowMs > 0) try { Thread.sleep(slowMs) } catch (e: InterruptedException) { }
+                return "text/html" to fill(t("pdp.html"), mapOf("TITLE" to title, "PRICE" to money(price), "COUNT" to cart.size.toString(),
+                "BUTTON" to (if (stock) "Add to cart" else "Sold out"), "DISABLED" to (if (stock) "" else "disabled"), "FULFILLMENT" to "Shipping: Free - get it by Friday")) }
             p == "/__add" -> { val l = cart.firstOrNull { it.sku == sku }; if (l != null) l.qty++ else cart.add(Line(sku, 1, price, title, path)); return "text/plain" to "ok" }
             p == "/__remove" -> { cart.removeAll { it.sku == u.getQueryParameter("sku") }; return "text/plain" to "ok" }
             p == "/__qty1" -> { cart.forEach { if (it.sku == u.getQueryParameter("sku")) it.qty = 1 }; return "text/plain" to "ok" }

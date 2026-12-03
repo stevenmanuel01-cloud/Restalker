@@ -243,7 +243,8 @@ class MainActivity : ComponentActivity() {
             }
         }) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                if (open != null) ProductRefresh(open, r) { ProductScreen(open, r, onBack = { openId = null }, onEdit = { editing = it }) }
+                if (open != null) ProductRefresh(open, r) { ProductScreen(open, r, onBack = { openId = null }, onEdit = { editing = it },
+                    onStores = { openId = null; openSecs.clear(); openSecs.add("stores"); goTab(3) }) }
                 else androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize().testTag("pager")) { page ->
                     // 2.3 (owner: "swipe down and refresh the page ... This should not be a way to refresh all products at once"): pulling
                     // down reads the PC link and looks for an update - products are looked at with "Check all now" (Watch) instead
@@ -1222,7 +1223,7 @@ class MainActivity : ComponentActivity() {
     // =================================================================== one product
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    fun ProductScreen(p: Product, r: Int, onBack: () -> Unit, onEdit: (Product) -> Unit) {
+    fun ProductScreen(p: Product, r: Int, onBack: () -> Unit, onEdit: (Product) -> Unit, onStores: () -> Unit = {}) {
         val store = RkApp.store()
         var confirmRemove by remember(p.id) { mutableStateOf(false) }
         val deskBuys = remember(r) { DeskLink.standsBy() }
@@ -1339,7 +1340,7 @@ class MainActivity : ComponentActivity() {
                     val limitHit = !com.restalker.mobile.core.Limit.mayBuy(boughtN, isMaster)
                     SwitchRow("Buy when in stock", if (limitHit) com.restalker.mobile.core.Limit.WORDS
                         else if (deskBuys && p.buy) "The linked desktop buys it; this phone takes over if the desktop stops" else "One order, at or under your cap" +
-                        (if (!isMaster && boughtN > 0) " · bought $boughtN of ${com.restalker.mobile.core.Limit.MAX}" else ""),
+                        (if (!isMaster && boughtN > 0) " · limit: $boughtN of ${com.restalker.mobile.core.Limit.MAX} used" else ""),     // (1.1.12: worded apart from "Buy 2 / 3", this order's count)
                         p.buy && !limitHit, "buy-${p.asin}") { v ->
                         if (v && limitHit) { store.log("${p.label}: ${com.restalker.mobile.core.Limit.WORDS}"); bump(); return@SwitchRow }
                         if (v && p.cap <= 0) { onEdit(p); return@SwitchRow }            // (2.2: a product without a cap gets one first)
@@ -1455,6 +1456,23 @@ class MainActivity : ComponentActivity() {
                             // favorites, wishlists, etc)")
                             if (u != null && paid(u)) Text("paid link", fontSize = 11.sp, color = Look.Muted, modifier = Modifier.padding(end = 2.dp).testTag("paid-$name"))
                             if (u != null) TextButton(onClick = { openStorePage(u) }, modifier = Modifier.testTag("open-$name")) { Text("Open") }
+                        }
+                        // 1.1.12 (owner, 2026-12-03: buying at Walmart was not switched on, the product stood in stock there and nothing
+                        // said why it was not bought: "these should show the little warning icon ... where it shows the other store
+                        // prices when they aren't signed in to buy"): a product set to Buy says, store by store, why this device will
+                        // not buy it there - and one tap leads to the place where that is put right
+                        val sk = remember(u) { com.restalker.mobile.core.Stores.ofUrl(u)?.key }
+                        if (p.buy && sk != null) {
+                            val stt = remember(r) { RkApp.store().settings() }
+                            val held = remember(r) { try { WatchService.instance?.engine?.storeNote(sk) } catch (e: Exception) { null } }
+                            val why = if (!stt.storesWatch) "This device does not look at the other stores, so it will not buy at $name. Tap to switch that on."
+                                else if (sk !in stt.storeBuy) "Not bought at $name: buying there is switched off on this device. Tap to switch it on and sign in."
+                                else if (held != null) "$name needs you: sign in there (or pass its check) before anything can be bought. Tap to open it."
+                                else null
+                            if (why != null) Row(Modifier.fillMaxWidth().clickable { onStores() }.padding(top = 2.dp, bottom = 4.dp).testTag("store-warn-$sk"), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = Look.AmberText, modifier = Modifier.size(16.dp).padding(end = 4.dp))
+                                Text(why, fontSize = 12.sp, lineHeight = 16.sp, color = Look.AmberText)
+                            }
                         }
                     }
                 }
@@ -1931,10 +1949,6 @@ class MainActivity : ComponentActivity() {
                         if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { openBrowser(null) }, modifier = Modifier.testTag("browser")) { Text("Show browser") }
-                            TextButton(onClick = {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                                    .putExtra(Intent.EXTRA_SUBJECT, "Restalker Mobile diagnostics").putExtra(Intent.EXTRA_TEXT, Diag.text(this@MainActivity)), "Send diagnostics"))
-                            }, modifier = Modifier.testTag("diag")) { Text("Send diagnostics") }
                         }
                         WatchService.instance?.dataText()?.takeIf { it.isNotEmpty() }?.let { Text(it, color = Look.Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
                     }
@@ -2061,8 +2075,28 @@ class MainActivity : ComponentActivity() {
                         Text("Send a report now", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
                     }
-                    SubHead("Words used")
-                    Glossary()
+                    // 1.1.12 (owner, 2026-12-03: "the 'words used' should be labeled as 'glossary' and should have a banner that can minimize it")
+                    Column(Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = Look.Line)
+                        Row(Modifier.fillMaxWidth().clickable { glossaryOpen.value = !glossaryOpen.value }.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 24.dp).testTag("glossary-head"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Glossary", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Look.Navy, modifier = Modifier.weight(1f))
+                            Text(if (glossaryOpen.value) "hide" else "show", fontSize = 13.sp, color = Look.Muted)
+                        }
+                    }
+                    if (glossaryOpen.value) Glossary()
+                    // 1.1.12 (owner, 2026-12-03: "I do not appear to have an option to download the diagnostics manually anymore" - it stood
+                    // at the bottom of another part): Send diagnostics is here, with the report
+                    Row(Modifier.fillMaxWidth().clickable {
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_SUBJECT, "Restalker Mobile diagnostics").putExtra(Intent.EXTRA_TEXT, Diag.text(this@MainActivity)), "Send diagnostics"))
+                        }.padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("diag"), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Send diagnostics yourself", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("The same file as a report, handed to an app you choose (mail, Drive, a chat) - for when a report cannot be sent", fontSize = 13.sp, color = Look.Muted)
+                        }
+                        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
+                    }
                     // 1.1.1 (owner: "i want to be able to save and reload all my data when i download the new app from the play store")
                     // 1.1.8 (owner: "trackers on the phone")
                     SubHead("Trackers on this phone")
@@ -2165,6 +2199,7 @@ class MainActivity : ComponentActivity() {
     /** 2.12: the Settings part that is open (all start folded: one line each - its name and where it stands). 2.15 (owner: "only one
      *  selection should be made at a time (if i select "notifications" then previously opened selections will automatically minimize)"). */
     private val openSecs = mutableStateListOf<String>()
+    private val glossaryOpen = mutableStateOf(false)        // 1.1.12: the Glossary (Help and about) is folded until you open it
 
     // ------------------------------------------------------------------------------------------------------------ 2.15: red marks
     /** Everything that needs you now (2.15, owner: "anything that requires user input should be flagged with a small red triangle"). */

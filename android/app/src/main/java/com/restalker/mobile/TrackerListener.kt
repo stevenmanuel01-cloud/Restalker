@@ -81,11 +81,14 @@ object Trackers {
 
     /** One notification of another app. -> the watched products it was about (for the tests). */
     fun heard(ctx: Context, pkg: String, label: String, text: String, now: Long = System.currentTimeMillis()): List<String> {
-        val isNew = synchronized(lock) { val n = pkg !in seenApps; if (seenApps.size < 80) seenApps[pkg] = label.take(60); n }
-        if (isNew) try { RkApp.changed() } catch (e: Exception) { }
         if (pkg in offApps()) return emptyList()                       // (switched off by you: its words are not looked at)
         val named = pkg in chosenApps()
         if (!named && !TrackerMatch.looksLikeAlert(text)) return emptyList()   // (not a tracker you named: only what reads like a restock alert)
+        // 1.1.12 (owner, 2026-12-03: the trackers part of Settings "has a ton of information that can be toggled, but a majority of it
+        // does not make sense to the user"): only an app that has sent something that READS like a restock alert is listed with a
+        // switch - until 1.1.11 every app that showed any notification was (mail, messages, the phone itself ...)
+        val isNew = synchronized(lock) { val n = pkg !in seenApps; if (seenApps.size < 80) seenApps[pkg] = label.take(60); n }
+        if (isNew) try { RkApp.changed() } catch (e: Exception) { }
         heardN++
         val store = RkApp.store()
         val hits = TrackerMatch.match(text, store.products().filter { it.watch || it.buy })

@@ -118,7 +118,12 @@ object Reporter {
         Thread {
             val ok = if (direct())
                 // 1.6: what you wrote comes first in the report (owner 2026-11-16: "App issues sent" - the report had the log but not the issues)
-                com.restalker.mobile.core.Report.send(store, "Restalker Mobile report", "REPORT: $why\n\n" + Diag.text(ctx), why, put = ::put)
+                (com.restalker.mobile.core.Report.send(store, "Restalker Mobile report", "REPORT: $why\n\n" + Diag.text(ctx), why, put = ::put) ||
+                    // 1.1.12 (the owner's phone, 2026-12-03: "Report could not be sent (no internet?)" twice - the free message service has
+                    // one daily allowance per internet address, shared by every device at home): a report the message service does not
+                    // take goes through Restalker's own relay, where the owner's side reads it (without the stores' order numbers)
+                    Relay.report("[owner] $why", note, com.restalker.mobile.core.Report.noOrders(Diag.text(ctx))).also { ok2 ->
+                        if (ok2) store.log("Report sent through the Restalker relay (the message service did not take it).") })
             else Relay.report(why, note, com.restalker.mobile.core.Report.noOrders(Diag.text(ctx))).also { ok -> store.log(if (ok) "Report sent to the Restalker team (looked at once a day)." else "! The report could not be sent (no internet?) - try again.", quiet = ok) }
             if (done != null) android.os.Handler(android.os.Looper.getMainLooper()).post { done(ok) }
         }.start()

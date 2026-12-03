@@ -108,6 +108,16 @@ object GoListener {
             }
             try { WatchService.instance?.engine?.send(Engine.Cmd.Go(a)) } catch (e: Exception) { }      // (the engine may not be made yet)
         }
+        // 1.1.12 (owner, 2026-12-03: "Phone should be checking out immediately when the PC gives it an in-stock signal" - at every store):
+        // the PC saw a product set to Buy in stock at Target / Walmart / Best Buy / GameStop (PC v167 and newer send this) - this phone
+        // looks at that store's page at once and buys only what IT sees there, at a store YOU switched on for buying
+        o["gs"].asMap()?.let { g ->
+            val a = g["a"].asStr() ?: return@let
+            if (!Regex("[A-Z0-9]{10}").matches(a) || o["r"].asStr() != "desktop") return@let
+            val st = com.restalker.mobile.core.Stores.ALL.firstOrNull { it.name.equals(g["s"].asStr(), true) } ?: com.restalker.mobile.core.Stores.ofUrl(g["u"].asStr()) ?: return@let
+            heard++
+            try { WatchService.instance?.engine?.send(Engine.Cmd.StoreSeen(a, st.key, g["pr"].asDouble(), "your PC")) } catch (e: Exception) { }
+        }
         // 1.0.6 (owner: "the app can handle notifications"): the PC's own message (a purchase, something that needs you) - shown here
         // as this app's notification, unless ntfy already shows it on this phone
         o["al"].asMap()?.let { al ->

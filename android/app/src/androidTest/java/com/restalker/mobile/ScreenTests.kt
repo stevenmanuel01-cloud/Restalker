@@ -944,7 +944,10 @@ class ScreenTests {
                 RkApp.store().log().any { it.contains("Buying at Target switched OFF on this device") })
         } finally { RkApp.store().setSettings { it.copy(storesWatch = st0.storesWatch, storesOnData = st0.storesOnData, storeBuy = st0.storeBuy) } }
         sec("about")
+        compose.onNodeWithTag("glossary-head").performScrollTo().performClick()        // (1.1.12: the Glossary is folded until you open it)
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("glossary").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("glossary").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("diag").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("report").performScrollTo().assertIsDisplayed()
         Thread.sleep(300); shot("t26_help")
         sec("community")

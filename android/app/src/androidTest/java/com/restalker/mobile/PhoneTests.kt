@@ -728,6 +728,19 @@ class PhoneTests {
         assertTrue(!p("B0TEST0002").purchased && !p("B0TEST0002").attempted)
     }
 
+    // 1.1.12 (the owner's phone, 2026-12-03: every look at another store came back "unknown question" - the answer of the Amazon part:
+    // the question had gone to the Amazon page that was open BEFORE the store's page). A store page that arrives slowly, right after
+    // Amazon pages were open: it is read as the store's page - never answered by the page before it.
+    @Test fun t24s_otherStore_aSlowPage_isNeverAnsweredByThePageBefore() {
+        val shop = withStore(storeOn = false) { it.slowMs = 4_000 }
+        start(false, true, atTarget(shop, buy = false))
+        val seen = waitFor(240_000) { Stores.links(p("B0TEST0002")).firstOrNull()?.st == "in" }
+        dumpLog("t24s")
+        assertTrue("the slow store page was read as in stock: ${p("B0TEST0002").others} - ${tail()}", seen)
+        assertTrue("no question was answered by the wrong page: ${tail()}", RkApp.store().log().none { it.contains("unknown question") })
+        assertEquals(89.99, Stores.links(p("B0TEST0002")).first().price ?: 0.0, 0.001)
+    }
+
     @Test fun t23_otherStore_aRobotCheckIsNeverAnswered_theStoreRests() {
         val shop = withStore(storeOn = true) { it.check = true }
         start(false, true, atTarget(shop, buy = true))

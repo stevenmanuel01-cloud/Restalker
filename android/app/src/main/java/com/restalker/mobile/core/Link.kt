@@ -100,7 +100,8 @@ interface LinkNet {
 data class LinkRec(val a: String, val n: String, val c: Double, val b: Boolean, val w: Boolean, val k: String, val t: Double, val g: Boolean,
                    val ba: Double, val here: Boolean = false, val pend: Double = 0.0, val q: Int = 1) {
     fun same(o: LinkRec?) = o != null && b == o.b && w == o.w && q == o.q && Math.abs(c - o.c) < 0.005
-    fun post(): Map<String, Any?> = linkedMapOf("a" to a, "n" to n, "c" to c, "b" to b, "w" to w, "k" to k, "t" to t, "g" to g, "ba" to ba, "q" to q)
+    fun post(): Map<String, Any?> = linkedMapOf<String, Any?>("a" to a, "n" to n, "c" to c, "b" to b, "w" to w, "k" to k, "t" to t, "g" to g, "ba" to ba, "q" to q)
+        .also { if (c <= 0 && !g) it["nc"] = true }        // 1.1.12: a product without a price cap says so
     fun toMap(): Map<String, Any?> = post() + mapOf("here" to here, "pend" to pend)
     companion object {
         fun fromMap(m: Map<String, Any?>): LinkRec? {
@@ -128,6 +129,8 @@ class Link(private val store: Store, private val net: LinkNet,
         const val INLINE_MAX = 3500
         const val TOMB_KEEP = 60 * 86400.0
         const val PEND_RETRY = 5 * 60.0
+        /** The time a product of this phone carries from the moment of linking until somebody changes it (the oldest there is). */
+        const val FIRST_T = 1.0
         const val PHONE_ALIVE = BEAT + 15 * 60.0  // 2.0: another phone / tablet counts as there while heard within this (it posts every hour)
         const val PRES_FRESH = 35 * 60.0          // 1.0.4: a device's beat on the relay (every 15 minutes) counts as "running now" this long
         // 1.0.6 (owner, 2026-11-20: "The ntfy messages arent really needed anymore since the app can handle notifications"): the link
@@ -333,8 +336,9 @@ class Link(private val store: Store, private val net: LinkNet,
     fun connect(code: String): String? = synchronized(lock) {
         LinkCrypto.parse(code) ?: return "That is not a Restalker link code. On the desktop: Link phone - then scan the code it shows."
         val s = St(code = code.trim(), dev = "p-" + java.lang.Long.toHexString(SecureRandom().nextLong()).take(12), linkedAt = nowS(), dirty = true)
-        // our products as the FIRST records (t=1): where the desktop has the same product, the desktop's values win
-        for ((a, it) in localItems()) s.recs[a] = it.copy(t = 1.0, here = true)
+        // our products as the FIRST records (t=1). Until 1.1.11: where the desktop has the same product, the desktop's values won.
+        // 1.1.12: both lists are joined (see merge) - nothing of either is lost, and a product both have takes the more careful values
+        for ((a, it) in localItems()) s.recs[a] = it.copy(t = FIRST_T, here = true)
         save(s); remember(s); forgetPresence()
         store.log("Linked with the desktop. Products are shared from now on; the desktop buys while it runs.")
         null
@@ -353,7 +357,11 @@ class Link(private val store: Store, private val net: LinkNet,
         for (pu in store.purchases()) if (pu.asin.isNotBlank()) bought[pu.asin] = maxOf(bought[pu.asin] ?: 0.0, pu.at / 1000.0)
         val out = LinkedHashMap<String, LinkRec>()
         for (p in store.products()) {
-            if (!ASIN.matches(p.asin) || p.cap <= 0 || out.containsKey(p.asin) || p.id.startsWith(Engine.PRACTICE_ID)) continue   // (2.0: a practice item is not shared)
+            if (!ASIN.matches(p.asin) || out.containsKey(p.asin) || p.id.startsWith(Engine.PRACTICE_ID)) continue   // (2.0: a practice item is not shared)
+            // 1.1.12 (owner, 2026-12-02: "the pc can also receive the phone's watched products"): a product WITHOUT a price cap is shared
+            // too (until 1.1.11 it was left out, so a phone's list never fully reached the PC). It goes as "no cap, not watched, not
+            // bought" - the PC (v167 and newer) keeps it waiting for a cap; an older PC leaves it out as before.
+            if (p.cap <= 0) { out[p.asin] = LinkRec(p.asin, p.label, 0.0, false, false, p.kind, 0.0, false, bought[p.asin] ?: 0.0, here = true, q = 1); continue }
             // (a checkout running here, or a Place order pressed: not "Buy" for the desktop - the same product is never ordered twice)
             out[p.asin] = LinkRec(p.asin, p.label, p.cap, p.buy && !p.attempted && !p.inProgress, p.watch, p.kind, 0.0, false, bought[p.asin] ?: 0.0, here = true, q = p.qty)
         }
@@ -382,11 +390,18 @@ class Link(private val store: Store, private val net: LinkNet,
         // when it wants it again
         val boughtThere = n.ba > linkedAt && n.ba > (old?.ba ?: 0.0) && n.ba > ((localItems()[n.a]?.ba ?: 0.0) + 1)
         if (p == null) {
+            if (n.c <= 0) {
+                // 1.1.12: the PC has it without a price cap - it is added here the same way: not watched, not bought, until you set a cap
+                store.add(Product(id = store.newId(), asin = n.a, name = n.n, cap = 0.0, kind = kind, watch = false, buy = false, tokens = Tokens.fromTitle(n.n), qty = 1, qtySince = clockMs()))
+                store.log("From the desktop: ${n.n} added without a price cap - set one to watch it.")
+                return false
+            }
             store.add(Product(id = store.newId(), asin = n.a, name = n.n, cap = n.c, kind = kind, watch = n.w, buy = n.b && !boughtThere,
                 tokens = Tokens.fromTitle(n.n), qty = n.q, qtySince = clockMs()))
             store.log("From the desktop: ${n.n} added (cap \$${Engine.money(n.c)}${if (n.b) ", Buy on" else ""}).")
             return false
         }
+        if (n.c <= 0) return false          // 1.1.12: the other side has no price cap for it: nothing of this phone's product is changed by that
         val what = ArrayList<String>()
         // 1.0.8: "Buy on" in a PC record that does not know yet that this phone ordered it is not a re-arm - Buy stays as it is here and
         // this phone's "bought, Buy off" goes to the PC in this same round (before 1.0.8 it waited for the retry, minutes)
@@ -461,11 +476,28 @@ class Link(private val store: Store, private val net: LinkNet,
             if (!ASIN.matches(a)) continue
             val g = m["g"].asBool()
             val c = m["c"].asDouble()
-            if (!g && (c == null || c <= 0 || c >= 100000)) continue
+            val noCap = !g && (c == null || c == 0.0) && (truthy(m["nc"]) || c == 0.0)      // 1.1.12: the other side has it without a price cap
+            if (!g && !noCap && (c == null || c <= 0 || c >= 100000)) continue
             val old = s.recs[a]
             val n = LinkRec(a, (m["n"].asStr() ?: a).take(200), c ?: old?.c ?: 0.0, m["b"].asBool(), m["w"] != false, (m["k"].asStr() ?: "other").take(20),
                 t, g, maxOf(m["ba"].asDouble() ?: 0.0, old?.ba ?: 0.0), here = old?.here ?: false, pend = now,
                 q = ((m["q"].asLong() ?: old?.q?.toLong() ?: 1L).toInt()).coerceIn(1, 3))
+            if (old != null && old.t == FIRST_T && old.here && !old.g && !g && !noCap && old.c > 0 && msg["r"].asStr() != "phone" && !old.same(n)) {
+                // 1.1.12 (owner, 2026-12-02: at a link "both programs should aggregate the data from both devices ... rather than
+                // forcing the PC data on the phone"; different caps: "take the lowest cap for both"; and where Buy differed: "buying
+                // should be off" with a warning). A product this phone had when it was linked and nobody changed since, that the PC has
+                // too: until 1.1.11 the PC's values simply won. Now the LOWER of the two caps, Watch on if it is on at either, Buy on
+                // only if it is on at both - made here as this phone's own change of now, so the PC (any version) takes it as well.
+                val cap = minOf(old.c, n.c); val w = old.w || n.w; val b = old.b && n.b
+                val notes = ArrayList<String>()
+                if (Math.abs(old.c - n.c) >= 0.005) notes.add("its price cap is now \$${Engine.money(cap)}, the lower of the two (this device had \$${Engine.money(old.c)}, your PC had \$${Engine.money(n.c)})")
+                if (old.b != n.b) notes.add("Buy was switched off: it was on only on ${if (old.b) "this device" else "your PC"}")
+                val mg = n.copy(c = cap, w = w, b = b, t = now, here = true, pend = now)
+                s.recs[a] = mg; s.dirty = true
+                out.add(Triple(a, mg, old))
+                if (notes.isNotEmpty()) store.log("! Linked with your PC - ${n.n}: ${notes.joinToString("; ")}.")
+                continue
+            }
             if (old == null || t > old.t) {
                 if (old != null && old.g && g) { s.recs[a] = old.copy(t = t); continue }
                 s.recs[a] = n
@@ -549,6 +581,7 @@ class Link(private val store: Store, private val net: LinkNet,
         set?.let { o["set"] = it }
         if (bye) o["bye"] = true
         if (hi) o["hi"] = true
+        if (hi && now - s.linkedAt < SETTLE) o["fl"] = true        // 1.1.12: this is a fresh link (the PC, v167 and newer, joins both lists by the same rule)
         val body = LinkCrypto.seal(sec, MiniJson.write(o))
         // 1.0.6: on the relay - and on ntfy too when a linked device reads only there, the other side is not known yet, or the relay
         // did not take it. ntfyOk = false: few of the day's free messages are left and this post can wait there.
