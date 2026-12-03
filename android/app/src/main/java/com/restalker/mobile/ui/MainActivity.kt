@@ -12,6 +12,7 @@ import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -140,6 +141,10 @@ class MainActivity : ComponentActivity() {
         if (RkApp.store().settings().watching && WatchService.instance == null) try { WatchService.start(this) } catch (e: Exception) { }
         checkUpdate(explicit = false)                // (2.4: opening the app does not ask again within 6 hours)
         startLook()
+        // 1.1.13 (Play Console, 2026-12-01: "Edge-to-edge may not display for all users"): from Android 15 on every app draws behind the
+        // system bars, and this app already keeps its content clear of them there (the screens' own insets). The same is now asked for
+        // on older Android, so every phone shows the app the same way.
+        try { enableEdgeToEdge() } catch (e: Throwable) { }
         setContent { RkTheme { Screen() } }
     }
 
@@ -523,6 +528,35 @@ class MainActivity : ComponentActivity() {
                                 val watched = products.count { it.watch }
                                 Text(if (!st.watching) "Not watching" else if (!inHours) "Waiting for your watch hours" else "Watching $watched product${if (watched == 1) "" else "s"}", color = Color.White,
                                     fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.testTag("watch-title"))
+                                // 1.1.13 (owner, 2026-12-02: "a warning icon displayed somewhere in the top banner which can be clicked and
+                                // list the current warnings to be cleared"): shown only while there is one
+                                val warns = remember(r) { try { com.restalker.mobile.core.Warnings.all(store) { k -> WatchService.instance?.engine?.storeNote(k) } } catch (e: Exception) { emptyList() } }
+                                if (warns.isNotEmpty()) Row(Modifier.padding(top = 4.dp).clickable { warnOpen.value = true }.heightIn(min = 28.dp).testTag("warn-chip"), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Warning, contentDescription = "Warnings", tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                                    Text(" ${warns.size} warning${if (warns.size == 1) "" else "s"} - tap to see", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (warnOpen.value) AlertDialog(onDismissRequest = { warnOpen.value = false },
+                                    confirmButton = { TextButton(onClick = { warnOpen.value = false }, modifier = Modifier.testTag("warn-close")) { Text("Close") } },
+                                    dismissButton = { if (warns.any { it.clear }) TextButton(onClick = { com.restalker.mobile.core.Warnings.clear(store, "all"); RkApp.changed() }, modifier = Modifier.testTag("warn-clear-all")) { Text("Clear all") } },
+                                    title = { Text("Warnings") },
+                                    text = { Column(Modifier.verticalScroll(rememberScrollState()).testTag("warn-list")) {
+                                        if (warns.isEmpty()) Text("No warnings.", color = Look.Muted)
+                                        warns.forEach { w ->
+                                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                                Text(w.product, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                                Text(w.text, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink)
+                                                Row {
+                                                    TextButton(onClick = {
+                                                        warnOpen.value = false
+                                                        if (w.go == "stores") { openSecs.clear(); openSecs.add("stores"); onSettings() }
+                                                        else products.firstOrNull { it.asin == w.asin }?.let(onOpen)
+                                                    }, modifier = Modifier.testTag("warn-go-${w.id}")) { Text(if (w.go == "stores") "Open Other stores" else "Show the product") }
+                                                    if (w.clear) TextButton(onClick = { com.restalker.mobile.core.Warnings.clear(store, w.id); RkApp.changed() }, modifier = Modifier.testTag("warn-clear-${w.id}")) { Text("Clear") }
+                                                }
+                                                HorizontalDivider(color = Look.Line)
+                                            }
+                                        }
+                                    } })
                                 // 1.1.4 (owner, 2026-11-24: "banner on the watch tab has too much going on. This should be reduced to only
                                 // include the number of products watched ..., the stop button (it should be clear that it stops the
                                 // watching processes), and we can lose the explanation at the bottom. Any detailed information on how the
@@ -819,7 +853,7 @@ class MainActivity : ComponentActivity() {
         p.lockedUntil > System.currentTimeMillis() -> "Paused after failed tries until ${hm(p.lockedUntil)}"
         // 1.0.4 (owner: "there should be an indicator of how old the data is"): a product that is not watched says when it was last seen
         !p.watch -> "Off (not watched) · " + seenText(p).ifEmpty { "not looked at yet" }
-        p.buy && deskBuys -> listOf(qtyText(p).ifEmpty { "Buy on" }, "the desktop buys it", seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
+        p.buy && deskBuys -> listOf(qtyText(p).ifEmpty { "Buy on" }, DeskLink.roleWords(), seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
         p.buy -> listOf(qtyText(p).ifEmpty { "Buy on" }, seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
         else -> listOf("Alerts only", seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
     }
@@ -1339,7 +1373,8 @@ class MainActivity : ComponentActivity() {
                     val isMaster = remember(r) { DeskLink.master() }
                     val limitHit = !com.restalker.mobile.core.Limit.mayBuy(boughtN, isMaster)
                     SwitchRow("Buy when in stock", if (limitHit) com.restalker.mobile.core.Limit.WORDS
-                        else if (deskBuys && p.buy) "The linked desktop buys it; this phone takes over if the desktop stops" else "One order, at or under your cap" +
+                        else if (deskBuys && p.buy) DeskLink.role().let { r -> when (r) { "pc" -> "Your PC buys it; this phone takes over if the PC stops"; "other" -> "Your other phone / tablet buys it; this one stands by"
+                            else -> "Nobody buys it now: your PC is not running and this device is set not to take over (Settings, Linked devices)" } } else "One order, at or under your cap" +
                         (if (!isMaster && boughtN > 0) " · limit: $boughtN of ${com.restalker.mobile.core.Limit.MAX} used" else ""),     // (1.1.12: worded apart from "Buy 2 / 3", this order's count)
                         p.buy && !limitHit, "buy-${p.asin}") { v ->
                         if (v && limitHit) { store.log("${p.label}: ${com.restalker.mobile.core.Limit.WORDS}"); bump(); return@SwitchRow }
@@ -1715,6 +1750,11 @@ class MainActivity : ComponentActivity() {
             Text("${x.store}  ·  ${x.device}" + (if (x.mine) " (this device)" else "") + "  ·  ${x.by}", fontSize = 12.sp, color = Look.Muted)
             com.restalker.mobile.core.Buys.mark(x)?.let { (words, good) ->
                 Chip(words, if (good) Look.TealSoft else Look.AmberSoft, if (good) Look.TealText else Look.AmberText, Modifier.padding(top = 6.dp)) }
+            // 1.1.13: straight to the order (or to that store's list of your orders) - a purchase of this device opens in the app's own
+            // browser, where you are signed in to that store; another device's opens in your browser
+            val (words, url) = remember(x) { com.restalker.mobile.core.Buys.orderLink(x) }
+            Text(words + " \u203A", fontSize = 13.sp, color = Look.Navy, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 6.dp).clickable { if (x.mine) openBrowser(url) else openOutside(url) }.heightIn(min = 28.dp).testTag("order-link"))
         }
     }
 
@@ -1832,7 +1872,7 @@ class MainActivity : ComponentActivity() {
                         Text(nowLine, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, maxLines = 4, modifier = Modifier.testTag("status"))
                         Text("Watching runs in the background - also after you close the app or swipe it away. Stop watching (Watch tab) ends it.",
                             fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, modifier = Modifier.padding(top = 4.dp).testTag("watch-hint"))
-                        if (DeskLink.get().linked()) Text(if (DeskLink.standsBy()) "Desktop linked: this device watches; the desktop buys (Linked devices)." else "Desktop linked: this device buys.",
+                        if (DeskLink.get().linked()) Text(DeskLink.role().let { r -> if (r != "here") "Desktop linked: this device watches; ${DeskLink.roleWords(r)} (Linked devices)." else "Desktop linked: this device buys." },
                             fontSize = 13.sp, lineHeight = 18.sp, color = Look.TealText, modifier = Modifier.padding(top = 4.dp).testTag("linkchip"))
                     }
                     HorizontalDivider(color = Look.Line)
@@ -2199,6 +2239,7 @@ class MainActivity : ComponentActivity() {
     /** 2.12: the Settings part that is open (all start folded: one line each - its name and where it stands). 2.15 (owner: "only one
      *  selection should be made at a time (if i select "notifications" then previously opened selections will automatically minimize)"). */
     private val openSecs = mutableStateListOf<String>()
+    private val warnOpen = mutableStateOf(false)            // 1.1.13: the warnings list (Watch, the banner)
     private val glossaryOpen = mutableStateOf(false)        // 1.1.12: the Glossary (Help and about) is folded until you open it
 
     // ------------------------------------------------------------------------------------------------------------ 2.15: red marks

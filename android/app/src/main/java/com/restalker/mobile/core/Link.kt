@@ -268,11 +268,29 @@ class Link(private val store: Store, private val net: LinkNet,
     /** Since when (seconds) the PC's program is known to be not connected - 0 = connected, or not known. Counts only for a PC that
      *  has been seen connected before (one that never holds a line open says nothing by not holding one). */
     fun pcOffSinceS(): Double {
-        if (!pcLineKnown || nowS() > linesFreshUntil) return 0.0
-        val l = lines.values.filter { it.r == "desktop" }
-        if (l.isEmpty() || l.any { it.on }) return 0.0
-        return l.maxOf { it.since }
+        if (!pcLineKnown) return 0.0
+        if (nowS() <= linesFreshUntil) {
+            val l = lines.values.filter { it.r == "desktop" }
+            if (l.isNotEmpty()) {
+                if (l.any { it.on }) { offKept = 0.0; return 0.0 }
+                val t = l.maxOf { it.since }
+                if (nowS() - t >= PC_OFF_GRACE_S) offKept = t
+                return t
+            }
+        }
+        // 1.1.13 (the owner's night of 2026-12-03: the PC's program was closed for eight hours, and the phone told of the PC being
+        // "back" and "down" in turns): a PC the relay said was OFF stays off when this phone's own line drops (a sleeping phone's does,
+        // every few minutes) - until the PC is HEARD again (a post or a beat of its newer than the moment it went off, or its line
+        // seen open). Until 1.1.12 a dropped line made the phone forget, and the PC counted as running again for up to 45 minutes.
+        val k = offKept
+        if (k > 0) {
+            val seen = snap?.second?.let { pcSeen(it) } ?: 0.0
+            if (seen > k + 1) { offKept = 0.0; return 0.0 }
+            return k
+        }
+        return 0.0
     }
+    @Volatile private var offKept = 0.0
 
     /** The PC is OFF: the relay said its program's line closed, and it has not come back for PC_OFF_GRACE_S. */
     fun pcOffNow(): Boolean { val t = pcOffSinceS(); return t > 0 && nowS() - t >= PC_OFF_GRACE_S }
@@ -495,7 +513,11 @@ class Link(private val store: Store, private val net: LinkNet,
                 val mg = n.copy(c = cap, w = w, b = b, t = now, here = true, pend = now)
                 s.recs[a] = mg; s.dirty = true
                 out.add(Triple(a, mg, old))
-                if (notes.isNotEmpty()) store.log("! Linked with your PC - ${n.n}: ${notes.joinToString("; ")}.")
+                if (notes.isNotEmpty()) {
+                    store.log("! Linked with your PC - ${n.n}: ${notes.joinToString("; ")}.")
+                    // 1.1.13: ... and a warning on the product, kept until you clear it (Watch, the warnings in the banner)
+                    try { Warnings.add(store, a, n.n, "When this device was linked with your PC: ${notes.joinToString("; ")}.", (now * 1000).toLong()) } catch (e: Exception) { }
+                }
                 continue
             }
             if (old == null || t > old.t) {
@@ -799,6 +821,19 @@ class Link(private val store: Store, private val net: LinkNet,
         val fo = if (st.containsKey("fo")) st["fo"] != false else cur.failover
         store.setSettings { it.copy(buyMode = bm, buyModeAt = atMs, failover = fo) }
         store.log("Who buys on Amazon here: ${modeWord(bm)} (changed on $from).")
+    }
+
+    /** 1.1.13 (the owner, 2026-12-03: "The phone should not be saying the PC buys when its not running"): who buys right now, for every
+     *  label - the same answer the buying itself goes by (Engine.mayBuyHere). Until 1.1.12 the labels had a rule of their own: a phone
+     *  that came second behind another phone / tablet said "the desktop buys" (also with the PC off), said "standby" while it was in
+     *  fact buying together with the other one, and let itself sleep meanwhile.
+     *  -> "here" (this device buys) | "pc" (the running PC buys) | "other" (another phone / tablet buys) | "none" (this device is set to
+     *  leave buying to the PC and not to take over - and the PC is not buying now). */
+    fun buyRole(buyMode: String, failover: Boolean, raceOn: Boolean): String {
+        if (!linked()) return "here"
+        if (otherPhoneBuys() && !(raceOn && buyMode != "pc")) return "other"
+        if (buyMode != "pc") return "here"
+        return when { desktopBuys() -> "pc"; pcHanded() -> "other"; failover -> "here"; else -> "none" }
     }
 
     /** 2.3: the PC does not buy on Amazon because a linked phone / tablet buys there instead (not because it stopped). */

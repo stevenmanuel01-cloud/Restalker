@@ -1084,7 +1084,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 alerts.restock(p, p.price)
             }
             else if (fresh) log("$seen.")
-        } else if (tip != null) detail("${p.label}: not in stock when this phone looked (${p.status}).")
+        } else if (tip != null) {
+            detail("${p.label}: not in stock when this phone looked (${p.status}).")
+            // 1.1.13 (owner, 2026-12-03: Hobbit boxes announced under the cap again and again, never bought - and no report reached
+            // anyone, because "gone when we looked" is not a fault of a part): a product set to Buy that a tracker, your PC or another
+            // Restalker said was in stock, and that was not buyable when this device looked -> a report by itself (when automatic
+            // reports are on; at most one every 2 hours), so the cause can be read without asking you for anything
+            if (p.buy && p.cap > 0 && s().buying && !p.purchased) try { alerts.problem("missed restock - ${p.label}: said to be in stock ($tip); when this device looked: ${p.status}") } catch (e: Exception) { }
+        }
         busyWith = "idle"
     }
 

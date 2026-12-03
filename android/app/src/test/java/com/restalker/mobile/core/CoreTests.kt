@@ -3219,6 +3219,63 @@ object CoreTests {
             println("    275: lower=$lower buyBoth=$buyBoth watchEither=$watchEither kept=$kept added=$added told=$told posted=$posted (${its["B0TEST0004"]}) later=$later capKept=$capKept")
             lower && buyBoth && watchEither && kept && added && told && posted && later && capKept
         }
+        t("276_warnings_are_kept_until_cleared_orders_get_a_link_and_a_crossed_out_order_does_not_count") {
+            val w = World(); val st = w.store
+            val id1 = Warnings.add(st, "B0TEST0001", "Box", "Buy was switched off when you linked", 1_000)
+            val same = Warnings.add(st, "B0TEST0001", "Box", "Buy was switched off when you linked", 2_000)       // the same words: kept once
+            val id2 = Warnings.add(st, "B0TEST0002", "Bundle", "Its price cap was lowered to \$90", 3_000)
+            val two = Warnings.kept(st).size == 2 && id1 == same && id1 != id2
+            st.setSettings { it.copy(storeBuy = listOf("walmart")) }
+            val all = Warnings.all(st) { k -> if (k == "walmart") "sign in there" else null }
+            val standing = all.size == 3 && all.first().id == id2 && all.last().let { !it.clear && it.go == "stores" && it.text.contains("Walmart") }
+            val none = Warnings.all(st) { null }.size == 2
+            val cleared = Warnings.clear(st, id1) == 1 && Warnings.clear(st, "store:walmart") == 0 && Warnings.kept(st).single().id == id2
+            val allGone = Warnings.clear(st, "all") == 1 && Warnings.kept(st).isEmpty() && Warnings.clear(st, "all") == 0
+            st.writeFile(Warnings.FILE, "not json"); val broken = Warnings.kept(st).isEmpty() && Warnings.add(st, "A", "n", "x", 5).isNotEmpty() && Warnings.kept(st).size == 1
+            fun b(store: String, order: String?, v: Boolean? = null) = Buy(1, store, "Box", 9.0, "auto", "Phone", "B0TEST0001", true, v, order = order)
+            val amz = Buys.orderLink(b("Amazon", "113-1106009-6661863")).second == "https://www.amazon.com/gp/your-account/order-details?orderID=113-1106009-6661863"
+            val amzNo = Buys.orderLink(b("Amazon", null)).second.endsWith("/order-history")
+            val wm = Buys.orderLink(b("Walmart", "200015948450933")).second == "https://www.walmart.com/orders/200015948450933"
+            val wmNo = Buys.orderLink(b("Walmart", null)).let { it.first == "Your Walmart orders" && it.second.startsWith("https://www.walmart.com/") }
+            val bb = Buys.orderLink(b("Best Buy", "BBY01-806")).let { it.first == "Your Best Buy orders" && it.second.contains("bestbuy.com") }   // (never another store's page)
+            val odd = Buys.orderLink(b("Walmart", "<script>")).second.startsWith("https://www.walmart.com/") && !Buys.orderLink(b("Walmart", "<script>")).second.contains("<")
+            val counted = Buys.counted(listOf(b("Walmart", "1"), b("Walmart", "2", true), b("Walmart", null, false))) == 2
+            println("    276: $two $standing $none $cleared $allGone $broken $amz $amzNo $wm $wmNo $bb $odd $counted")
+            two && standing && none && cleared && allGone && broken && amz && amzNo && wm && wmNo && bb && odd && counted
+        }
+        t("277_every_label_names_who_really_buys_the_other_phone_the_pc_this_device_or_nobody") {
+            val code = LinkCrypto.make(); val (_, sec) = LinkCrypto.parse(code)!!
+            val posts = ArrayList<String>()
+            val net = object : LinkNet {
+                override fun post(url: String, body: String, asFile: Boolean): Int { posts.add(body); return 200 }
+                override fun get(url: String): String = posts.mapIndexed { i, b -> MiniJson.write(mapOf("event" to "message", "id" to "m$i", "time" to 1.8e9 + i, "message" to b)) }.joinToString("\n")
+            }
+            val wa = World(); val wb = World()
+            val la = Link(wa.store, net, { mapOf("amz" to true, "av" to 50L) }) { wa.clock.t }
+            val lb = Link(wb.store, net, { mapOf("amz" to true, "av" to 50L) }) { wb.clock.t }
+            val alone = la.buyRole("pc", true, false) == "here"                                  // not linked: this device
+            la.connect(code); lb.connect(code); la.cycle(); lb.cycle(); la.cycle(); lb.cycle()
+            val (first, second) = if (la.otherPhoneBuys()) lb to la else la to lb
+            // no PC was ever heard: the phone that is first buys; the second names the OTHER PHONE (until 1.1.12: "the desktop buys")
+            val noPc = first.buyRole("phone", true, false) == "here" && second.buyRole("phone", true, false) == "other" && second.buyRole("pc", true, false) == "other"
+            // ... and with the race to checkout on, both buy - the second is not on standby (it was labelled so, and let itself sleep)
+            val race = second.buyRole("phone", true, true) == "here" && second.buyRole("both", true, true) == "here" && second.buyRole("pc", true, true) == "other"
+            // the PC runs and buys: a device that leaves buying to the PC names the PC; one set to buy itself buys
+            fun pc(amz: Boolean, bye: Boolean = false, hand: Boolean = false) { posts.add(LinkCrypto.seal(sec, MiniJson.write(mapOf("v" to 1, "d" to "d-x", "r" to "desktop", "at" to wa.clock.t / 1000.0, "amz" to amz, "bye" to bye, "hand" to hand, "lk" to true, "items" to emptyList<Any>())))); la.cycle(); lb.cycle() }
+            pc(true)
+            val pcBuys = first.buyRole("pc", true, false) == "pc" && first.buyRole("pc", false, false) == "pc" && first.buyRole("phone", true, false) == "here"
+            // the PC was stopped (v168: every post of a stopped PC says so): never "the PC buys"
+            pc(false, bye = true)
+            val stopped = first.buyRole("pc", true, false) == "here" && first.buyRole("pc", false, false) == "none" && !first.desktopBuys()
+            // the PC handed buying to the phones: a "pc" device names another device
+            pc(false, hand = true)
+            val handed = first.buyRole("pc", true, false) == "other"
+            // nothing heard of the PC for 46 minutes: nobody says "the PC buys"
+            pc(true); wa.clock.t += 46 * 60_000L; wb.clock.t += 46 * 60_000L
+            val silent = first.buyRole("pc", true, false) == "here" && first.buyRole("pc", false, false) == "none"
+            println("    277: $alone $noPc $race $pcBuys $stopped $handed $silent")
+            alone && noPc && race && pcBuys && stopped && handed && silent
+        }
         t("272_the_round_through_the_stores_keeps_to_a_data_budget_measured_on_the_pages_themselves") {
             // 1.1.11: a store page every 30 s while charging was a guess about what such a page costs ("1 to 3 MB") - 120 to 360 MB an
             // hour by that same guess, against the app's own alarm at 60. The cost is measured at each look, and the usual round spends
@@ -3414,13 +3471,14 @@ object CoreTests {
         t("251_the_relay_says_the_pcs_program_stopped_and_the_phone_takes_over_90_seconds_later") {
             val code = LinkCrypto.make(); val (_, sec) = LinkCrypto.parse(code)!!
             val posts = ArrayList<String>()
+            val times = ArrayList<Long>()
             val net = object : LinkNet {
                 override fun post(url: String, body: String, asFile: Boolean): Int { posts.add(body); return 200 }
-                override fun get(url: String): String = posts.mapIndexed { i, b -> MiniJson.write(mapOf("event" to "message", "id" to "m$i", "time" to 1_800_000_000L + i, "message" to b)) }.joinToString("\n")
+                override fun get(url: String): String = posts.mapIndexed { i, b -> MiniJson.write(mapOf("event" to "message", "id" to "m$i", "time" to (times.getOrNull(i) ?: (1_800_000_000L + i)), "message" to b)) }.joinToString("\n")
             }
             val wa = World(); val la = Link(wa.store, net, { mapOf("amz" to true, "nm" to "Phone", "vn" to "1.1.10") }) { wa.clock.t }
             la.connect(code)
-            fun post() = posts.add(LinkCrypto.seal(sec, MiniJson.write(mapOf("v" to 1, "d" to "d-x", "r" to "desktop", "at" to wa.clock.t / 1000.0, "amz" to true, "lk" to true, "items" to emptyList<Any>()))))
+            fun post() = run { while (times.size < posts.size) times.add(1_800_000_000L + times.size); times.add(wa.clock.t / 1000) }.let { posts.add(LinkCrypto.seal(sec, MiniJson.write(mapOf("v" to 1, "d" to "d-x", "r" to "desktop", "at" to wa.clock.t / 1000.0, "amz" to true, "lk" to true, "items" to emptyList<Any>())))) }
             post(); la.cycle()
             fun who(d: String, r: String) = LinkCrypto.seal(sec, MiniJson.write(mapOf("d" to d, "r" to r, "nm" to "x", "vn" to "v162")))
             fun line(on: Boolean, d: String = "d-x", r: String = "desktop") = mapOf("w" to who(d, r), "on" to on, "at" to wa.clock.t)
@@ -3443,11 +3501,16 @@ object CoreTests {
             // a bounce: closed and open again within the grace -> never off
             la.takeLines(listOf(line(false)), event = true); wa.clock.t += 20_000L; la.linesAlive(); la.takeLines(listOf(line(true)), event = true); wa.clock.t += 120_000L; la.linesAlive()
             val bounce = la.desktopBuys()
-            // this phone's own line drops while the PC is "not connected": nothing is known any more - the old rule alone holds
+            // 1.1.13: this phone's own line drops while the PC is OFF (said by the relay, longer than the grace): the PC stays off -
+            // until it is heard again (a newer post of its)
             la.takeLines(listOf(line(false)), event = true); wa.clock.t += 200_000L; la.linesAlive()
             val offAgain = la.pcOffNow()
             la.linesUnknown()
-            val unknown = !la.pcOffNow() && la.desktopBuys()
+            val kept = la.pcOffNow() && !la.desktopBuys() && la.pcDown().since != null
+            wa.clock.t += 20 * 60_000L
+            val keptLater = la.pcOffNow() && !la.desktopBuys() && la.buyRole("pc", true, false) == "here" && la.buyRole("pc", false, false) == "none"
+            wa.clock.t += 5_000L; post(); la.cycle()                                             // the PC posts again: heard - it is up
+            val unknown = kept && keptLater && !la.pcOffNow() && la.desktopBuys() && la.pcDown().since == null && la.buyRole("pc", true, false) == "pc" && la.buyRole("phone", true, false) == "here"
             // ... and what the relay said goes stale by itself when this phone's line is not heard on (no linesAlive)
             la.takeLines(listOf(line(true)), event = true); la.takeLines(listOf(line(false)), event = true); wa.clock.t += 200_000L
             val stale = !la.pcOffNow()

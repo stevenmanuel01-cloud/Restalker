@@ -205,4 +205,28 @@ grep -m1 -A50 "not in the list:" instrument_big.txt | grep -v "^\s*at " | head -
 if grep -q "^OK (" instrument_big.txt; then :; elif grep -q "device offline\|not found\|Process crashed" instrument_big.txt && ! adb shell true 2>/dev/null; then echo "(the virtual phone dropped off during the big-text run)"; else judge instrument_big.txt -e shotTag _big || fail=1; fi
 fi
 
+# 1.1.13: the file that goes to Google Play is packed by R8, and the tests above ran the unpacked test build. So the packed file
+# itself is put on the phone: it must start, stay running, and take 2500 random taps (internet off) without a crash.
+if [ "$EDITION" = "play" ] && [ -f apk/outputs/apk/play/app-play.apk ]; then
+  timeout 300 bash android/ci/evidence.sh || true
+  echo "=== the packed store file on the phone: start it, 2500 random taps"
+  up || { echo "THE VIRTUAL PHONE IS GONE BEFORE THE PACKED FILE COULD BE TRIED"; exit 1; }
+  adb uninstall $P.test >/dev/null 2>&1; adb uninstall $P >/dev/null 2>&1
+  if adb install -r -g apk/outputs/apk/play/app-play.apk; then
+    adb logcat -c 2>/dev/null || true
+    adb shell svc wifi disable; adb shell svc data disable; adb shell cmd connectivity airplane-mode enable 2>/dev/null || true; sleep 3
+    adb shell monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 20
+    if adb shell pidof $P >/dev/null 2>&1; then echo "packed app: started and running"; else echo "THE PACKED APP DID NOT STAY RUNNING"; fail=1; fi
+    adb shell monkey -p $P --pct-syskeys 0 --pct-appswitch 5 --throttle 120 -s 777 -v 2500 > monkey_packed.txt 2>&1
+    tail -3 monkey_packed.txt
+    adb logcat -d -v time > packed_logcat.txt 2>/dev/null || true
+    if grep -A4 "FATAL EXCEPTION" packed_logcat.txt | grep -q "Process: $P" || grep -q "CRASH: $P\|ANR in $P" monkey_packed.txt; then
+      echo "THE PACKED APP CRASHED"; grep -A30 "FATAL EXCEPTION" packed_logcat.txt | head -90; grep -A25 "CRASH\|ANR in" monkey_packed.txt | head -50; fail=1
+    elif grep -q "Monkey finished" monkey_packed.txt; then echo "packed app: 2500 random taps, no crash, no freeze"
+    else echo "(the random taps on the packed app did not finish - the virtual phone dropped off; it had started and no crash of the app was seen)"; fi
+    adb shell cmd connectivity airplane-mode disable 2>/dev/null || true; adb shell svc wifi enable; adb shell svc data enable
+  else echo "THE PACKED APP COULD NOT BE INSTALLED"; fail=1; fi
+  exit $fail
+fi
+
 finish

@@ -259,6 +259,8 @@ class Notifier(private val ctx: Context) : Alerts {
             get() = try { RkApp.store().settings().noticeHidden } catch (e: Exception) { false }
             set(v) { try { if (RkApp.store().settings().noticeHidden != v) RkApp.store().setSettings { it.copy(noticeHidden = v) } } catch (e: Exception) { } }
         @Volatile var standby = false
+        /** 1.1.13: who buys while this device stands by (DeskLink.roleWords) - the notice named the PC also when the PC was off. */
+        @Volatile var standbyWho = ""
         /** 1.0.4: outside the watch hours you set (the notice says so). */
         @Volatile var outside = false
 
@@ -284,7 +286,7 @@ class Notifier(private val ctx: Context) : Alerts {
         fun ongoing(ctx: Context): Notification {
             val icon = RkApp.store().settings().runIcon && !standby
             return NotificationCompat.Builder(ctx, if (icon) CH_WATCH else CH_QUIET).setSmallIcon(R.drawable.ic_note)
-                .setContentTitle(if (outside) "Restalker - waiting for your watch hours" else if (standby) "Restalker - standby (the PC buys)" else "Restalker is watching")
+                .setContentTitle(if (outside) "Restalker - waiting for your watch hours" else if (standby) "Restalker - standby (${standbyWho.ifBlank { "your PC buys" }})" else "Restalker is watching")
                 .setPriority(if (icon) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MIN)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET).setShowWhen(false)
                 .setContentText("Hide = switch this notice off for good (watching goes on)").setOngoing(false).setOnlyAlertOnce(true).setSilent(true).setContentIntent(openMain(ctx))

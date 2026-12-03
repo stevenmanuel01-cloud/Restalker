@@ -146,8 +146,9 @@ class WatchService : Service() {
         val sb = try { standsBy() } catch (e: Exception) { false }
         // 1.0.4: outside the watch hours the phone may sleep too (no looks until they begin); the 15-minute alarm wakes it to begin on time
         val out = try { !com.restalker.mobile.core.WatchHours.inside(RkApp.store().settings(), System.currentTimeMillis()) } catch (e: Exception) { false }
-        if (sb != Notifier.standby || out != Notifier.outside) {
-            Notifier.standby = sb; Notifier.outside = out
+        val who = if (sb) try { DeskLink.roleWords() } catch (e: Exception) { "" } else ""
+        if (sb != Notifier.standby || out != Notifier.outside || who != Notifier.standbyWho) {
+            Notifier.standby = sb; Notifier.outside = out; Notifier.standbyWho = who
             notifier.refreshNotice()
         }
         try {

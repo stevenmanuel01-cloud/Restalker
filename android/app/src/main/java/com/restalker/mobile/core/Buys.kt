@@ -4,9 +4,29 @@ package com.restalker.mobile.core
  *  bought data. This should include time, device, price, store, and browser'): every purchase of every linked device in one list -
  *  this device's own, the PC's purchase list (its phonelink.py v135 sends it) and the other phones' / tablets'. Pure: CoreTests. */
 data class Buy(val at: Long, val store: String, val name: String, val price: Double?, val by: String, val device: String, val asin: String,
-               val mine: Boolean, val verified: Boolean? = null, val note: String = "")
+               val mine: Boolean, val verified: Boolean? = null, val note: String = "",
+               /** 1.1.13: the store's order number of a purchase made on THIS device (never sent to another device). */
+               val order: String? = null)
 
 object Buys {
+    /** 1.1.13 (owner, 2026-12-03: "when we are showing orders, we should be providing the user with links directly to the history so they
+     *  don't have to manually search it themselves"): where a purchase can be looked up at its store -> (the words of the link, its
+     *  address). With the store's order number (a purchase of this device): that order's own page where the store has one; otherwise
+     *  the store's list of your orders. */
+    fun orderLink(b: Buy): Pair<String, String> {
+        val o = b.order?.trim().orEmpty()
+        val has = Regex("\\d{4}").containsMatchIn(o)
+        val enc = { x: String -> java.net.URLEncoder.encode(x, "UTF-8") }
+        return when {
+            b.store.equals("Amazon", true) -> if (has) "Open this order at Amazon" to "https://www.amazon.com/gp/your-account/order-details?orderID=" + enc(o)
+                else "Your Amazon orders" to "https://www.amazon.com/gp/css/order-history"
+            has && b.store.equals("Walmart", true) -> "Open this order at Walmart" to "https://www.walmart.com/orders/" + o.filter { it.isDigit() }
+            has && b.store.equals("Target", true) -> "Open this order at Target" to "https://www.target.com/orders/" + enc(o)
+            else -> Stores.ALL.firstOrNull { it.name.equals(b.store, true) }?.let { "Your ${it.name} orders" to (if (it.orders.startsWith("http")) it.orders else it.origin + it.orders) }
+                ?: ("Your ${b.store} orders" to "https://www.google.com/search?q=" + enc(b.store + " my orders"))
+        }
+    }
+
     const val MAX_SENT = 100
 
     /** A purchase list from the link, cleaned (only these fields, only sane values) - kept as plain maps in the link's file. */
@@ -29,7 +49,7 @@ object Buys {
     }
 
     fun mine(own: List<Purchase>, myName: String): List<Buy> = own.map {
-        Buy(it.at, it.store.ifBlank { "Amazon" }, it.name, it.price, "the app", myName, it.asin, true, it.verified, it.note)
+        Buy(it.at, it.store.ifBlank { "Amazon" }, it.name, it.price, "the app", myName, it.asin, true, it.verified, it.note, it.order)
     }
 
     /** 1.1.11: the small mark under one of this device's own purchases - (words, good). Amazon: what the look into your Amazon
@@ -88,5 +108,10 @@ object Buys {
     }
 
     /** One product's purchases (its page): by its Amazon code, or by its name for the other stores' purchases. */
+    /** 1.1.13 (owner, 2026-12-03: after 3 purchases "buy another" is locked - "we will need some way of ensuring that the program is
+     *  correct ... so that the user isn't locked out ... when there is a mistake"): how many of these purchases COUNT toward the limit
+     *  of 3. A purchase the store did not confirm - this device's order that is not in your orders, another device's that it marked
+     *  "not confirmed" - does not count; one whose state is not known (an older PC says nothing) counts, as before. */
+    fun counted(l: List<Buy>): Int = l.count { it.verified != false }
     fun of(all: List<Buy>, asin: String, name: String): List<Buy> = all.filter { it.asin == asin || (name.isNotBlank() && it.name.equals(name, true)) }
 }

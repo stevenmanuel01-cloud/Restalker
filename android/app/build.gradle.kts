@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 36                      // 1.0.7: Google Play takes new apps only when they target Android 16 (since 2026-08-31)
         buildConfigField("boolean", "PLAY", "false")
-        versionCode = 49 + (project.findProperty("rkCodeBump")?.toString()?.toIntOrNull() ?: 0)   // (tests: a "newer" copy to update to)
-        versionName = "1.1.12"               // (1.0.0 comes after 2.15: the name starts again, the code above keeps counting; three parts - see Model.kt)
+        versionCode = 50 + (project.findProperty("rkCodeBump")?.toString()?.toIntOrNull() ?: 0)   // (tests: a "newer" copy to update to)
+        versionName = "1.1.13"               // (1.0.0 comes after 2.15: the name starts again, the code above keeps counting; three parts - see Model.kt)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -29,7 +29,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 1.1.13: packed by R8 (see proguard-rules.pro - the app's own code is kept whole; the libraries are shrunk and renamed).
+            // The test builds (debug, playDebug) stay unpacked; the packed store file itself is started on a test phone and gets
+            // 2500 random taps (ci/phone.sh, the Google Play edition's job).
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 1.1.12 (Play Console, 2026-12-01: "This App Bundle contains native code, and you've not uploaded debug symbols"): the
             // symbol table of the native parts (they come with the libraries the app uses) goes into the bundle, so a crash in them
             // can be read. ("play" is made from this build type, so the store's bundle carries it.)

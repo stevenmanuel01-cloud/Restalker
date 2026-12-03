@@ -1,3 +1,24 @@
+# Restalker Mobile 1.1.13 (2026-12-03)
+- Who buys, said right. A device that came second behind your other phone / tablet said "the desktop buys" - also while your PC
+  was off - showed "standby (the PC buys)", and let itself sleep although it was buying together with the other one. Every label
+  now gives the answer the buying itself goes by: this device buys, your other phone / tablet buys, your PC buys, or "nobody buys
+  now - your PC is not running" (a device set to leave buying to the PC and not to take over).
+- Your PC, off or on. A PC the relay said was off stays "off" until it is really heard again; until now a sleeping phone forgot
+  that every few minutes, and told of the PC being "back" and "down" in turns. A PC you stopped says so with everything it sends
+  (PC v168).
+- Warnings in one place. A warning sign next to "Watching" lists what needs you: what linking with your PC changed for a product
+  (its price cap lowered, Buy switched off) and each store switched on for buying that needs your sign-in. A tap leads to the
+  product or the store; the kept ones stay until you clear them.
+- Bought: every purchase has a link to its order at the store (the order itself where the store allows it, else your orders
+  there). A purchase you marked "this order did not happen" no longer counts toward the limit of 3.
+- Missed restocks report themselves: when a restock was signalled for a product set to Buy and this device could not see it
+  buyable, a short report is sent (if you allowed reports).
+- The screen now reaches the edges on Android 15 and newer, and the camera page for the link code turns and resizes with a
+  tablet or a folding phone.
+- A smaller, faster app: unused code is removed when the app is packed. The packed app is started and tapped 2,500 times at
+  random in the tests before it is given out.
+- Everything of 1.1.12 (not given out through Google Play) is in this version - see below.
+
 # Restalker Mobile 1.1.12 (2026-12-03)
 - Other stores, put right. After the app's browser had been opened at a store, every look at any other store failed ("unknown
   question"): the question had gone to the page that was open BEFORE the store's page. A question is now never put to the page

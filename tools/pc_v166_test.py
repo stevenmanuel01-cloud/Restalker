@@ -103,7 +103,7 @@ check("E3 the report to the team goes out without them", "(hidden)" in sent.get(
 got = {}
 _keep_direct = report.direct
 report.direct = lambda: True
-report.send(t, "test", put=lambda url, headers, body: (got.update(body=body), 200)[1])
+report.send(t, "test", put=lambda url, headers, body: (got.setdefault("body", body), 200)[1])     # (v168: the first one is the report file; its summary follows)
 report.direct = _keep_direct
 check("E4 the owner's own report is not changed", "102030000000" in (got.get("body") or b"").decode("utf-8", "replace") and b"(hidden)" not in (got.get("body") or b""), str(got)[:200])
 print(f"\n{sum(out)} of {len(out)} passed"); sys.exit(0 if all(out) else 1)

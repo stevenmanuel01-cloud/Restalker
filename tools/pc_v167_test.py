@@ -371,7 +371,8 @@ check("I3 a tracker is no longer called 'free tier' - it is your account, whatev
 check("I4 every purchase links straight to its order where the store has such a page", "function orderLink(" in src_app and "order-details?orderID=" in src_app and "walmart.com/orders/" in src_app)
 r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pc_jscheck.py"), P], capture_output=True, text=True) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pc_jscheck.py")) else None
 check("I5 every script of every page of the program is valid", r is None or "JS PASS" in r.stdout, (r.stdout[-400:] if r else ""))
-check("I6 every file says v167", app.KIT_VERSION == "v167" and app.stale_files() == [] if hasattr(app, "stale_files") else app.KIT_VERSION == "v167")
+_v = int(app.KIT_VERSION[1:])
+check("I6 every file says the program's version (v167 or newer)", _v >= 167 and app.stale_files() == [] if hasattr(app, "stale_files") else _v >= 167)
 
 print(f"\n{sum(out)} of {len(out)} passed")
 sys.exit(0 if all(out) else 1)
