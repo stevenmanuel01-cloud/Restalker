@@ -103,7 +103,8 @@ say("8 the self-check finds the parts whose own report failed (v159/v160: 'sweep
 say("8b a clean report: nothing", report.self_check("all is well\n--- end of diagnostics ---") == [])
 report.BUILD = lambda: "--- a ---\n(sweeper section failed: boom)\n"; report.LOG = lambda m: None; tl = []; report.TELL = lambda t, m, k: tl.append(k)
 report.direct = lambda: True; report.auto_on = lambda: True; report.code = lambda: "rkr-test"; sent = []
-put = lambda url, headers, body: (sent.append((headers.get("Message"), body.decode()[:120])), 200)[1]
+# (v168: each report is followed by its short summary - a message of its own, not counted as a report here)
+put = lambda url, headers, body: (None if str(headers.get("Title") or "").endswith("(summary)") else sent.append((headers.get("Message"), body.decode()[:120])), 200)[1]
 got = report.check_once(put)
 say("8c after a start a failed part is reported by itself, the report begins with the SELF-CHECK line, and you are told once", got == ["sweeper"] and len(sent) == 1 and "SELF-CHECK: 1 PART(S) FAILED: sweeper" in sent[0][1] and tl == ["self-check"], sent)
 report.check_once(put)
