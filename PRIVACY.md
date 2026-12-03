@@ -45,7 +45,7 @@ versions, and times when the relay cannot be reached, pass the same sealed messa
 **4. Problem reports (your choice).** If you allow it, or when you tap "Send a report", Restalker sends a report so a problem can
 be fixed: the app's log, your product list, what the app bought (with the stores' order numbers removed), the app's version, and the
 phone's model and Android version. The PC program's report is the same kind of thing for the PC (its log, your product list and
-settings, what it bought); the PC program does not take the order numbers out yet - its next version will. No name, address,
+settings, what it bought); the PC program takes the stores' order numbers out as well (since version 166). No name, address,
 password or card. Reports are read by the developer, may be passed to a
 private developer channel (Discord, ntfy.sh), and are deleted from the relay after 30 days. The Google Play edition asks you first
 and sends none until you say yes; you can change your answer any time in Settings > Help and about.

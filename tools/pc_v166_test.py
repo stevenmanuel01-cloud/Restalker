@@ -69,7 +69,8 @@ check("C2 the others still wait", len(rest) == 4 and all(t.get("needs_cap") and 
 check("C3 your own product is still as it was", next(t for t in targets() if t["id"] == "amazon_hobbit") == MINE)
 okd, md = app._mx_apply("addlist", {}) if False else (True, "")
 src = open(os.path.join(P, "matrix_ui.py"), encoding="utf-8").read()
-check("D1 the button is on the page and wired to the program", 'data-act="addlist"' in src and "mxPost('addlist', {})" in src and 'if op == "addlist"' in open(os.path.join(P, "app.py"), encoding="utf-8").read())
+_app_src = open(os.path.join(P, "app.py"), encoding="utf-8").read()
+check("D1 the button is on the page and wired to the program", (('data-act="addlist"' in src and "mxPost('addlist', {})" in src) or ('id="preBtn"' in _app_src and "/api/matrix/addlist" in _app_src)) and 'if op == "addlist"' in _app_src)
 check("D2 the list is the one the phone app uses", app.CENTRAL_LIST_URL == "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/catalog.json")
 # ---- the real list, as shipped in the repository (when this test runs from it)
 real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mobile", "catalog.json")
@@ -99,5 +100,10 @@ report.direct = lambda: False
 report.send(t, "test")
 report.direct = keep
 check("E3 the report to the team goes out without them", "(hidden)" in sent.get("text", "") and "102030000000" not in sent.get("text", ""), sent)
-check("E4 the owner's own report is not changed", "no_orders" not in inspect.getsource(report.send).split("topic = code()")[1])
+got = {}
+_keep_direct = report.direct
+report.direct = lambda: True
+report.send(t, "test", put=lambda url, headers, body: (got.update(body=body), 200)[1])
+report.direct = _keep_direct
+check("E4 the owner's own report is not changed", "102030000000" in (got.get("body") or b"").decode("utf-8", "replace") and b"(hidden)" not in (got.get("body") or b""), str(got)[:200])
 print(f"\n{sum(out)} of {len(out)} passed"); sys.exit(0 if all(out) else 1)
