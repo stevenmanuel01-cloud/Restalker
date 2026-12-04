@@ -209,6 +209,24 @@ export class Hub {
           this.sql.exec(`INSERT INTO reports(at, c, app, ver, title, note, text) VALUES(?, ?, ?, ?, ?, ?, ?)`, now, c,
             String(b.app || "").slice(0, 10), String(b.ver || "").slice(0, 20), String(b.title || "").slice(0, 200),
             String(b.note || "").slice(0, 1000), String(b.text || "").slice(0, 262_144));
+          // (2026-12-03, owner: "make sure you have access to the reports so we don't have to send them manually" - the free message
+          //  service refuses his home's internet address, so his devices' reports never arrived where they are read.) A device that
+          //  names its OWN private report channel has its report handed on to that channel from here: the same place, and the same
+          //  secrecy, as when the device reaches the message service itself. Nothing else can be reached this way (the channel's
+          //  form is fixed), and at most 24 a day per device.
+          const to = L.reportChannel(b.to);
+          if (to && !this.rateHit("repfwd:" + c, 24)) {
+            let st = 0;
+            try {
+              const text = String(b.text || "").slice(0, 262_144), title = String(b.title || "").slice(0, 120);
+              const app = String(b.app || "").slice(0, 10) === "pc" ? "desktop" : "Mobile";
+              const r = await fetch(`https://ntfy.sh/${to}`, { method: "PUT", body: text, headers: { Title: `Restalker ${app} report`, Filename: `restalker-${app.toLowerCase()}-report.txt`,
+                Tags: "restalker-report", Message: L.ascii(title).slice(0, 240) + " (handed on by the relay)" } });
+              st = r.status;
+              if (r.ok) await fetch(`https://ntfy.sh/${to}`, { method: "PUT", body: L.reportSummary(text), headers: { Title: `Restalker ${app} report (summary)`, Tags: "restalker-summary" } });
+            } catch (e) { this.note("! report hand-on: " + String(e).slice(0, 80)); }
+            return json({ ok: true, fwd: st });
+          }
           return json({ ok: true });
         }
         if (u.pathname === "/v1/suggest") {

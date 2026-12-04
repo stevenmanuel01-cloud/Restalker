@@ -88,8 +88,8 @@ class AmazonWeb(private val appCtx: Context) : Page {
         st.textZoom = 100
         st.cacheMode = WebSettings.LOAD_DEFAULT
         val own = st.userAgentString
-        st.userAgentString = desktopAgent(own)     // Amazon's desktop pages: the ones the desktop checkout is made for
-        lookLikeChrome(st, own)
+        ownAgent = own
+        applyFace(st, own, faceNow)                // (Amazon's desktop pages: the ones the desktop checkout is made for; 1.1.14: the other stores' page says what it is)
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -185,12 +185,43 @@ class AmazonWeb(private val appCtx: Context) : Page {
     /** (also when the browser is shown to you) */
     fun wake() { if (resting) { resting = false; onMain { try { web.onResume(); web.resumeTimers() } catch (e: Exception) { } } } }
 
+    // 1.1.14: see Page.yieldIf / Page.face / Page.facts
+    @Volatile private var yieldF: (() -> Boolean)? = null
+    override fun yieldIf(f: (() -> Boolean)?) { yieldF = f }
+    private fun yielding(): Boolean = try { yieldF?.invoke() == true } catch (e: Exception) { false }
+    /** Waits for [l] in short pieces, so the wait can be given up for a restock alert. */
+    private fun awaitY(l: CountDownLatch, ms: Long): Boolean {
+        val until = System.currentTimeMillis() + ms
+        while (true) {
+            val left = until - System.currentTimeMillis()
+            if (left <= 0) return l.count == 0L
+            if (l.await(minOf(left, 250L), TimeUnit.MILLISECONDS)) return true
+            if (yielding()) return false
+        }
+    }
+    @Volatile private var faceNow = "desktop"
+    private var ownAgent = ""
+    override fun face(f: String) {
+        if (f == faceNow || (f != "tablet" && f != "desktop")) return
+        faceNow = f
+        onMain { try { applyFace(web.settings, ownAgent, f) } catch (e: Exception) { } }
+    }
+    override fun facts(): String {
+        val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+        val js = "(function(){try{var t=(document.body&&document.body.innerText||'');return JSON.stringify({u:location.origin+location.pathname,t:(document.title||'').slice(0,70)," +
+            "n:t.length,r:document.readyState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
+        onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+        l.await(2, TimeUnit.SECONDS)
+        val m = try { MiniJson.obj(org.json.JSONTokener(ref.get() ?: "").nextValue() as? String ?: "") } catch (e: Exception) { null } ?: return ""
+        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
+    }
+
     override fun goto(url: String, timeoutMs: Long): Boolean {
         if (!available) return false
         wake()
         val l = CountDownLatch(1)
         onMain { web.stopLoading(); markOld(); nav++; loadDone = l; web.loadUrl(url) }
-        val ok = l.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val ok = awaitY(l, timeoutMs)
         if (!ok) onMain { web.stopLoading() }
         Thread.sleep(250)                              // (the page's own scripts start; the part answers right after)
         return ok
@@ -202,7 +233,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         wake()
         val c = CountDownLatch(1); val l = CountDownLatch(1)
         onMain { web.stopLoading(); markOld(); nav++; commitDone = c; loadDone = l; web.loadUrl(url) }
-        val ok = c.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val ok = awaitY(c, timeoutMs)
         if (!ok) onMain { web.stopLoading() }
         return ok
     }
@@ -221,7 +252,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
                 "try{f($json,{},function(v){P.postMessage(JSON.stringify({id:'$id',v:(v===undefined?null:v)}))})}catch(e){P.postMessage(JSON.stringify({id:'$id',err:String(e)}))}return 'asked'})()"
             onMain { web.evaluateJavascript(js, null) }
             val left = until - System.currentTimeMillis()
-            l.await(minOf(left.coerceAtLeast(1), 6_000), TimeUnit.MILLISECONDS)
+            if (!awaitY(l, minOf(left.coerceAtLeast(1), 6_000)) && yielding()) { pending.remove(id); latches.remove(id); return null }
             pending.remove(id); latches.remove(id)
             val v = ref.get()
             if (v != null && v !== NONE) return v
@@ -338,6 +369,39 @@ class AmazonWeb(private val appCtx: Context) : Page {
         }
     }
 
+    /** 1.1.14 (core/StoreLight.kt): a store's small data answer, asked from that store's own small text page - nothing is drawn. */
+    override fun fetchText(base: String, url: String, timeoutMs: Long): Pair<Int, String>? {
+        val u = Uri.parse(url)
+        if (!available || !allowed(u) || !allowed(Uri.parse(base)) || url.contains('\'') || url.contains('\\') || amazon(u)) return null
+        wake()
+        fun at(): Boolean {
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript("(location.origin+location.pathname)") { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(2, TimeUnit.SECONDS)
+            return ref.get()?.trim('"') == base
+        }
+        if (!at()) { if (!goto(base, 12_000) && yielding()) return null; if (!at()) return null }
+        val key = "__rkFetch_$token"; val id = token.take(6) + System.nanoTime().toString(36)
+        val js = "(function(){var k='$key';window[k]={id:'$id',done:false};try{fetch('$url',{credentials:'include',headers:{'accept':'application/json, text/plain, */*'}})" +
+            ".then(function(r){return r.text().then(function(t){window[k]={id:'$id',done:true,status:r.status,text:String(t).slice(0,600000)}})})" +
+            ".catch(function(e){window[k]={id:'$id',done:true,status:0,text:String(e)}})}catch(e){window[k]={id:'$id',done:true,status:0,text:String(e)}}})()"
+        onMain { web.evaluateJavascript(js, null) }
+        val ask = "(function(){var s=window['$key'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(80)
+            if (yielding()) return null
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript(ask) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(3, TimeUnit.SECONDS)
+            val text = try { org.json.JSONTokener(ref.get() ?: continue).nextValue() as? String } catch (e: Exception) { null }
+            if (text.isNullOrEmpty()) continue
+            val m = MiniJson.obj(text) ?: return null
+            return ((m["status"] as? Number)?.toInt() ?: 0) to (m["text"] as? String ?: "")
+        }
+        return null
+    }
+
     override fun images(on: Boolean) { lean = !on; onMain { web.settings.blockNetworkImage = !on } }
     /** 1.1.8: stops what the page is still downloading (the page itself stays and can still be asked). */
     override fun stop() = onMain { try { web.stopLoading() } catch (e: Exception) { } }
@@ -386,6 +450,37 @@ class AmazonWeb(private val appCtx: Context) : Page {
                         .setBrandVersionList(listOf(bv("Google Chrome", major), bv("Chromium", major), bv("Not_A Brand", "24")))
                         .setFullVersion("$major.0.0.0").setPlatform("Windows").setPlatformVersion("10.0.0").setArchitecture("x86")
                         .setModel("").setMobile(false).setBitness(64).setWow64(false).build()
+                    androidx.webkit.WebSettingsCompat.setUserAgentMetadata(st, md)
+                }
+            } catch (e: Throwable) { }
+        }
+
+        /** 1.1.14: "tablet" = what the device is - Chrome on Android, its own version and model - without the two marks of an app's
+         *  built-in browser ("; wv" and "Version/4.0") and without the word "Mobile", so a site sends its wide pages (the ones the
+         *  desktop's page parts read), as it does to a tablet. Nothing is invented: the platform, the processor and the touch screen
+         *  a site can see for itself now agree with what the browser says. "desktop" = a Windows PC, as until 1.1.13. */
+        fun tabletAgent(own: String): String {
+            // (exactly what Chrome itself sends from an Android tablet today: its short form - "Android 10; K" whatever the device -
+            //  with its major version; the details go in the hints below, as Chrome sends them)
+            val major = Regex("Chrome/([0-9]+)").find(own)?.groupValues?.get(1) ?: "131"
+            return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+        }
+        fun applyFace(st: WebSettings, own: String, face: String) {
+            if (face != "tablet") { st.userAgentString = desktopAgent(own); lookLikeChrome(st, own); return }
+            st.userAgentString = tabletAgent(own)
+            try {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(st, emptySet())
+            } catch (e: Throwable) { }
+            try {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                    val full = Regex("Chrome/([0-9.]+)").find(own)?.groupValues?.get(1) ?: "131.0.0.0"
+                    val major = full.substringBefore('.')
+                    fun bv(b: String, v: String, f: String) = androidx.webkit.UserAgentMetadata.BrandVersion.Builder().setBrand(b).setMajorVersion(v).setFullVersion(f).build()
+                    val md = androidx.webkit.UserAgentMetadata.Builder()
+                        .setBrandVersionList(listOf(bv("Google Chrome", major, full), bv("Chromium", major, full), bv("Not_A Brand", "24", "24.0.0.0")))
+                        .setFullVersion(full).setPlatform("Android").setPlatformVersion(android.os.Build.VERSION.RELEASE ?: "13")
+                        .setModel(android.os.Build.MODEL ?: "").setMobile(false).build()
                     androidx.webkit.WebSettingsCompat.setUserAgentMetadata(st, md)
                 }
             } catch (e: Throwable) { }

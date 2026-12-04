@@ -74,7 +74,7 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             val title = (info["title"].asStr() ?: "").trim()
             if (title.isEmpty() && !truthy(info["inStock"])) throw Stop("page", "the product page was not drawn yet")
             val price = info["price"].asDouble()
-            step("product page read (${title.take(60)} - \$${price?.let { money(it) } ?: "?"})")
+            step("product page read (${title.take(60)} - " + (price?.let { "\$${money(it)}" } ?: "its price is not shown; the cart and the checkout must show it at or under the cap, or nothing is ordered") + ")")
             val pageSku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
             job.identity(title, pageSku).takeIf { it.isNotEmpty() }?.let { throw Stop("identity", it) }
             if (pageSku != null) want["sku"] = pageSku
@@ -102,7 +102,10 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 if (!s.onCart(url())) {
                     if (!(truthy(info["inCart"]) && !truthy(info["inStock"]))) {
                         step("pressing Add to Cart")
-                        val a = press(mapOf("bb" to "add", "maxQueueMs" to 60_000), 90)
+                        // 1.1.14 (the owner's phone, 2026-12-03: GameStop's Add to Cart was waited for 90 s, twice): the long wait is for
+                        // a store that puts buyers in a QUEUE (Target, Walmart); elsewhere the cart is looked at after 20 s at most
+                        val queue = s.key == "target" || s.key == "walmart"
+                        val a = press(mapOf("bb" to "add", "maxQueueMs" to (if (queue) 60_000 else 0)), if (queue) 90 else 20)
                         check(a)
                         if (truthy(a["soldOut"])) throw Stop("soldout", "sold out while adding to the cart")
                         if (a["ok"] != true && a["lost"] != true && !Regex("did not answer|in time|no confirmation").containsMatchIn(a["error"].asStr() ?: ""))
@@ -128,7 +131,14 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 }
                 val count = c["count"].asLong() ?: 0L
                 step("cart read ($count item(s))")
-                if (tgt == null) throw Stop("page", "the product is not in the cart ($count item(s) there)")
+                if (tgt == null) {
+                    // 1.1.14: with what WAS there, so the report shows why it did not count as this product (its name / number as the
+                    // cart shows it, against what was looked for)
+                    val there = c["items"].asList().mapNotNull { it.asMap() }.take(2).joinToString("; ") { i ->
+                        "\"" + (i["name"].asStr() ?: i["title"].asStr() ?: "?").take(50) + "\"" + (i["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let { " no. $it" } ?: "") }
+                    throw Stop("page", "the product is not in the cart ($count item(s) there" + (if (there.isBlank()) "" else ": $there") +
+                        "; looked for no. ${want["sku"] ?: "?"}, words ${(want["tokens"] as? List<*>)?.joinToString("/") ?: ""})")
+                }
                 if (count != 1L) throw Stop("cart", "the cart has $count different items - only this product may be in it")
                 var t: Map<String, Any?> = tgt
                 for (i in 0 until 3) {

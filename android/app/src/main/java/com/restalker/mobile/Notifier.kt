@@ -69,6 +69,16 @@ class Notifier(private val ctx: Context) : Alerts {
         NtfyOut.send("bought", title, text.trim() + " (${DeskLink.name()})", Engine.ORDERS_URL)
     }
 
+    /** 1.1.14: a message that needs you at a page - a tap on the message itself (and on its button) opens that very page in the
+     *  app's browser (until 1.1.13 the tap opened the app and you had to find the page yourself). */
+    override fun needYouAt(title: String, text: String, p: Product?, url: String) {
+        val shop = com.restalker.mobile.core.Stores.ofUrl(url)
+        val pi = openBrowser(url, 60 + (title + (p?.id ?: "")).hashCode() % 1000)
+        val b = base(CH_NEED, title, text).setContentIntent(pi).addAction(0, "Open ${shop?.name ?: "the page"}", pi)
+        if (wants("need")) post(idFor("n", title + (p?.id ?: "")), b.build())
+        NtfyOut.send("need", title, "$text (${DeskLink.name()})")
+    }
+
     override fun needYou(title: String, text: String, p: Product?) {
         val b = base(CH_NEED, title, text)
         // 1.1.11: a message about another store opens that store in the app's browser - its sign-in, its orders or its cart

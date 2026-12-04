@@ -16,6 +16,9 @@ import com.restalker.mobile.web.AmazonWeb
  *  Amazon browser and the engine's thread. */
 class WatchService : Service() {
     lateinit var web: AmazonWeb; private set
+    /** 1.1.14: the other stores' own page, and the small page Amazon's offers list is asked from - each apart from Amazon's page. */
+    lateinit var storeWeb: AmazonWeb; private set
+    lateinit var peekWeb: AmazonWeb; private set
     lateinit var engine: Engine; private set
     lateinit var notifier: Notifier; private set
     private var thread: Thread? = null
@@ -33,6 +36,8 @@ class WatchService : Service() {
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         instance = this
         web = AmazonWeb(this); web.create()
+        storeWeb = AmazonWeb(this); storeWeb.create()
+        peekWeb = AmazonWeb(this); peekWeb.create()
         val store = RkApp.store()
         startRx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()); startAt = System.currentTimeMillis()
         // 2.2: the PC and the other phones apart (Who buys: pc / phone / both decides what the PC's buying means for this phone)
@@ -48,7 +53,8 @@ class WatchService : Service() {
             master = { DeskLink.master() }, boughtOf = { p -> DeskLink.boughtOf(p) },
             rxBytes = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) },      // 2.14: Data by activity (diagnostics)
             // 2.15: the race to checkout between your devices (the shared lock on the relay; only when every linked device knows it)
-            raceOn = { Relay.enabled && DeskLink.get().raceReady() }, raceLock = { a -> Relay.lock(a) }, raceRelease = { a, r -> Relay.release(a, r) })        // 2.7: at most 3 purchases of a product
+            raceOn = { Relay.enabled && DeskLink.get().raceReady() }, raceLock = { a -> Relay.lock(a) }, raceRelease = { a, r -> Relay.release(a, r) },
+            storePageIn = storeWeb, peekPageIn = peekWeb)        // 2.7: at most 3 purchases of a product
         if (!web.available) store.log("! This phone's browser part (Android System WebView) is too old - update it in the Play Store.")
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "restalker:watch").also { it.acquire() }
         thread = Thread({ engine.run() }, "restalker-engine").also { it.isDaemon = true; it.start() }
@@ -118,7 +124,7 @@ class WatchService : Service() {
         Relay.wsStop()
         engine.send(Engine.Cmd.Quit)
         thread?.interrupt()
-        web.destroy()
+        web.destroy(); try { storeWeb.destroy(); peekWeb.destroy() } catch (e: Exception) { }
         try { wake?.release() } catch (e: Exception) {}
         super.onDestroy()
     }

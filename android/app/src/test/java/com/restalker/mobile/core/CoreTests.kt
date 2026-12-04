@@ -519,7 +519,7 @@ object CoreTests {
             var tries = 0
             val bad = Report.send(w.store, "t", "x", "y", retryMs = 1) { _, _, _ -> tries++; throw java.io.IOException("no internet") }
             val s0 = w.store.settings().copy(reportAt = 1_000_000L)
-            !bad && tries == 3 && w.store.log().last().contains("could not be sent") && Report.autoDue(s0, 1_000_000L + 121 * 60_000L) &&
+            !bad && tries == 3 && w.store.log().last().let { it.contains("not taken by the message service") && it.contains("IOException: no internet") } && Report.autoDue(s0, 1_000_000L + 121 * 60_000L) &&
                 !Report.autoDue(s0, 1_000_000L + 100 * 60_000L) && !Report.autoDue(s0.copy(autoReport = false), 9_000_000_000L)
         }
         t("38 a checkout that does not buy is a problem (a report may go); its Amazon messages are in the log") {

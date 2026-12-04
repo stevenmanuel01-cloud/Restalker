@@ -88,6 +88,10 @@ dependencies {
 
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.webkit:webkit:1.12.1")
+    // 1.1.14, the Google Play edition only: Google's own way for an app from the store to see that a newer version is there and to
+    // let Google Play install it (src/playstore Updater). The GitHub edition does not carry it.
+    "playImplementation"("com.google.android.play:app-update:2.1.0")
+    "playDebugImplementation"("com.google.android.play:app-update:2.1.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(composeBom)

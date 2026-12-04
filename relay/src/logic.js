@@ -277,6 +277,28 @@ export function peerLine(w, on, now) {
 }
 
 // ------------------------------------------------------------------------------------------------ reports and suggestions
+/** A device's own private report channel as it may be handed on to: exactly "rkr-" and 20 letters / digits - anything else is none. */
+export function reportChannel(v) { const s = String(v || ""); return /^rkr-[a-z0-9]{20}$/.test(s) ? s : null; }
+export function ascii(s) { return String(s || "").replace(/[\r\n]+/g, " ").replace(/[^\x20-\x7e]/g, "?"); }
+/** A report in a few lines (plain characters, at most 3500): its head, and the newest lines that matter. */
+export function reportSummary(text) {
+  const lines = String(text || "").split("\n");
+  const head = lines.slice(0, 12).map(l => l.trim().slice(0, 200)).filter(Boolean);
+  const keep = /BOUGHT|not bought|CHECKOUT|MISSED|could not|Tracker alert|first action|human|security check|sign in|not read|quick check|started \(|Report|Self-check|Crash/i;
+  let room = 3500 - head.reduce((n, h) => n + h.length + 1, 0) - 60;
+  const out = [], seen = new Set();
+  for (let i = lines.length - 1; i >= 12; i--) {
+    const l = lines[i].trim().slice(0, 230);
+    if (!keep.test(l)) continue;
+    const k = l.replace(/^\d\d-\d\d \d\d:\d\d:\d\d\s+/, "");
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (room - l.length - 1 < 0) break;
+    out.push(l); room -= l.length + 1;
+  }
+  return head.concat(["... the newest lines that matter:"], out.reverse()).map(ascii).join("\n").slice(0, 3500);
+}
+
 // (owner, 2026-11-19: "all issues should be reported to discord, which can be sorted, compiled, and sent to me/you for review ...
 // addressed no more than once per day") - the daily digest of everyone's reports.
 // Two texts compared without giving away, by how long it takes, where they differ (for the owner's secret).

@@ -43,15 +43,22 @@ object Report {
         for (attempt in 0 until 3) {
             if (attempt > 0) try { Thread.sleep(retryMs) } catch (e: InterruptedException) { break }
             val st = try {
-                put("$SERVER/$topic", mapOf("Title" to title.take(120).replace(Regex("[\\r\\n]"), " "), "Filename" to "restalker-mobile-report.txt",
-                    "Tags" to "restalker-report", "Message" to why.take(300).replace(Regex("[\\r\\n]"), " ")), body)
-            } catch (e: Exception) { -1 }
+                // (1.1.14: plain characters only in the request's head - a sign outside them can make the phone refuse to send it at all)
+                put("$SERVER/$topic", mapOf("Title" to plain(title).take(120), "Filename" to "restalker-mobile-report.txt",
+                    "Tags" to "restalker-report", "Message" to plain(why).take(300)), body)
+            } catch (e: Exception) { lastWhy = "${e.javaClass.simpleName}: ${e.message?.take(90) ?: ""}"; -1 }
+            if (st != -1) lastWhy = "the message service answered $st"
             ok = st in 200..299
             if (ok) break
         }
-        store.log(if (ok) "Report sent (code $topic): $why" else "! Report could not be sent (no internet?) - try again.")
+        // 1.1.14 (the owner's phone, 2026-12-03: "could not be sent (no internet?)" with internet, and with the day's allowance
+        // untouched): the REAL reason is written down, so it can be seen and mended
+        store.log(if (ok) "Report sent (code $topic): $why" else "! Report not taken by the message service ($lastWhy).")
         return ok
     }
+
+    @Volatile var lastWhy = ""
+    fun plain(s: String): String = s.replace(Regex("[\\r\\n]+"), " ").replace(Regex("[^\\x20-\\x7e]"), "?")
 
     /** A report by itself after a problem - only when switched on, and at most one every 2 hours. */
     fun autoDue(s: Settings, now: Long): Boolean = s.autoReport && now - s.reportAt > AUTO_GAP
