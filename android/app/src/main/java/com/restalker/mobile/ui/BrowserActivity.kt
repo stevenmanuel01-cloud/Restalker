@@ -85,6 +85,13 @@ class BrowserActivity : Activity() {
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) =
                 request.isForMainFrame && !AmazonWeb.allowed(request.url)
+            // (the page process ended - low memory: this screen closes instead of the whole app; open it again from where you came)
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                try { (view.parent as? ViewGroup)?.removeView(view); view.destroy() } catch (e: Throwable) { }
+                own = null
+                try { finish() } catch (e: Throwable) { }
+                return true
+            }
             override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                 val hook = AmazonWeb.testSite ?: return null                    // (tests only: nothing reaches the real internet)
                 val r = hook(request.url.toString(), request.method ?: "GET")
@@ -103,6 +110,8 @@ class BrowserActivity : Activity() {
     // pages; only the site you have open here is left alone meanwhile (its looks pause - no page of it is asked for from two sides).
     // What you do here - a sign-in, a store's check - counts for the watcher's pages too: one app, one set of sign-ins.
     private var site: String? = null
+    /** (the tests: this screen's own page) */
+    val ownPage: WebView? get() = own
     override fun onStart() {
         super.onStart()
         if (own == null) makeOwn()

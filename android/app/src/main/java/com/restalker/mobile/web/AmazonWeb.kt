@@ -158,13 +158,15 @@ class AmazonWeb(private val appCtx: Context) : Page {
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             // the browser's page process ended (low memory): a new browser is made, the app keeps running
-            val parent = view.parent as? android.view.ViewGroup
-            parent?.removeView(view)
-            view.destroy()
-            web = newWebView()
-            baseNav = -1
-            parent?.addView(web)
-            loadDone.countDown(); commitDone.countDown()
+            // (1.1.14: the app has several pages now and all of them lose their page process together - each makes itself a new one;
+            //  whatever goes wrong while doing so must not end the app: "true" tells Android the app carries on)
+            try {
+                val parent = view.parent as? android.view.ViewGroup
+                parent?.removeView(view)
+                try { view.destroy() } catch (e: Throwable) { }
+                if (view === web) { web = newWebView(); baseNav = -1; parent?.addView(web) }
+            } catch (e: Throwable) { }
+            try { loadDone.countDown(); commitDone.countDown() } catch (e: Throwable) { }
             return true
         }
     }

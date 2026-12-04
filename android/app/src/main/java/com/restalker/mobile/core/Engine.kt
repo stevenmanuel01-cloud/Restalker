@@ -629,6 +629,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
             if (amazonHint && a != null && !a.buyable && !a.purchased && !a.attempted) { tipFor = p.id to tip; check(a, manual = false); a = store.product(p.id) }
             sideJoin()
             val sr = sideRes?.takeIf { it.first == p.id }; sideRes = null
+            // (the list's answer counts for the light looks as every other one does: read, or not readable)
+            sr?.third?.let { r -> if (r.ok) { listLadder.ok(); if (listLadder.good % 50L == 1L) listSave() } else { listLadder.fail(r.why, r.refused); listSave() } }
             val listWords = when {
                 sr == null -> "did not answer"
                 sr.third == null || sr.third?.ok != true -> "could not be read (${sr.third?.why ?: "no answer"}) after ${tenths(sr.second)}"
