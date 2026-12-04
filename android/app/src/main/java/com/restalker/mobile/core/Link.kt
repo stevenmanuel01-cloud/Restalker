@@ -490,6 +490,8 @@ class Link(private val store: Store, private val net: LinkNet,
                 "hand" to msg["hand"].asBool(),          // 2.3: the PC does not buy on Amazon because a phone / tablet buys instead
                 // 2.4: the PC's purchase list - it sends it only when it changed (or every 6 hours): kept until then
                 "buys" to (if (msg.containsKey("buys")) Buys.clean(msg["buys"]) else s.peer["buys"].asList()),
+                // (1.1.14: the devices your PC removed from the link - left out of this device's list too)
+                "gone" to msg["gone"].asList().mapNotNull { (it as? String)?.take(40) }.take(20),
                 "mst" to msg["mst"].asBool(),            // 2.7: the PC is the owner's (no purchase limit on its linked devices)
                 "lk" to msg["lk"].asBool(),              // 2.15: the PC takes part in the shared checkout lock
                 "rl" to truthy(msg["rl"]), "nf" to truthy(msg["nf"]),   // 1.0.6: the PC reads the relay (v147 or newer); it knows a device that does not

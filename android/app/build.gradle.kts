@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 36                      // 1.0.7: Google Play takes new apps only when they target Android 16 (since 2026-08-31)
         buildConfigField("boolean", "PLAY", "false")
-        versionCode = 50 + (project.findProperty("rkCodeBump")?.toString()?.toIntOrNull() ?: 0)   // (tests: a "newer" copy to update to)
-        versionName = "1.1.13"               // (1.0.0 comes after 2.15: the name starts again, the code above keeps counting; three parts - see Model.kt)
+        versionCode = 51 + (project.findProperty("rkCodeBump")?.toString()?.toIntOrNull() ?: 0)   // (tests: a "newer" copy to update to)
+        versionName = "1.1.14"               // (1.0.0 comes after 2.15: the name starts again, the code above keeps counting; three parts - see Model.kt)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -92,6 +92,9 @@ dependencies {
     // let Google Play install it (src/playstore Updater). The GitHub edition does not carry it.
     "playImplementation"("com.google.android.play:app-update:2.1.0")
     "playDebugImplementation"("com.google.android.play:app-update:2.1.0")
+    // (that library names an old "fragment" part; the app's screens need a current one - named here so the newer one is taken)
+    "playImplementation"("androidx.fragment:fragment:1.8.5")
+    "playDebugImplementation"("androidx.fragment:fragment:1.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(composeBom)

@@ -195,6 +195,10 @@ class PhoneTests {
             android.content.Intent(ctx, com.restalker.mobile.ui.BrowserActivity::class.java).putExtra(com.restalker.mobile.ui.BrowserActivity.EXTRA_URL, "https://www.amazon.com/dp/B0TEST0001"))
         Thread.sleep(4_000)
         val paused = WatchService.instance?.engine?.pausedFor
+        // (1.1.14: the watcher's own pages stay with the watcher - not one of them is put on this screen)
+        val ownPageKept = run { var ok = false; val l0 = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { val sv = WatchService.instance!!; ok = sv.web.web.parent == null && sv.storeWeb.web.parent == null && sv.peekWeb.web.parent == null; l0.countDown() }
+            l0.await(); ok }
         shot("t6_browser")
         // 1.0.7: the Done button is clear of the status bar (from Android 15 on an app is drawn under it - the button sat under the clock)
         run {
@@ -216,7 +220,9 @@ class PhoneTests {
         WatchService.cmd(ctx, "check", "a7")
         val again = waitFor(40_000) { p("B0TEST0002").lastCheck > t0 }
         dumpLog("t6")
-        assertEquals("watching paused while you use the browser", "you are using the browser", paused)
+        // 1.1.14: the browser screen has a page of its OWN; Amazon's routine looks pause while Amazon is open in it
+        assertEquals("Amazon's looks pause while you have Amazon open in the browser", "Amazon is open in the app's browser", paused)
+        assertTrue("the browser screen never took the watcher's page", ownPageKept)
         assertTrue("stayed on Amazon: $urlAfter", urlAfter.startsWith("https://www.amazon.com/"))
         assertTrue("no request to another site", site.requests.none { it.contains("evil.example.com") })
         assertTrue("watching works again after the browser was closed", again)

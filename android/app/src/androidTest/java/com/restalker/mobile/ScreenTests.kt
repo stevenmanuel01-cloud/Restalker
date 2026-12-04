@@ -1314,6 +1314,64 @@ class ScreenTests {
         }
     }
 
+    /** 1.1.14 (owner, 2026-12-03: "a search bar ... a drop down list as the user is typing. Selecting an item would take you directly
+     *  to the product page"). */
+    @Test fun t51_search_drops_down_and_opens_the_product() {
+        val s = RkApp.store()
+        try {
+            listOf("B0TEST5101" to "The Hobbit Collector Booster Box", "B0TEST5102" to "The Hobbit Gift Bundle", "B0TEST5103" to "Star Trek Beam Me Up Bundle",
+                "B0TEST5104" to "Reality Fracture Collector Booster Box", "B0TEST5105" to "Edge of Eternities Collector Booster Box").forEach { (a, n) -> s.add(prod(a, n, "2026", n.substringBefore(" Collector").substringBefore(" Gift").substringBefore(" Beam"))) }
+            RkApp.changed()
+            compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search"))
+            assertTrue("nothing typed: no list", compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("search").performTextInput("hob")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("both Hobbit products drop down", compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().size == 1 && compose.onAllNodesWithTag("search-hit-B0TEST5102").fetchSemanticsNodes().size == 1)
+            assertTrue("... and nothing else", compose.onAllNodesWithTag("search-hit-B0TEST5103").fetchSemanticsNodes().isEmpty())
+            Thread.sleep(300); shot("t51_search")
+            compose.onNodeWithTag("search").performTextInput(" gift")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("search-hit-B0TEST5102").performClick()
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty() }
+            androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack(); compose.waitForIdle()
+            compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search"))
+            compose.onNodeWithTag("search").performTextInput("zzzz")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-none").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("search-clear").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isEmpty() }
+        } finally { s.products().filter { it.asin.startsWith("B0TEST51") }.forEach { s.remove(it.id) }; RkApp.changed() }
+    }
+
+    /** 1.1.14 (owner: "an optional update push to add new products as they come out"): the central list grew - the Watch page offers
+     *  the new ones; Add brings them in without a cap, not watched; nothing is offered twice. */
+    @Test fun t52_new_products_are_offered_and_added() {
+        val s = RkApp.store()
+        fun list(vararg a: Pair<String, String>) = com.restalker.mobile.core.MiniJson.write(mapOf("products" to a.map { mapOf("a" to it.first, "n" to it.second, "k" to "box", "gy" to "2027", "gs" to "New Set") }))
+        try {
+            s.writeFile(com.restalker.mobile.core.Catalog.SEEN_FILE, com.restalker.mobile.core.MiniJson.write(mapOf("a" to listOf("B0TEST5200"))))
+            com.restalker.mobile.core.Catalog.dismiss(s); RkApp.changed()
+            compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle()
+            assertTrue("nothing new: no offer", compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isEmpty())
+            com.restalker.mobile.core.Catalog.news(list("B0TEST5200" to "Old Box", "B0TEST5201" to "New Set Collector Booster Box", "B0TEST5202" to "New Set Gift Bundle"), s); RkApp.changed()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(300); shot("t52_new_chip")
+            compose.onNodeWithTag("new-chip").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-list").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(300); shot("t52_new_list")
+            compose.onNodeWithTag("new-item-B0TEST5202").performClick()                     // (unticked: only the box is wanted)
+            compose.onNodeWithTag("new-add").performClick()
+            compose.waitUntil(5_000) { s.products().any { it.asin == "B0TEST5201" } }
+            val p = s.products().first { it.asin == "B0TEST5201" }
+            assertTrue("added without a cap, not watched, not set to Buy", p.cap == 0.0 && !p.watch && !p.buy)
+            assertTrue("the one that was unticked is not added", s.products().none { it.asin == "B0TEST5202" })
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isEmpty() }
+        } finally {
+            s.products().filter { it.asin.startsWith("B0TEST52") }.forEach { s.remove(it.id) }
+            com.restalker.mobile.core.Catalog.dismiss(s); RkApp.changed()
+        }
+    }
+
     @Test fun t44_privacy_and_updates_row() {
         compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
         sec("about")
