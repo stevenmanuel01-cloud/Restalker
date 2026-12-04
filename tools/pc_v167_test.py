@@ -20,7 +20,7 @@ huge = "--- a ---\n" + "y" * 600000 + "\nTHE END"
 check("A2 what is still too long is cut in the middle, the end stays", len(report.slim(huge)) <= report.SLIM_MAX + 200 and report.slim(huge).endswith("THE END") and "middle of the report was left out" in report.slim(huge))
 import relay
 sent = {}
-relay.report = lambda title, note, text: (sent.update(title=title, text=text), True)[1]
+relay.report = lambda title, note, text, **k: (sent.update(title=title, text=text), True)[1]
 report.direct = lambda: True
 report.RETRY_WAIT = 0
 def refuse(url, headers, body): raise OSError("[Errno 10054] An existing connection was forcibly closed by the remote host")
@@ -30,7 +30,7 @@ check("A4 on that way no order number is in it", "200015731339338" not in sent.g
 sent.clear()
 ok2, _ = report.send("small order 200015731339338", "sent by you", put=lambda u, h, b: 200)
 check("A5 the message service works: it goes there, unchanged, and not to the relay", ok2 and not sent and report._st.get("via") == "direct")
-relay.report = lambda title, note, text: False
+relay.report = lambda title, note, text, **k: False
 ok3, _ = report.send("x", "sent by you", put=refuse)
 check("A6 both ways refuse: said so, not 'sent'", ok3 is False and report._st.get("error"))
 src_app = open(os.path.join(P, "app.py"), encoding="utf-8").read()

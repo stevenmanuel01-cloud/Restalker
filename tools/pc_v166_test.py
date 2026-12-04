@@ -94,7 +94,7 @@ check("E1 no order number of any store is left", not any(x in o for x in ("10203
 check("E2 everything else is left", all(x in o for x in ("target_hobbit $89.99 order (hidden)", "order at GameStop unclear", "one order per product", "order 2 of 3", "cap $120.00", "B0TEST0001", "2026-11-30")), o)
 sent = {}
 import relay
-relay.report = lambda why, note, text: (sent.update(text=text), True)[1]
+relay.report = lambda why, note, text, **k: (sent.update(text=text), True)[1]
 keep = report.direct
 report.direct = lambda: False
 report.send(t, "test")
