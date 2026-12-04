@@ -12,7 +12,52 @@ object Catalog {
     data class Result(val added: Int, val already: Int, val bad: Int)
 
     /** Adds every product of the list that is not in this phone's list yet: no cap, not watched, not set to Buy. */
-    fun import(json: String?, store: Store, now: Long = System.currentTimeMillis()): Result? {
+    // 1.1.14 (owner, 2026-12-03: "a button (for both PC and the phone) that allows us to provide an optional update push to add new
+    // products as they come out. We can host this list on a centralized area and then push it out to people as the links become
+    // available"): when the central list has products it did not have the last time this device read it - and that are not in
+    // your list - the Watch page offers them ("2 new products - tap to add"). Optional: nothing is added until you tap Add; what
+    // you add comes in as every product of the central list does - no cap, not watched, not set to Buy. "Not now" puts the offer
+    // away until the list grows again. The first reading only takes note of what is there (nothing is offered for it: those are
+    // under Settings, Get all products, as before).
+    const val SEEN_FILE = "catalog_seen.json"
+    const val NEW_FILE = "catalog_new.json"
+    const val LAST_FILE = "catalog_last.json"
+    data class New(val asin: String, val name: String, val year: String, val set: String)
+    /** The central list was read: -> the products now on offer (kept in NEW_FILE; the list itself in LAST_FILE for the Add). */
+    fun news(json: String?, store: Store): List<New> {
+        val root = MiniJson.obj(json ?: return offered(store)) ?: return offered(store)
+        val all = root["products"].asList().take(1000).mapNotNull { it.asMap() }.mapNotNull { m ->
+            val a = m["a"].asStr()?.takeIf { ASIN.matches(it) } ?: return@mapNotNull null
+            New(a, (m["n"].asStr() ?: "").take(160), (m["gy"].asStr() ?: "").take(40), (m["gs"].asStr() ?: "").take(80)) }
+        if (all.isEmpty()) return offered(store)
+        val seenRaw = store.readFile(SEEN_FILE)
+        val seen = (MiniJson.obj(seenRaw ?: "")?.get("a").asList()).mapNotNull { it as? String }.toSet()
+        store.writeFile(SEEN_FILE, MiniJson.write(mapOf("a" to (seen + all.map { it.asin }).toList())))
+        if (seenRaw == null) return emptyList()                              // (the first reading: noted, nothing offered)
+        val have = store.products().map { it.asin }.toSet()
+        val fresh = all.filter { it.asin !in seen && it.asin !in have }
+        val kept = offered(store).filter { o -> o.asin !in have && all.any { it.asin == o.asin } }
+        val now = (kept + fresh.filter { f -> kept.none { it.asin == f.asin } }).take(60)
+        store.writeFile(NEW_FILE, MiniJson.write(mapOf("p" to now.map { mapOf("a" to it.asin, "n" to it.name, "y" to it.year, "s" to it.set) })))
+        if (now.isNotEmpty()) store.writeFile(LAST_FILE, json)
+        return now
+    }
+    fun offered(store: Store): List<New> = try {
+        val have = store.products().map { it.asin }.toSet()
+        (MiniJson.obj(store.readFile(NEW_FILE) ?: "")?.get("p").asList()).mapNotNull { it.asMap() }.mapNotNull { m ->
+            val a = m["a"].asStr()?.takeIf { ASIN.matches(it) } ?: return@mapNotNull null
+            New(a, m["n"].asStr() ?: "", m["y"].asStr() ?: "", m["s"].asStr() ?: "") }.filter { it.asin !in have }
+    } catch (e: Exception) { emptyList() }
+    /** Adds the offered products you chose ([asins]; null = all of them) -> how many were added. The offer is put away. */
+    fun addOffered(store: Store, asins: Set<String>?, now: Long = System.currentTimeMillis()): Int {
+        val want = offered(store).map { it.asin }.filter { asins == null || it in asins }.toSet()
+        val r = if (want.isEmpty()) null else import(store.readFile(LAST_FILE), store, now, only = want)
+        dismiss(store)
+        return r?.added ?: 0
+    }
+    fun dismiss(store: Store) { try { store.writeFile(NEW_FILE, MiniJson.write(mapOf("p" to emptyList<Any>()))) } catch (e: Exception) { } }
+
+    fun import(json: String?, store: Store, now: Long = System.currentTimeMillis(), only: Set<String>? = null): Result? {
         val root = MiniJson.obj(json ?: return null) ?: return null
         val list = root["products"].asList()
         if (list.isEmpty()) return null
@@ -24,6 +69,7 @@ object Catalog {
             val a = m["a"].asStr()
             if (a == null || !ASIN.matches(a)) { bad++; continue }
             if (a in have) { already++; continue }
+            if (only != null && a !in only) continue
             val name = (m["n"].asStr() ?: "").take(160)
             val kind = (m["k"].asStr() ?: "other").let { if (it in Product.SHAPES) it else "other" }
             val others = m["sx"].asList().mapNotNull { it.asMap() }.mapNotNull { o ->
@@ -39,7 +85,7 @@ object Catalog {
             have += a
             added++
         }
-        store.log("Got all products: $added added (no cap, not watched)" + (if (already > 0) ", $already already in your list" else "") +
+        store.log((if (only != null) "New products: " else "Got all products: ") + "$added added (no cap, not watched)" + (if (already > 0 && only == null) ", $already already in your list" else "") +
             ". Set a cap and switch Watch / Buy on for the ones you want.")
         return Result(added, already, bad)
     }

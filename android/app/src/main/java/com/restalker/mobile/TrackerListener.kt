@@ -105,7 +105,7 @@ object Trackers {
             store.log("Tracker alert ($name): ${p.label} (told by ${h.how}) - looking now.")
             // 1.1.9: its own command - the phone looks whatever "Who buys" says (until 1.1.8 it went the PC's way and was dropped
             // unless the product was set to Buy on this phone)
-            try { WatchService.instance?.engine?.send(Engine.Cmd.Tracker(p.asin, name.ifBlank { "A tracker" }, price)) ?: store.log("Watching is off - switch it on so a tracker's alert is looked at.", quiet = true) } catch (e: Exception) { }
+            try { WatchService.instance?.engine?.send(Engine.Cmd.Tracker(p.asin, name.ifBlank { "A tracker" }, price, at = now)) ?: store.log("Watching is off - switch it on so a tracker's alert is looked at.", quiet = true) } catch (e: Exception) { }
             if (h.amazon) {
                 // pooled (1.1.9): your own linked devices hear it at once on the sealed line between them; and - only when you share
                 // with the crowd - the relay hands it on to every Restalker watching the product (the product, the tracker's name

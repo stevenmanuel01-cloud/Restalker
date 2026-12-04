@@ -1,3 +1,36 @@
+# Restalker Mobile 1.1.14 (2026-12-03)
+- Three pages instead of one. Until now Amazon's looks, the other stores, every checkout and your own sign-in shared ONE browser
+  page: you saw it cycle through products while you signed in, a store's question could land on an Amazon page ("not read"), and
+  the screen said "a checkout is running" whenever anything was looked at. Now Amazon has its page, the other stores have theirs,
+  Amazon's small offers list has its own - and the browser you open has one of its own. While you have a store open there, only
+  that store's looks pause; what you sign in to there counts for the watcher too.
+- A restock alert is acted on at once. A tracker's alert (or your PC's signal) for a product you set to Buy goes straight to the
+  page the checkout starts from - for an Amazon alert the page with Amazon as the seller - while Amazon's offers list is asked at
+  the same moment on its own page. A routine look at another store is set aside for it. The report shows, per alert, how many
+  milliseconds passed until the first action and what each page answered.
+- The other stores see the device for what it is. Every store was told "a Windows PC" by a browser that is plainly an Android
+  device - the kind of mismatch a store's robot check looks for. A store's pages are now asked for as Chrome on an Android tablet
+  (the wide pages); a store that cannot be read that way three times in a row is asked the old way by itself, and what works is
+  kept. The report says how each store's looks went with each.
+- Best Buy and GameStop: a quick check. One small request for all your products there - the one the PC's readers have used for
+  months - instead of a 1.5 MB page per product. The page is opened only when the quick check shows a product in stock; then the
+  page decides and buys, as always. A store whose quick check cannot be read keeps its page looks by itself.
+- A store's "is it you" check: tap the message and that very page opens in the app's browser. When you close the browser, the
+  app goes back for the product at once and buys it if it is still there. (The app never answers such a check itself.)
+- GameStop: Add to Cart is waited for 20 seconds at most (it was 90); when the cart does not show the product, the report says
+  what the cart did show. Nothing is ordered anywhere unless the checkout shows the item's price at or under your cap.
+- Search: type a part of a name, a set, a year or an Amazon number above the product list - pick a product from the list that
+  drops down to open it.
+- New products: when Restalker's list gains products, the Watch page offers them ("2 new products - tap to add"). Optional;
+  what you add comes in without a cap, not watched, not set to Buy.
+- A new version is ready (Google Play edition): the Watch page says so, and one tap lets Google Play install it.
+- Other stores: "Signed in" once the app has seen you sign in at a store (until that store asks again).
+- Linked devices: Remove - a phone or tablet you no longer use leaves the link; your PC and other devices drop it too.
+- A product whose Amazon page moved to another product number is named as that (with the new number, under Warnings) instead
+  of "NOT THIS PRODUCT". Nothing is changed by itself.
+- Reports arrive: a report the message service does not take is handed on by Restalker's relay to your device's own report
+  channel, and the real reason a send failed is written down.
+
 # Restalker Mobile 1.1.13 (2026-12-03)
 - Who buys, said right. A device that came second behind your other phone / tablet said "the desktop buys" - also while your PC
   was off - showed "standby (the PC buys)", and let itself sleep although it was buying together with the other one. Every label

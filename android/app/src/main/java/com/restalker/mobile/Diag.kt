@@ -122,8 +122,11 @@ object Reporter {
                     // 1.1.12 (the owner's phone, 2026-12-03: "Report could not be sent (no internet?)" twice - the free message service has
                     // one daily allowance per internet address, shared by every device at home): a report the message service does not
                     // take goes through Restalker's own relay, where the owner's side reads it (without the stores' order numbers)
-                    Relay.report("[owner] $why", note, com.restalker.mobile.core.Report.noOrders(Diag.text(ctx))).also { ok2 ->
-                        if (ok2) store.log("Report sent through the Restalker relay (the message service did not take it).") })
+                    // 1.1.14: ... and the relay hands it on to this device's own report channel (the place a direct report goes to), so
+                    // it arrives where it is read - without you sending anything by hand
+                    Relay.report("[owner] $why", note, com.restalker.mobile.core.Report.noOrders("REPORT: $why\n\n" + Diag.text(ctx)), to = com.restalker.mobile.core.Report.code(store)).also { ok2 ->
+                        store.log(if (ok2) "Report handed on by the Restalker relay to your report channel (code ${com.restalker.mobile.core.Report.code(store)})."
+                                  else "! Report not handed on by the relay either (" + (Relay.lastFwd?.let { "the message service answered $it there" } ?: "the relay was not reached") + ") - it is tried again with the next report.") })
             else Relay.report(why, note, com.restalker.mobile.core.Report.noOrders(Diag.text(ctx))).also { ok -> store.log(if (ok) "Report sent to the Restalker team (looked at once a day)." else "! The report could not be sent (no internet?) - try again.", quiet = ok) }
             if (done != null) android.os.Handler(android.os.Looper.getMainLooper()).post { done(ok) }
         }.start()

@@ -336,3 +336,23 @@ test("a linked device's connection opened / closed is said to its own devices: w
   const out = L.presenceOut([{ c: "aaaaaaaaaaaa", at: now, w, on: true }, { c: "bbbbbbbbbbbb", at: now - 60_000, w, on: false }, { c: "cccccccccccc", at: now - 1000, w }], "dddddddddddd", now);
   assert.deepEqual(out.map(r => r.on), [true, undefined, false]);         // connected now / an older caller's row / not connected
 });
+
+// ---- 2026-12-03: an owner device's report is handed on to its own private report channel
+{
+  const assert = (await import("node:assert")).strict;
+  const L2 = await import("../src/logic.js");
+  assert.equal(L2.reportChannel("rkr-6wn4v734pfursgdtw4j6"), "rkr-6wn4v734pfursgdtw4j6");
+  for (const bad of [null, "", "rkr-short", "rkr-6wn4v734pfursgdtw4j6x", "RKR-6WN4V734PFURSGDTW4J6", "abc-6wn4v734pfursgdtw4j6", "rkr-6wn4v734pfursgdtw4j/", "rkr-6wn4v734pfursgdtw4j6/x", "https://evil/rkr-6wn4v734pfursgdtw4j6"])
+    assert.equal(L2.reportChannel(bad), null, String(bad));
+  const text = ["Restalker Mobile v1.1.14 diagnostics", "Phone: Android 13", ...Array(40).fill("filler"), "Log (newest last):",
+    ...Array.from({ length: 50 }, (_, i) => `12-03 12:${String(i).padStart(2, "0")}:00  · look ${i}`),
+    "12-03 12:34:28 The Hobbit Gift Bundle: CHECKOUT at Walmart started ($84.94, cap $90.00)", "12-03 12:34:34 The Hobbit Gift Bundle: not bought at Walmart - Walmart shows a human / security check",
+    "12-03 13:19:41 The Hobbit Gift Bundle: not bought at Walmart - Walmart shows a human / security check", "12-03 12:58:44 Tracker alert (com.trackalacker.app): caf\u00e9"].join("\n");
+  const sm = L2.reportSummary(text);
+  assert.ok(sm.length <= 3500 && /^[\x0a\x20-\x7e]*$/.test(sm), "short and plain");
+  assert.ok(sm.startsWith("Restalker Mobile v1.1.14") && sm.includes("CHECKOUT at Walmart started") && sm.includes("Tracker alert") && !sm.includes("look 7"));
+  assert.equal(sm.split("human / security check").length - 1, 1, "the same line at another moment: once");
+  assert.ok(L2.reportSummary("x\n".repeat(200000)).length <= 3500 && L2.reportSummary("").length < 60);
+  assert.equal(L2.ascii("a\nb\u00e9"), "a b?");
+  console.log("ok - report hand-on: the channel's form, the summary");
+}

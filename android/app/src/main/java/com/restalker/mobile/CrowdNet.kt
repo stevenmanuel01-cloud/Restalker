@@ -77,6 +77,12 @@ object CrowdNet {
             val root = MiniJson.obj(body) ?: return
             val n = Catalog.pictures(body, RkApp.store())                   // 2.8: the central list's pictures
             if (n > 0) RkApp.store().log("Pictures: $n product(s) got their picture from the central list.")
+            // 1.1.14: products the central list has gained since this device last read it are offered on the Watch page
+            try {
+                val before = Catalog.offered(RkApp.store()).size
+                val offer = Catalog.news(body, RkApp.store())
+                if (offer.size > before) { RkApp.store().log("New on Restalker's list: " + offer.take(4).joinToString { it.name } + (if (offer.size > 4) " and ${offer.size - 4} more" else "") + " - the Watch page offers to add them."); RkApp.changed() }
+            } catch (e: Exception) { }
             val a = root["products"].asList().mapNotNull { it.asMap()?.get("a").asStr() }.filter { Crowd.okAsin(it) }.toSet()
             if (a.isNotEmpty()) { catalog = a; catAt = System.currentTimeMillis() }
         } catch (e: Exception) { catAt = System.currentTimeMillis() - 6 * 3_600_000L + 10 * 60_000L }

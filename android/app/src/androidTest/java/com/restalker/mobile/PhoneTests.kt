@@ -195,6 +195,10 @@ class PhoneTests {
             android.content.Intent(ctx, com.restalker.mobile.ui.BrowserActivity::class.java).putExtra(com.restalker.mobile.ui.BrowserActivity.EXTRA_URL, "https://www.amazon.com/dp/B0TEST0001"))
         Thread.sleep(4_000)
         val paused = WatchService.instance?.engine?.pausedFor
+        // (1.1.14: the watcher's own pages stay with the watcher - not one of them is put on this screen)
+        val ownPageKept = run { var ok = false; val l0 = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { val sv = WatchService.instance!!; ok = sv.web.web.parent == null && sv.storeWeb.web.parent == null && sv.peekWeb.web.parent == null; l0.countDown() }
+            l0.await(); ok }
         shot("t6_browser")
         // 1.0.7: the Done button is clear of the status bar (from Android 15 on an app is drawn under it - the button sat under the clock)
         run {
@@ -207,16 +211,20 @@ class PhoneTests {
         }
         // a page outside Amazon is refused (the app's browser stays on amazon.com)
         val l = java.util.concurrent.CountDownLatch(1)
-        android.os.Handler(android.os.Looper.getMainLooper()).post { WatchService.instance!!.web.web.evaluateJavascript("location.href='https://evil.example.com/x'") { l.countDown() } }
+        // (1.1.14: in the browser screen's OWN page - the one you would be tapping in)
+        sc.onActivity { a -> a.ownPage!!.evaluateJavascript("location.href='https://evil.example.com/x'") { l.countDown() } }
         l.await(); Thread.sleep(2_000)
-        val urlAfter = WatchService.instance!!.web.currentUrl
+        var urlAfter = ""
+        sc.onActivity { a -> urlAfter = a.ownPage!!.url ?: "" }
         sc.close()
         Thread.sleep(1_000)
         val t0 = p("B0TEST0002").lastCheck
         WatchService.cmd(ctx, "check", "a7")
         val again = waitFor(40_000) { p("B0TEST0002").lastCheck > t0 }
         dumpLog("t6")
-        assertEquals("watching paused while you use the browser", "you are using the browser", paused)
+        // 1.1.14: the browser screen has a page of its OWN; Amazon's routine looks pause while Amazon is open in it
+        assertEquals("Amazon's looks pause while you have Amazon open in the browser", "Amazon is open in the app's browser", paused)
+        assertTrue("the browser screen never took the watcher's page", ownPageKept)
         assertTrue("stayed on Amazon: $urlAfter", urlAfter.startsWith("https://www.amazon.com/"))
         assertTrue("no request to another site", site.requests.none { it.contains("evil.example.com") })
         assertTrue("watching works again after the browser was closed", again)
@@ -291,7 +299,7 @@ class PhoneTests {
      *  report says how long each step took. */
     @Test fun t8h_phoneAlone_trackerAlert_lightLook_buysAmazonsOwnOffer() {
         site.items["B0TEST0001"] = FakeAmazonSite.Item(true, 698.0, FakeAmazonSite.TITLE)
-        site.pinItems["B0TEST0001"] = FakeAmazonSite.Item(true, 99.99, FakeAmazonSite.TITLE)
+        site.pinItems["B0TEST0001"] = FakeAmazonSite.Item(false, 99.99, FakeAmazonSite.TITLE)      // (Amazon's own offer is not there yet)
         site.checkoutPrice = 99.99
         start(false, true, Product(id = "a1", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
         assertTrue("the first look (the product's page) is done", waitFor(60_000) { p("B0TEST0001").lastCheck > 0 })
@@ -304,6 +312,11 @@ class PhoneTests {
         assertTrue("the list was read (its answers count as read): ${eng.listLadder.text()}", waitFor(20_000) { eng.listLadder.good >= 1 })
         Thread.sleep(2_000)
         assertEquals("a used offer under the cap and a reseller over it: nothing is bought", 0, site.places)
+        // 1.1.14: the alert went STRAIGHT to the page with Amazon as the seller (the list was asked alongside, on its own page), and
+        // the report says how long the first action took
+        assertTrue("the page with Amazon as the seller was opened at the alert", site.requests.any { it.contains("/dp/B0TEST0001?m=ATVPDKIKX0DER") })
+        assertTrue("the report times the alert: ${eng.alertTimesText()}", waitFor(20_000) { eng.alertTimesText().contains("Amazon's offers list, asked at the same moment") })
+        site.pinItems["B0TEST0001"] = FakeAmazonSite.Item(true, 99.99, FakeAmazonSite.TITLE)       // Amazon's own offer comes
         // Amazon's own new offer appears in the list (not on the product's page)
         val t0 = System.currentTimeMillis()
         site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true), Triple("Amazon.com", 99.99, true))

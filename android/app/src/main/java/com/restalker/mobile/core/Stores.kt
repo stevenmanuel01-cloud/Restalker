@@ -79,6 +79,26 @@ object Stores {
     /** One of a product's other-store links, as this phone uses it: which store, its page, and what was last seen there. */
     data class Link(val store: S, val url: String, val st: String, val price: Double?, val at: Long)
 
+    // 1.1.14 (owner, 2026-12-03: 'the "other stores" menu still reads "sign in" for walmart ... When signed in, this button should
+    // reflect that so the user can be sure'): the app knows you are signed in at a store from what it SAW - you opened that store's
+    // sign-in in the app's browser and left it on a page of that store that is not its sign-in page (a store sends a signed-in
+    // visitor on from there). It stops counting the moment that store asks for a sign-in again at a checkout.
+    const val SIGNED_FILE = "store_signed.json"
+    fun signedAt(store: Store): Map<String, Long> = try {
+        (MiniJson.obj(store.readFile(SIGNED_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> (v as? Number)?.toLong()?.let { k to it } }.toMap() } catch (e: Exception) { emptyMap() }
+    /** The browser was closed on [endUrl] after [openedUrl] was asked for. -> the store that counts as signed in now (written down), or null. */
+    fun noteBrowser(store: Store, openedUrl: String?, endUrl: String?, now: Long): String? {
+        val s = ofUrl(openedUrl) ?: return null
+        if (openedUrl != s.signin) return null
+        val end = endUrl ?: return null
+        if (ofUrl(end)?.key != s.key || s.isSignin(end) || !end.startsWith("https://")) return null
+        try { store.writeFile(SIGNED_FILE, MiniJson.write(signedAt(store) + (s.key to now))) } catch (e: Exception) { return null }
+        return s.key
+    }
+    fun unsign(store: Store, key: String) { try { val m = signedAt(store); if (key in m) store.writeFile(SIGNED_FILE, MiniJson.write(m - key)) } catch (e: Exception) { } }
+    /** Signed in at that store, as far as the app saw: after its last "sign in again" there. */
+    fun signed(store: Store, key: String, askedAt: Long): Boolean = (signedAt(store)[key] ?: 0L) > askedAt
+
     /** The links of a product this phone can read and buy at: one per store (the first), https only, the store told by the address. */
     fun links(p: Product): List<Link> {
         val out = LinkedHashMap<String, Link>()

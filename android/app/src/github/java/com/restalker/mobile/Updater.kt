@@ -24,6 +24,9 @@ object Updater {
     @Volatile var running = false; private set
     @Volatile private var nextCheck = 0L
 
+    /** (1.1.14, the Google Play edition's own: this edition updates itself - nothing of Google Play's is asked) */
+    const val playReady: Int = 0
+    fun playStart(@Suppress("UNUSED_PARAMETER") a: android.app.Activity): Boolean = false
     fun allowed(ctx: Context): Boolean = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
 
     /** 2.9 (owner: "App updates are still requiring manual input from me to install. There should be a way to make this fully

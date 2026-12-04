@@ -781,6 +781,8 @@ class ScreenTests {
         compose.onNodeWithTag("tab2").performClick(); compose.waitForIdle()
         // 1.0.2: one entry for the restock - what was seen, what was done (and how it ended, once it has)
         // (the big-text pass runs after the normal one on the same day: its entry is there too - so: the joined entry, no separate lines)
+        // (1.1.14: that joined entry keeps the time of its first restock, so entries of other tests can stand above it - the list is moved to it)
+        try { compose.onNodeWithTag("log").performScrollToNode(androidx.compose.ui.test.hasText("In stock \$350.00 → checkout", substring = true)); compose.waitForIdle() } catch (e: AssertionError) { }
         assertTrue("one entry: restock + checkout - Activity has: " + com.restalker.mobile.core.ActivityLog.events(s.log().filter { com.restalker.mobile.core.ActivityLog.important(it) }).take(4).joinToString(" || ") { it.time + " " + it.text },
             compose.onAllNodesWithText("In stock \$350.00 → checkout", substring = true).fetchSemanticsNodes().isNotEmpty() &&
             compose.onAllNodesWithText("CHECKOUT started", substring = true).fetchSemanticsNodes().isEmpty() &&
@@ -818,8 +820,7 @@ class ScreenTests {
         compose.onNodeWithTag("list").performScrollToNode(hasTestTag("title"))
         compose.onNodeWithTag("add").performClick()
         // (Buy switched on first, the keyboard put away after typing: with big text on a small screen it covers the switch and Add)
-        compose.onNodeWithTag("f-buy").performScrollTo().performClick(); compose.waitForIdle()
-        compose.onNodeWithTag("f-buy").assertIsOn()
+        switchOn("f-buy")
         compose.onNodeWithTag("f-link").performTextInput("B0TEST0802")
         hideKeyboard(); compose.waitForIdle()
         compose.onNodeWithTag("f-buy").assertIsOn()
@@ -1165,10 +1166,10 @@ class ScreenTests {
         org.junit.Assume.assumeTrue("only for the store pictures", InstrumentationRegistry.getArguments().getString("demo") == "1")
         val site = FakeAmazonSite()
         site.loadMs = 300
-        site.items["B0TEST0001"] = FakeAmazonSite.Item(true, 455.88, "The Hobbit Collector Booster Box")
-        site.items["B0TEST0002"] = FakeAmazonSite.Item(false, 107.99, "Reality Fracture Secret Lair Bundle")
-        site.items["B0TEST0003"] = FakeAmazonSite.Item(true, 323.88, "Reality Fracture Collector Booster Box")
-        site.items["B0TEST0004"] = FakeAmazonSite.Item(false, 105.88, "The Hobbit Gift Bundle")
+        site.items["B0GXC89N66"] = FakeAmazonSite.Item(true, 455.88, "The Hobbit Collector Booster Box")
+        site.items["B0GXCKVJ6W"] = FakeAmazonSite.Item(false, 107.99, "Reality Fracture Secret Lair Bundle")
+        site.items["B0GXC667JV"] = FakeAmazonSite.Item(true, 323.88, "Reality Fracture Collector Booster Box")
+        site.items["B0GWS8DC8C"] = FakeAmazonSite.Item(false, 105.88, "The Hobbit Gift Bundle")
         com.restalker.mobile.web.AmazonWeb.testSite = { url, method -> site.handle(url, method) }
         val cm = android.webkit.CookieManager.getInstance()
         val s = RkApp.store()
@@ -1180,7 +1181,7 @@ class ScreenTests {
             s.setSettings { com.restalker.mobile.core.Settings().copy(watching = false, buying = false, reportAsked = true, autoReport = false) }
             cm.setCookie("https://www.amazon.com", "x-main=storepicture"); cm.flush()
             // (1.1.11: each product is shown with what was last seen of it - the pictures do not depend on how far the first looks got)
-            s.add(prod("B0TEST0001", "The Hobbit Collector Booster Box", "2026", "The Hobbit", buyable = true, price = 455.88).copy(cap = 460.0, msrp = 455.88, practiceOkAt = now - 86_400_000L, cImg = PIC("692963"),
+            s.add(prod("B0GXC89N66", "The Hobbit Collector Booster Box", "2026", "The Hobbit", buyable = true, price = 455.88).copy(cap = 460.0, msrp = 455.88, practiceOkAt = now - 86_400_000L, cImg = PIC("692963"),
                 // (1.1.11: the other stores of the product, as this device last saw them - for the store picture "store_7_stores")
                 others = listOf(
                     linkedMapOf<String, Any?>("s" to "Target", "st" to "in", "pr" to 455.99, "at" to now - 40_000L, "u" to "https://www.target.com/p/the-hobbit-collector-booster-box/-/A-1001234567"),
@@ -1189,14 +1190,14 @@ class ScreenTests {
                     linkedMapOf<String, Any?>("s" to "GameStop", "st" to "out", "pr" to null, "at" to now - 170_000L, "u" to "https://www.gamestop.com/toys-games/trading-cards/products/the-hobbit-collector-booster-box/20036547.html"))))
             // (no store page is opened for the pictures: the rows above were "seen" a moment ago, and a link is looked at again only
             //  after 10 minutes)
-            s.add(prod("B0TEST0003", "Reality Fracture Collector Booster Box", "2026", "Reality Fracture", buyable = true, price = 323.88).copy(cap = 330.0, msrp = 323.88, cImg = PIC("692983")))
-            s.add(prod("B0TEST0002", "Reality Fracture Secret Lair Bundle", "2026", "Reality Fracture", price = 107.99).copy(cap = 110.0, msrp = 89.99, cImg = PIC("692991")))
-            s.add(prod("B0TEST0004", "The Hobbit Gift Bundle", "2026", "The Hobbit", price = 105.88).copy(cap = 90.0, msrp = 89.99, kind = "bundle", cImg = PIC("692971")))
-            s.add(prod("B0TEST0905", "Edge of Eternities Collector Booster Box", "2025", "Edge of Eternities", price = 847.97).copy(cap = 400.0, msrp = 299.88, watch = false, cImg = PIC("619672")))
-            s.add(prod("B0TEST0906", "Star Trek Beam Me Up Bundle", "2026", "Star Trek", price = 99.99).copy(cap = 100.0, msrp = 99.99, watch = false, kind = "bundle", cImg = PIC("706154")))
-            s.addPurchase(com.restalker.mobile.core.Purchase(now - 3 * 86_400_000L, "B0TEST0906", "Star Trek Beam Me Up Bundle", 99.99, null, true))
+            s.add(prod("B0GXC667JV", "Reality Fracture Collector Booster Box", "2026", "Reality Fracture", buyable = true, price = 323.88).copy(cap = 330.0, msrp = 323.88, cImg = PIC("692983")))
+            s.add(prod("B0GXCKVJ6W", "Reality Fracture Secret Lair Bundle", "2026", "Reality Fracture", price = 107.99).copy(cap = 110.0, msrp = 89.99, cImg = PIC("692991")))
+            s.add(prod("B0GWS8DC8C", "The Hobbit Gift Bundle", "2026", "The Hobbit", price = 105.88).copy(cap = 90.0, msrp = 89.99, kind = "bundle", cImg = PIC("692971")))
+            s.add(prod("B0DTRPG4NC", "Edge of Eternities Collector Booster Box", "2025", "Edge of Eternities", price = 847.97).copy(cap = 400.0, msrp = 299.88, watch = false, cImg = PIC("619672")))
+            s.add(prod("B0H6H8KS14", "Star Trek Beam Me Up Bundle", "2026", "Star Trek", price = 99.99).copy(cap = 100.0, msrp = 99.99, watch = false, kind = "bundle", cImg = PIC("706154")))
+            s.addPurchase(com.restalker.mobile.core.Purchase(now - 3 * 86_400_000L, "B0H6H8KS14", "Star Trek Beam Me Up Bundle", 99.99, null, true))
             // (1.1.11: one of the two was bought at another store - the Bought page lists it under that store)
-            s.addPurchase(com.restalker.mobile.core.Purchase(now - 9 * 86_400_000L, "B0TEST0003", "Reality Fracture Collector Booster Box", 323.88, null, true, store = "Target"))
+            s.addPurchase(com.restalker.mobile.core.Purchase(now - 9 * 86_400_000L, "B0GXC667JV", "Reality Fracture Collector Booster Box", 323.88, null, true, store = "Target"))
             compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle(); Thread.sleep(1_500)
             toList(hasTestTag("watching")); Thread.sleep(500)
             compose.onNodeWithTag("watching").performClick()                 // Start
@@ -1213,12 +1214,12 @@ class ScreenTests {
             Thread.sleep(40_000)                                              // every product is looked at (a look at most every 6 s); the alerts' pop-ups are gone again
             compose.waitForIdle()
             runCatching { toList(hasTestTag("watching")); Thread.sleep(800); shot("store_1_watch") }
-            runCatching { toList(hasTestTag("product-B0TEST0003")); Thread.sleep(800); shot("store_2_list") }
+            runCatching { toList(hasTestTag("product-B0GXC667JV")); Thread.sleep(800); shot("store_2_list") }
             runCatching {
-                toList(hasTestTag("product-B0TEST0001")); compose.onNodeWithTag("product-B0TEST0001").performClick(); compose.waitForIdle()
+                toList(hasTestTag("product-B0GXC89N66")); compose.onNodeWithTag("product-B0GXC89N66").performClick(); compose.waitForIdle()
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("product-screen").fetchSemanticsNodes().isNotEmpty() }
                 Thread.sleep(1_200); shot("store_3_product")
-                runCatching { compose.onNodeWithTag("others-B0TEST0001").performScrollTo(); compose.waitForIdle(); Thread.sleep(900); shot("store_7_stores") }
+                runCatching { compose.onNodeWithTag("others-B0GXC89N66").performScrollTo(); compose.waitForIdle(); Thread.sleep(900); shot("store_7_stores") }
             }
             runCatching { androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack(); compose.waitForIdle(); Thread.sleep(700) }
             runCatching { compose.onNodeWithTag("tab1").performClick(); compose.waitForIdle(); Thread.sleep(1_200); shot("store_4_bought") }
@@ -1311,6 +1312,64 @@ class ScreenTests {
             com.restalker.mobile.core.Warnings.clear(s, "all")
             before.forEach { com.restalker.mobile.core.Warnings.add(s, it.asin, it.product, it.text, it.at) }
             s.products().filter { it.asin == "B0TEST5001" }.forEach { s.remove(it.id) }; RkApp.changed()
+        }
+    }
+
+    /** 1.1.14 (owner, 2026-12-03: "a search bar ... a drop down list as the user is typing. Selecting an item would take you directly
+     *  to the product page"). */
+    @Test fun t51_search_drops_down_and_opens_the_product() {
+        val s = RkApp.store()
+        try {
+            listOf("B0TEST5101" to "The Hobbit Collector Booster Box", "B0TEST5102" to "The Hobbit Gift Bundle", "B0TEST5103" to "Star Trek Beam Me Up Bundle",
+                "B0TEST5104" to "Reality Fracture Collector Booster Box", "B0TEST5105" to "Edge of Eternities Collector Booster Box").forEach { (a, n) -> s.add(prod(a, n, "2026", n.substringBefore(" Collector").substringBefore(" Gift").substringBefore(" Beam"))) }
+            RkApp.changed()
+            compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search"))
+            assertTrue("nothing typed: no list", compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("search").performTextInput("hob")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("both Hobbit products drop down", compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().size == 1 && compose.onAllNodesWithTag("search-hit-B0TEST5102").fetchSemanticsNodes().size == 1)
+            assertTrue("... and nothing else", compose.onAllNodesWithTag("search-hit-B0TEST5103").fetchSemanticsNodes().isEmpty())
+            Thread.sleep(300); shot("t51_search")
+            compose.onNodeWithTag("search").performTextInput(" gift")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("search-hit-B0TEST5102").performClick()
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty() }
+            androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack(); compose.waitForIdle()
+            compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search"))
+            compose.onNodeWithTag("search").performTextInput("zzzz")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-none").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("search-clear").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-list").fetchSemanticsNodes().isEmpty() }
+        } finally { s.products().filter { it.asin.startsWith("B0TEST51") }.forEach { s.remove(it.id) }; RkApp.changed() }
+    }
+
+    /** 1.1.14 (owner: "an optional update push to add new products as they come out"): the central list grew - the Watch page offers
+     *  the new ones; Add brings them in without a cap, not watched; nothing is offered twice. */
+    @Test fun t52_new_products_are_offered_and_added() {
+        val s = RkApp.store()
+        fun list(vararg a: Pair<String, String>) = com.restalker.mobile.core.MiniJson.write(mapOf("products" to a.map { mapOf("a" to it.first, "n" to it.second, "k" to "box", "gy" to "2027", "gs" to "New Set") }))
+        try {
+            s.writeFile(com.restalker.mobile.core.Catalog.SEEN_FILE, com.restalker.mobile.core.MiniJson.write(mapOf("a" to listOf("B0TEST5200"))))
+            com.restalker.mobile.core.Catalog.dismiss(s); RkApp.changed()
+            compose.onNodeWithTag("tab0").performClick(); compose.waitForIdle()
+            assertTrue("nothing new: no offer", compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isEmpty())
+            com.restalker.mobile.core.Catalog.news(list("B0TEST5200" to "Old Box", "B0TEST5201" to "New Set Collector Booster Box", "B0TEST5202" to "New Set Gift Bundle"), s); RkApp.changed()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(300); shot("t52_new_chip")
+            compose.onNodeWithTag("new-chip").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-list").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(300); shot("t52_new_list")
+            compose.onNodeWithTag("new-item-B0TEST5202").performClick()                     // (unticked: only the box is wanted)
+            compose.onNodeWithTag("new-add").performClick()
+            compose.waitUntil(5_000) { s.products().any { it.asin == "B0TEST5201" } }
+            val p = s.products().first { it.asin == "B0TEST5201" }
+            assertTrue("added without a cap, not watched, not set to Buy", p.cap == 0.0 && !p.watch && !p.buy)
+            assertTrue("the one that was unticked is not added", s.products().none { it.asin == "B0TEST5202" })
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("new-chip").fetchSemanticsNodes().isEmpty() }
+        } finally {
+            s.products().filter { it.asin.startsWith("B0TEST52") }.forEach { s.remove(it.id) }
+            com.restalker.mobile.core.Catalog.dismiss(s); RkApp.changed()
         }
     }
 
@@ -1461,11 +1520,39 @@ class ScreenTests {
     /** 1.1.3 (owner, 2026-11-24): Getting started folds to one line and stays folded, says what each step is for and links the guide;
      *  Watch all / Buy all for a group - Buy asks for the caps of the products that have none; stopping to watch all asks first. */
     /** Scrolls the list to [tag] and taps it - again when the list moved meanwhile (a row above it grew or shrank while it settled). */
+    // (1.1.14: with big text on a small screen "scroll to" stops as soon as a row's first pixels show - a tap in its middle then
+    //  lands under the bottom bar and does nothing: the list is moved on until the whole row is inside the list)
+    private fun clear(tag: String) {
+        try {
+            val list = compose.onNodeWithTag("list").fetchSemanticsNode().boundsInRoot
+            val n = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+            val full = n.positionInRoot.y + n.size.height
+            val over = full - (list.bottom - 24f)
+            if (over > 0f) {
+                compose.onNodeWithTag("list").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, over) }
+                compose.waitForIdle()
+            }
+        } catch (e: Throwable) { }
+    }
+
+    // (a switch in a form: tapped until it is on - the keyboard coming up can move the form under the tap)
+    private fun switchOn(tag: String) {
+        repeat(4) {
+            compose.onNodeWithTag(tag).performScrollTo(); compose.waitForIdle()
+            compose.onNodeWithTag(tag).performClick(); compose.waitForIdle()
+            val on = try { compose.onNodeWithTag(tag).assertIsOn(); true } catch (e: AssertionError) { false }
+            if (on) return
+            Thread.sleep(600); compose.waitForIdle()
+        }
+        compose.onNodeWithTag(tag).assertIsOn()
+    }
+
     private fun tapInList(tag: String) {
         var last: AssertionError? = null
         repeat(4) {
             try {
                 toList(hasTestTag(tag)); compose.waitForIdle()
+                clear(tag)
                 compose.onNodeWithTag(tag, useUnmergedTree = true).performClick(); compose.waitForIdle(); return
             } catch (e: AssertionError) { last = e; Thread.sleep(800); compose.waitForIdle() }
         }

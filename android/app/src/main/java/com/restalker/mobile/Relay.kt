@@ -390,9 +390,18 @@ object Relay {
     }
 
     /** (owner, 2026-11-19: reports from everyone go to Discord, compiled once a day - only the owner's devices send theirs directly) */
-    fun report(title: String, note: String, text: String): Boolean =
-        call("POST", "/v1/report", mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
-            "note" to note.take(1000), "text" to text.take(250_000)), timeoutMs = 15_000)?.get("ok") == true
+    /** [to] (1.1.14): this device's own private report channel - the relay hands the report on to it (an owner's device whose home
+     *  internet address the message service refuses). -> taken; with [to]: taken AND handed on. */
+    fun report(title: String, note: String, text: String, to: String? = null): Boolean {
+        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
+            "note" to note.take(1000), "text" to text.take(250_000)))
+        if (to != null) m["to"] = to
+        val r = call("POST", "/v1/report", m, timeoutMs = 25_000) ?: return false
+        if (r["ok"] != true) return false
+        lastFwd = (r["fwd"] as? Number)?.toInt()
+        return to == null || (lastFwd ?: 0) in 200..299
+    }
+    @Volatile var lastFwd: Int? = null
 
     fun suggest(asin: String, name: String): Boolean =
         call("POST", "/v1/suggest", mapOf("c" to device(), "a" to asin, "name" to name.take(150)))?.get("ok") == true

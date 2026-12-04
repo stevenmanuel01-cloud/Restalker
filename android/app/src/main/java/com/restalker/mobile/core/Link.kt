@@ -153,8 +153,22 @@ class Link(private val store: Store, private val net: LinkNet,
     @Volatile private var snapPhones: Pair<String, Map<String, Map<String, Any?>>> = "" to emptyMap()    // 2.0: (my device id, the other phones)
     /** 1.0.4: this link's code and this device's id, kept outside the lock (the presence beat must never wait for a round). */
     @Volatile private var ident: Pair<String, String>? = null
+    // 1.1.14 (owner, 2026-12-03: "I don't see an option to easily remove a device from the established links" - the PC got one in
+    // v167, the app had none): a phone / tablet you REMOVE here leaves this device's list at once and counts for nothing any more
+    // (not as "another phone buys", not in the turns, not in the race) - and your PC is told, so it leaves the PC's list and, through
+    // the PC, every other device's. Kept in link_gone.json; a device the PC removed (its "gone" list) is left out the same way.
+    private fun goneLocal(): Set<String> = try { (MiniJson.obj(store.readFile("link_gone.json") ?: "")?.get("d").asList()).mapNotNull { it as? String }.toSet() } catch (e: Exception) { emptySet() }
+    fun removeDevice(id: String): Boolean {
+        val (dev, ph) = snapPhones
+        if (id == dev || id.isBlank() || id.length > 40) return false
+        try { store.writeFile("link_gone.json", MiniJson.write(mapOf("d" to (goneLocal() + id).toList().takeLast(20)))) } catch (e: Exception) { return false }
+        snapPhones = dev to ph.filterKeys { it != id }
+        try { postGo(linkedMapOf("rmd" to id)) } catch (e: Exception) { }
+        return true
+    }
     private fun remember(s: St) {
-        snap = Triple(LinkCrypto.parse(s.code) != null, s.peer, clockMs()); snapPhones = s.dev to s.phones.toMap()
+        val gone = goneLocal() + s.peer["gone"].asList().mapNotNull { it as? String }
+        snap = Triple(LinkCrypto.parse(s.code) != null, s.peer, clockMs()); snapPhones = s.dev to s.phones.filterKeys { it !in gone }
         ident = if (LinkCrypto.parse(s.code) != null) s.code to s.dev else null
         onlyNtfy = try { LinkCrypto.parse(s.code) != null && ntfyOnly(s, nowS()) } catch (e: Exception) { false }
     }
@@ -476,6 +490,8 @@ class Link(private val store: Store, private val net: LinkNet,
                 "hand" to msg["hand"].asBool(),          // 2.3: the PC does not buy on Amazon because a phone / tablet buys instead
                 // 2.4: the PC's purchase list - it sends it only when it changed (or every 6 hours): kept until then
                 "buys" to (if (msg.containsKey("buys")) Buys.clean(msg["buys"]) else s.peer["buys"].asList()),
+                // (1.1.14: the devices your PC removed from the link - left out of this device's list too)
+                "gone" to msg["gone"].asList().mapNotNull { (it as? String)?.take(40) }.take(20),
                 "mst" to msg["mst"].asBool(),            // 2.7: the PC is the owner's (no purchase limit on its linked devices)
                 "lk" to msg["lk"].asBool(),              // 2.15: the PC takes part in the shared checkout lock
                 "rl" to truthy(msg["rl"]), "nf" to truthy(msg["nf"]),   // 1.0.6: the PC reads the relay (v147 or newer); it knows a device that does not

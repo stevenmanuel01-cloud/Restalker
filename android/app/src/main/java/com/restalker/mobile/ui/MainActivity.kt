@@ -398,12 +398,22 @@ class MainActivity : ComponentActivity() {
                     "Watching and buying go on: each device looks for itself, and the shared checkout lock still makes sure only one of them orders.",
                 fontSize = 12.sp, lineHeight = 16.sp, color = Look.AmberText,
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(Look.AmberSoft, RoundedCornerShape(10.dp)).padding(10.dp).testTag("link-health"))
+            removing.value?.let { (rid, rname) ->
+                AlertDialog(onDismissRequest = { removing.value = null }, modifier = Modifier.testTag("dev-remove-ask"), title = { Text("Remove $rname?") },
+                    text = { Text("It leaves the link: it no longer counts for who buys, and your PC and other devices drop it too. If it is still running with this link, set up a new link on your PC so it cannot come back.") },
+                    confirmButton = { TextButton(onClick = { val ok = try { DeskLink.get().removeDevice(rid) } catch (e: Exception) { false }
+                        store.log(if (ok) "Linked devices: $rname was removed (from this device)." else "! $rname could not be removed."); removing.value = null; RkApp.changed() },
+                        modifier = Modifier.testTag("dev-remove-yes")) { Text("Remove") } },
+                    dismissButton = { TextButton(onClick = { removing.value = null }, modifier = Modifier.testTag("dev-remove-no")) { Text("Keep") } })
+            }
             for (d in list) {
                 HorizontalDivider(color = Look.Line, modifier = Modifier.padding(vertical = 10.dp))
                 Column(Modifier.testTag(if (d.me) "dev-me" else if (d.pc) "dev-pc" else "dev-${d.id}")) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(d.name + if (d.me) " (this device)" else "", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                         if (d.me) TextButton(onClick = { renaming = true }, modifier = Modifier.testTag("dev-rename")) { Text("Rename") }
+                        // 1.1.14: a phone / tablet that is not used any more (an old phone, an old version) is removed from the link here
+                        if (!d.me && !d.pc) TextButton(onClick = { removing.value = d.id to d.name }, modifier = Modifier.testTag("dev-remove-${d.id}")) { Text("Remove", color = Look.AmberText) }
                     }
                     // (1.0.4: running = heard within 35 minutes - a device says "I am here" every 15)
                     val alive = d.agoS < com.restalker.mobile.core.Link.PRES_FRESH.toLong()
@@ -531,6 +541,33 @@ class MainActivity : ComponentActivity() {
                                 // 1.1.13 (owner, 2026-12-02: "a warning icon displayed somewhere in the top banner which can be clicked and
                                 // list the current warnings to be cleared"): shown only while there is one
                                 val warns = remember(r) { try { com.restalker.mobile.core.Warnings.all(store) { k -> WatchService.instance?.engine?.storeNote(k) } } catch (e: Exception) { emptyList() } }
+                                // 1.1.14 (owner: "an optional update push to add new products as they come out"): shown only while the
+                                // central list has products this device has not been offered yet
+                                val fresh = remember(r) { try { com.restalker.mobile.core.Catalog.offered(store) } catch (e: Exception) { emptyList() } }
+                                if (fresh.isNotEmpty()) Row(Modifier.padding(top = 4.dp).clickable { newOpen.value = true }.heightIn(min = 28.dp).testTag("new-chip"), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Add, contentDescription = "New products", tint = Color(0xFF86EFAC), modifier = Modifier.size(18.dp))
+                                    Text(" ${fresh.size} new product${if (fresh.size == 1) "" else "s"} - tap to add", color = Color(0xFF86EFAC), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (newOpen.value) {
+                                    val picked = remember { mutableStateListOf<String>().also { l -> l.addAll(fresh.map { it.asin }) } }
+                                    AlertDialog(onDismissRequest = { newOpen.value = false }, modifier = Modifier.testTag("new-list"),
+                                        title = { Text("New products") },
+                                        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                                            Text("New on Restalker's list. What you add comes in without a cap, not watched and not set to Buy - you switch on what you want.", fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(bottom = 8.dp))
+                                            fresh.forEach { n ->
+                                                Row(Modifier.fillMaxWidth().clickable { if (n.asin in picked) picked.remove(n.asin) else picked.add(n.asin) }.padding(vertical = 4.dp).testTag("new-item-${n.asin}"), verticalAlignment = Alignment.CenterVertically) {
+                                                    Checkbox(checked = n.asin in picked, onCheckedChange = { on -> if (on) { if (n.asin !in picked) picked.add(n.asin) } else picked.remove(n.asin) })
+                                                    Column { Text(n.name.ifBlank { n.asin }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                        if (n.set.isNotBlank() || n.year.isNotBlank()) Text(listOf(n.set, n.year).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = Look.Muted) }
+                                                }
+                                            }
+                                        } },
+                                        confirmButton = { TextButton(enabled = picked.isNotEmpty(), onClick = {
+                                            val n = com.restalker.mobile.core.Catalog.addOffered(store, picked.toSet()); newOpen.value = false; RkApp.changed()
+                                            android.widget.Toast.makeText(this@MainActivity, "$n product${if (n == 1) "" else "s"} added - set a cap and switch Watch on for the ones you want.", android.widget.Toast.LENGTH_LONG).show()
+                                        }, modifier = Modifier.testTag("new-add")) { Text("Add ${picked.size}") } },
+                                        dismissButton = { TextButton(onClick = { com.restalker.mobile.core.Catalog.dismiss(store); newOpen.value = false; RkApp.changed() }, modifier = Modifier.testTag("new-no")) { Text("Not now") } })
+                                }
                                 if (warns.isNotEmpty()) Row(Modifier.padding(top = 4.dp).clickable { warnOpen.value = true }.heightIn(min = 28.dp).testTag("warn-chip"), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.Warning, contentDescription = "Warnings", tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
                                     Text(" ${warns.size} warning${if (warns.size == 1) "" else "s"} - tap to see", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -586,6 +623,10 @@ class MainActivity : ComponentActivity() {
                             else -> UpdateLine(v) { Updater.tick(this@MainActivity, force = true, explicit = true) }
                         }
                     }
+                    // 1.1.14 (the Google Play edition): Google Play has a newer version for this device - one tap lets it install it
+                    if (BuildConfig.PLAY && Updater.playReady > 0) Banner("A new version of Restalker is ready.", "Update", "play-update") {
+                        if (!Updater.playStart(this@MainActivity)) try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$packageName"))) } catch (e: Exception) {
+                            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))) } catch (e2: Exception) { } } }
                     if (st.signinNeededAt > 0 && now - st.signinNeededAt < 3_600_000L) Banner("Amazon wants you to sign in again. Nothing is bought until you do.", "Sign in", "signin-banner") { openBrowser(BrowserActivity.SIGNIN_URL) }
                     else if (products.any { it.buy } && st.buying && !signed) Banner("Products are set to Buy, but Amazon is not signed in.", "Sign in", "signin-banner") { openBrowser(BrowserActivity.SIGNIN_URL) }
                     if (!notes) Banner("Notifications are off - you won't hear about restocks or purchases.", "Fix", "notes-banner") { openNotifSettings() }
@@ -619,6 +660,28 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                     Text("Products", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
                     Text("${products.size}" + (products.count { it.buy }.takeIf { it > 0 }?.let { " · $it set to buy" } ?: ""), color = Look.Muted, fontSize = 13.sp)
+                }
+                // 1.1.14 (owner: "a search bar ... a drop down list as the user is typing. Selecting an item would take you directly to
+                // the product page"): what you type is looked for in every product's name, set, year and Amazon number
+                if (products.size > 3) {
+                    var typed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+                    val hits = remember(typed, products) { com.restalker.mobile.core.Search.find(products, typed, 6) }
+                    OutlinedTextField(value = typed, onValueChange = { typed = it.take(60) }, singleLine = true, placeholder = { Text("Search your products") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = { if (typed.isNotEmpty()) IconButton(onClick = { typed = "" }, modifier = Modifier.testTag("search-clear")) { Icon(Icons.Filled.Close, contentDescription = "Clear the search") } },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("search"), shape = RoundedCornerShape(14.dp))
+                    if (typed.isNotBlank()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("search-list"), shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp)) {
+                        if (hits.isEmpty()) Text("No product of yours has that in its name.", color = Look.Muted, fontSize = 14.sp, modifier = Modifier.padding(14.dp).testTag("search-none"))
+                        hits.forEachIndexed { i, p ->
+                            if (i > 0) HorizontalDivider(color = Look.Line)
+                            Column(Modifier.fillMaxWidth().clickable { typed = ""; onOpen(p) }.padding(horizontal = 14.dp, vertical = 10.dp).testTag("search-hit-${p.asin}")) {
+                                Text(p.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2)
+                                Text(listOf(p.set.takeIf { it.isNotBlank() && !p.label.contains(it, true) }, p.year.takeIf { it.isNotBlank() },
+                                    if (p.buy) "set to buy" else if (p.watch) "watched" else "not watched").filterNotNull().joinToString(" · "), color = Look.Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
                 // 2.3 (owner: "a button to [refresh all products at once] would be good"): every watched product is looked at now, one after another
                 if (products.any { it.watch }) {
@@ -2021,7 +2084,9 @@ class MainActivity : ComponentActivity() {
                                 val held = remember(r, st) { try { WatchService.instance?.engine?.storeNote(sx.key) } catch (e: Exception) { null } }
                                 if (held != null) Text(held, fontSize = 12.sp, lineHeight = 16.sp, color = Look.AmberText, modifier = Modifier.padding(top = 2.dp).testTag("store-held-${sx.key}"))
                             }
-                            TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) { Text("Sign in") }
+                            val signedHere = remember(r, st) { try { com.restalker.mobile.core.Stores.signed(store, sx.key, st.storeSigninAt[sx.key] ?: 0L) } catch (e: Exception) { false } }
+                            TextButton(onClick = { openBrowser(sx.signin) }, modifier = Modifier.testTag("store-signin-${sx.key}")) {
+                                Text(if (signedHere) "Signed in \u2713" else "Sign in", color = if (signedHere) Look.TealText else Color.Unspecified) }
                             Switch(checked = buysHere, onCheckedChange = { on ->
                                 store.setSettings { it.copy(storeBuy = if (on) (it.storeBuy + sx.key).distinct() else it.storeBuy - sx.key) }
                                 store.log("Buying at ${sx.name} switched ${if (on) "ON" else "OFF"} on this device.")
@@ -2240,6 +2305,8 @@ class MainActivity : ComponentActivity() {
      *  selection should be made at a time (if i select "notifications" then previously opened selections will automatically minimize)"). */
     private val openSecs = mutableStateListOf<String>()
     private val warnOpen = mutableStateOf(false)            // 1.1.13: the warnings list (Watch, the banner)
+    private val removing = mutableStateOf<Pair<String, String>?>(null)      // 1.1.14: Linked devices, Remove (asked first)
+    private val newOpen = mutableStateOf(false)             // 1.1.14: the new products of the central list (Watch, the banner)
     private val glossaryOpen = mutableStateOf(false)        // 1.1.12: the Glossary (Help and about) is folded until you open it
 
     // ------------------------------------------------------------------------------------------------------------ 2.15: red marks

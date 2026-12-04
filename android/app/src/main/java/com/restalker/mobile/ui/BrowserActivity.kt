@@ -23,7 +23,6 @@ import com.restalker.mobile.web.AmazonWeb
  *  with Home: it goes on again at once); otherwise a browser of its own (the sign-in is shared: the app keeps one set of Amazon
  *  cookies). Back goes back a page. Nothing is typed by the app. */
 class BrowserActivity : Activity() {
-    private var shared: AmazonWeb? = null
     private var own: WebView? = null
     private lateinit var box: FrameLayout
     private lateinit var note: TextView
@@ -44,8 +43,8 @@ class BrowserActivity : Activity() {
             val other = com.restalker.mobile.core.Stores.ofUrl(url)
             text = if (url == SIGNIN_URL) "Sign in to Amazon yourself. Tick \"Keep me signed in\" so the app stays signed in."
                    else if (other != null && url == other.signin) "Sign in to ${other.name} yourself. Tick \"Keep me signed in\" so the app stays signed in. Nothing is typed by the app."
-                   else if (other != null) "Restalker's browser at ${other.name} - watching pauses while it is open."
-                   else "Restalker's Amazon browser - watching pauses while it is open."
+                   else if (other != null) "Restalker's browser at ${other.name}. Watching goes on; only ${other.name}'s own looks pause while this is open."
+                   else "Restalker's Amazon browser - on a page of its own. Routine looks pause while it is open; a restock alert is still acted on."
             textSize = 14f; setTextColor(Color.DKGRAY); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val done = Button(this).apply { text = "Done"; setOnClickListener { finish() } }
@@ -67,7 +66,7 @@ class BrowserActivity : Activity() {
             window.insetsController?.setSystemBarsAppearance(light, light)
             root.requestApplyInsets()
         }
-        if (WatchService.instance == null) makeOwn()
+        makeOwn()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -76,52 +75,69 @@ class BrowserActivity : Activity() {
         w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
         w.settings.useWideViewPort = true; w.settings.loadWithOverviewMode = true
         w.settings.builtInZoomControls = true; w.settings.displayZoomControls = false
+        w.settings.databaseEnabled = true
         val agent = w.settings.userAgentString
-        w.settings.userAgentString = AmazonWeb.desktopAgent(agent)
-        AmazonWeb.lookLikeChrome(w.settings, agent)
+        // (the same face the watcher's page shows that site - a sign-in or a passed check belongs to the browser that made it)
+        val st0 = com.restalker.mobile.core.Stores.ofUrl(url)
+        val face = if (st0 == null) "desktop" else (try { WatchService.instance?.engine?.faceFor(st0.key) } catch (e: Exception) { null }) ?: "tablet"
+        AmazonWeb.applyFace(w.settings, agent, face)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) =
                 request.isForMainFrame && !AmazonWeb.allowed(request.url)
+            // (the page process ended - low memory: this screen closes instead of the whole app; open it again from where you came)
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                try { (view.parent as? ViewGroup)?.removeView(view); view.destroy() } catch (e: Throwable) { }
+                own = null
+                try { finish() } catch (e: Throwable) { }
+                return true
+            }
+            override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                val hook = AmazonWeb.testSite ?: return null                    // (tests only: nothing reaches the real internet)
+                val r = hook(request.url.toString(), request.method ?: "GET")
+                return if (r == null) android.webkit.WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+                else android.webkit.WebResourceResponse(r.first, "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), java.io.ByteArrayInputStream(r.second.toByteArray()))
+            }
         }
         own = w
         box.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         w.loadUrl(url ?: "https://www.amazon.com/")
     }
 
+    // 1.1.14 (owner, 2026-12-03: "It appears to just be opening a single browser page that is shared by all of the watched items,
+    // because I can see the page change and cycle through products ... the banner shows a static message not to touch the page
+    // because there is an active checkout"): this screen has a page of its OWN, always. Watching goes on behind it on the watcher's
+    // pages; only the site you have open here is left alone meanwhile (its looks pause - no page of it is asked for from two sides).
+    // What you do here - a sign-in, a store's check - counts for the watcher's pages too: one app, one set of sign-ins.
+    private var site: String? = null
+    /** (the tests: this screen's own page) */
+    val ownPage: WebView? get() = own
     override fun onStart() {
         super.onStart()
-        val svc = WatchService.instance ?: return
-        val aw = svc.web; shared = aw
+        if (own == null) makeOwn()
+        // (the watcher rests its pages between looks, and Android's "pause the timers" counts for every page of the app: this
+        //  page's must run while you use it - and the watcher does not rest its pages while this screen is shown)
+        try { own?.onResume(); own?.resumeTimers() } catch (e: Exception) { }
+        val other = com.restalker.mobile.core.Stores.ofUrl(url)
+        site = other?.key ?: "amazon"
         BrowserShown.on = true
-        aw.wake()                                          // (2.0: the page may have been resting between looks)
-        val busy = svc.engine.busyWith != "idle"
-        if (!busy) svc.engine.pausedFor = "you are using the browser"
-        else note.text = "A checkout is running right now - please don't tap in the page."
-        (aw.web.parent as? ViewGroup)?.removeView(aw.web)
-        aw.ctxWrap.baseContext = this
-        box.addView(aw.web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        if (!loadedOnce && url != null && !busy) aw.web.loadUrl(url!!)
-        loadedOnce = true
+        WatchService.instance?.engine?.let { e -> if (site == "amazon") e.pausedFor = "Amazon is open in the app's browser" else e.userAt = site }
     }
 
     override fun onStop() {
-        shared?.let { aw ->
-            (aw.web.parent as? ViewGroup)?.removeView(aw.web)
-            aw.ctxWrap.baseContext = applicationContext
-            aw.layoutDetached()
-            WatchService.instance?.engine?.pausedFor = null
-        }
-        shared = null
         BrowserShown.on = false
+        CookieManager.getInstance().flush()
+        // 1.1.14: you signed in at a store here (you left its sign-in for another page of that store) - Other stores says "Signed in"
+        try { com.restalker.mobile.core.Stores.noteBrowser(RkApp.store(), url, own?.url, System.currentTimeMillis())?.let { k ->
+            RkApp.store().log("${com.restalker.mobile.core.Stores.byKey(k)?.name ?: k}: signed in (seen in the app's browser)."); RkApp.changed() } } catch (e: Exception) { }
+        WatchService.instance?.engine?.let { e -> if (e.userAt == site) e.userAt = null; if (site == "amazon") e.pausedFor = null }
         // you may have signed in: checkouts may try again (if Amazon still wants a sign-in, it asks again and you are told)
         if (RkApp.store().settings().signinNeededAt > 0) { RkApp.store().setSettings { it.copy(signinNeededAt = 0) }; RkApp.store().log("Sign-in hold cleared (the browser was used).") }
-        // (1.1.11: a store you opened here - to sign in, or to pass its check yourself - is looked at again; if it still shows its
-        //  check, it rests again and nothing was lost)
-        com.restalker.mobile.core.Stores.ofUrl(url)?.let { st -> try { WatchService.instance?.engine?.send(com.restalker.mobile.core.Engine.Cmd.StoreOpened(st.key)) } catch (e: Exception) { } }
         // (1.1.11: the same for a store that asked to sign in at its checkout)
         if (RkApp.store().settings().storeSigninAt.isNotEmpty()) { RkApp.store().setSettings { it.copy(storeSigninAt = emptyMap()) }; RkApp.store().log("Store sign-in hold cleared (the browser was used).") }
-        CookieManager.getInstance().flush()
+        // (1.1.11: a store you opened here - to sign in, or to pass its check yourself - is looked at again; 1.1.14: and what its
+        //  check stopped is gone back for at once)
+        com.restalker.mobile.core.Stores.ofUrl(url)?.let { st -> try { WatchService.instance?.engine?.send(com.restalker.mobile.core.Engine.Cmd.StoreOpened(st.key)) } catch (e: Exception) { } }
         super.onStop()
     }
 
@@ -129,7 +145,7 @@ class BrowserActivity : Activity() {
     override fun onBackPressed() = goBack()
 
     private fun goBack() {
-        val w = shared?.web ?: own
+        val w = own
         if (w != null && w.canGoBack()) w.goBack() else finish()
     }
 
