@@ -781,6 +781,8 @@ class ScreenTests {
         compose.onNodeWithTag("tab2").performClick(); compose.waitForIdle()
         // 1.0.2: one entry for the restock - what was seen, what was done (and how it ended, once it has)
         // (the big-text pass runs after the normal one on the same day: its entry is there too - so: the joined entry, no separate lines)
+        // (1.1.14: that joined entry keeps the time of its first restock, so entries of other tests can stand above it - the list is moved to it)
+        try { compose.onNodeWithTag("log").performScrollToNode(androidx.compose.ui.test.hasText("In stock \$350.00 → checkout", substring = true)); compose.waitForIdle() } catch (e: AssertionError) { }
         assertTrue("one entry: restock + checkout - Activity has: " + com.restalker.mobile.core.ActivityLog.events(s.log().filter { com.restalker.mobile.core.ActivityLog.important(it) }).take(4).joinToString(" || ") { it.time + " " + it.text },
             compose.onAllNodesWithText("In stock \$350.00 → checkout", substring = true).fetchSemanticsNodes().isNotEmpty() &&
             compose.onAllNodesWithText("CHECKOUT started", substring = true).fetchSemanticsNodes().isEmpty() &&
@@ -818,8 +820,7 @@ class ScreenTests {
         compose.onNodeWithTag("list").performScrollToNode(hasTestTag("title"))
         compose.onNodeWithTag("add").performClick()
         // (Buy switched on first, the keyboard put away after typing: with big text on a small screen it covers the switch and Add)
-        compose.onNodeWithTag("f-buy").performScrollTo().performClick(); compose.waitForIdle()
-        compose.onNodeWithTag("f-buy").assertIsOn()
+        switchOn("f-buy")
         compose.onNodeWithTag("f-link").performTextInput("B0TEST0802")
         hideKeyboard(); compose.waitForIdle()
         compose.onNodeWithTag("f-buy").assertIsOn()
@@ -1519,11 +1520,39 @@ class ScreenTests {
     /** 1.1.3 (owner, 2026-11-24): Getting started folds to one line and stays folded, says what each step is for and links the guide;
      *  Watch all / Buy all for a group - Buy asks for the caps of the products that have none; stopping to watch all asks first. */
     /** Scrolls the list to [tag] and taps it - again when the list moved meanwhile (a row above it grew or shrank while it settled). */
+    // (1.1.14: with big text on a small screen "scroll to" stops as soon as a row's first pixels show - a tap in its middle then
+    //  lands under the bottom bar and does nothing: the list is moved on until the whole row is inside the list)
+    private fun clear(tag: String) {
+        try {
+            val list = compose.onNodeWithTag("list").fetchSemanticsNode().boundsInRoot
+            val n = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+            val full = n.positionInRoot.y + n.size.height
+            val over = full - (list.bottom - 24f)
+            if (over > 0f) {
+                compose.onNodeWithTag("list").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, over) }
+                compose.waitForIdle()
+            }
+        } catch (e: Throwable) { }
+    }
+
+    // (a switch in a form: tapped until it is on - the keyboard coming up can move the form under the tap)
+    private fun switchOn(tag: String) {
+        repeat(4) {
+            compose.onNodeWithTag(tag).performScrollTo(); compose.waitForIdle()
+            compose.onNodeWithTag(tag).performClick(); compose.waitForIdle()
+            val on = try { compose.onNodeWithTag(tag).assertIsOn(); true } catch (e: AssertionError) { false }
+            if (on) return
+            Thread.sleep(600); compose.waitForIdle()
+        }
+        compose.onNodeWithTag(tag).assertIsOn()
+    }
+
     private fun tapInList(tag: String) {
         var last: AssertionError? = null
         repeat(4) {
             try {
                 toList(hasTestTag(tag)); compose.waitForIdle()
+                clear(tag)
                 compose.onNodeWithTag(tag, useUnmergedTree = true).performClick(); compose.waitForIdle(); return
             } catch (e: AssertionError) { last = e; Thread.sleep(800); compose.waitForIdle() }
         }
