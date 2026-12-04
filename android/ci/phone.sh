@@ -36,6 +36,9 @@ adb shell am instrument -w -r -e debug false -e class $P.PhoneTests $P.test/andr
 fi
 if [ "$SCOPE" = "full" ] && ! grep -q "^OK (\|FAILURES\|Tests run" instrument_a.txt; then        # (ended without a result: say what it said, and run it once more)
   echo "--- phone+link tests ended without a result:"; tail -15 instrument_a.txt | cut -c1-200
+  # (1.1.14: and why the app's process ended - the phone's own crash notes, before they roll away)
+  echo "--- the phone's crash notes:"; adb logcat -d -b crash -t 120 2>/dev/null | cut -c1-260 | tail -60
+  adb logcat -d -t 4000 2>/dev/null | grep -i "chromium\|F libc\|F DEBUG\|has died\|application crash" | cut -c1-260 | tail -30
   sleep 5; adb shell am instrument -w -r -e debug false -e class $P.PhoneTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_a.txt 2>&1
 fi
 adb shell am force-stop $P 2>/dev/null || true; sleep 3
