@@ -106,6 +106,9 @@ class BrowserActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (own == null) makeOwn()
+        // (the watcher rests its pages between looks, and Android's "pause the timers" counts for every page of the app: this
+        //  page's must run while you use it - and the watcher does not rest its pages while this screen is shown)
+        try { own?.onResume(); own?.resumeTimers() } catch (e: Exception) { }
         val other = com.restalker.mobile.core.Stores.ofUrl(url)
         site = other?.key ?: "amazon"
         BrowserShown.on = true

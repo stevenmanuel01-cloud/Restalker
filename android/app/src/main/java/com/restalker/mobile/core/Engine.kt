@@ -982,7 +982,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 return
             }
             if (look.state == "unread") look = StoreRun.Look("unread", null, look.text + (try { sPage.facts() } catch (e: Exception) { "" }).let { if (it.isBlank()) "" else " [$it]" })
-            faceNote(key, look.state != "unread")
+            faceNote(key, look.state != "unread" && look.state != "check")       // (a robot check counts against the face it was shown to)
         } catch (e: Exception) { look = StoreRun.Look("unread", null, "the look stopped: ${e.message?.take(80)}") }
         // what this page cost (the newer looks weigh more: a browser that has a store's scripts in its cache pays less)
         (meter.of("store looks") - bytes0).takeIf { it > 0 }?.let { used ->
@@ -1113,7 +1113,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
         try { MiniJson.obj(store.readFile("store_faces.json") ?: "")?.forEach { (k, v) -> if (v == "tablet" || v == "desktop") m[k] = v as String } } catch (e: Exception) { } }
     private val faceFails = HashMap<String, Int>()
     private val faceStats = java.util.concurrent.ConcurrentHashMap<String, IntArray>()     // "<store>|<face>" -> read, not read
-    private fun faceOf(key: String): String = faces[key] ?: "tablet"
+    // (the first face: GameStop's pages were read as "desktop" on the owner's phone on 2026-12-03 - it keeps what worked; Best Buy and
+    //  Target were never read that way and Walmart showed its check at every cart - they start as what the device is)
+    private fun faceOf(key: String): String = faces[key] ?: (if (key == "gamestop") "desktop" else "tablet")
     fun faceFor(key: String): String = faceOf(key)
     private fun faceNote(key: String, read: Boolean) {
         val f = faceOf(key)
