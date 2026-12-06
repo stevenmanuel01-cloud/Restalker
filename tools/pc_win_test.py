@@ -60,6 +60,37 @@ def main(work, update_zip):
         z.extractall(work)
     folder = os.path.join(work, "Restalker")
     print("unpacked:", sorted(os.listdir(folder))[:12], "...", flush=True)
+    # (first the program itself for a few seconds, with its words kept: when it cannot start at all - a missing part, a Python it
+    #  does not run on - the reason is read here instead of a silent wait)
+    print("== a first start, to read what it says", flush=True)
+    try:
+        pre = subprocess.Popen(["py", "app.py"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        t0 = time.time(); up = False
+        while time.time() - t0 < 90 and pre.poll() is None:
+            if call("/api/status"):
+                up = True
+                break
+            time.sleep(2)
+        print(f"   after {time.time() - t0:.0f} s: " + ("its page answers" if up else f"it ended by itself with code {pre.poll()}" if pre.poll() is not None else "no answer yet"), flush=True)
+        if up:
+            print("   closing it again:", call("/api/quit", post=True, timeout=12), flush=True)
+            try:
+                pre.wait(40)
+            except Exception:
+                pass
+        if pre.poll() is None:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pre.pid)], capture_output=True)
+        try:
+            out = pre.communicate(timeout=20)[0] or ""
+        except Exception:
+            out = ""
+        print("   what it said (the last lines):\n" + "\n".join("      " + x[:300] for x in out.splitlines()[-45:]), flush=True)
+        print("   debug.log (the last lines):\n" + tail(os.path.join(folder, "debug.log"), 25), flush=True)
+        if not up:
+            return 4
+    except Exception as e:
+        print("   the first start could not be made:", e, flush=True)
+    time.sleep(5)
     print("== starting it the way a user does: start_app.bat", flush=True)
     subprocess.Popen(["cmd", "/c", "start_app.bat"], cwd=folder, creationflags=0x00000010)
     s = wait(lambda: call("/api/status"), 300, "the program's page answers")
