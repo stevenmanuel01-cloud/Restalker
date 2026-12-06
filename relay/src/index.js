@@ -8,7 +8,7 @@
 // Nothing here can buy anything: a sighting only ever makes a device look for itself.
 import * as L from "./logic.js";
 import CFG from "./discord.json";
-import { OWNER_SPKI_B64 } from "./owner_key.js";
+import { OWNER_SPKI_B64, READER_SPKI_B64 } from "./owner_key.js";
 
 const CROWD = "restalker-crowd-5e1f0c7a92b4";
 const RAW = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/";
@@ -59,9 +59,36 @@ export class Hub {
     this.sql.exec(`CREATE INDEX IF NOT EXISTS msgs_ch ON msgs(ch, id)`);
     this.sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS msgs_k ON msgs(ch, k) WHERE k IS NOT NULL`);
     this.mem = new Map(); this.win = { t0: Date.now(), n: 0, perDay: 0 };
+    // (2026-12-06: what the relay really handles a day, by kind - kept in memory, written down once a minute by tick())
+    this.cnt = null;
     this.pushed = new Map(); this.live = null;
     // (a device's "ping" is answered by Cloudflare itself - the relay is not woken and nothing is counted)
     try { this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")); } catch (e) { /* older runtime */ }
+  }
+
+  /** One more of this kind today (UTC). Nothing is written here - tick() writes the day's numbers down once a minute. */
+  count(kind, n = 1) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (!this.cnt || this.cnt.day !== day) {
+      let m = {};
+      try { m = JSON.parse(this.kvGet("cnt:" + day) || "{}"); } catch (e) { m = {}; }
+      this.cnt = { day, m, dirty: false };
+    }
+    this.cnt.m[kind] = (this.cnt.m[kind] || 0) + n; this.cnt.dirty = true;
+  }
+  countSave() {
+    const c = this.cnt;
+    if (!c || !c.dirty) return;
+    c.dirty = false;
+    this.kvSet("cnt:" + c.day, JSON.stringify(c.m));
+    const old = new Date(Date.now() - 4 * 86400_000).toISOString().slice(0, 10);
+    this.sql.exec("DELETE FROM kv WHERE k LIKE 'cnt:%' AND k < ?", "cnt:" + old);
+  }
+  countsOut() {
+    const out = {};
+    for (const r of this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'cnt:%' ORDER BY k DESC LIMIT 4").toArray()) { try { out[r.k.slice(4)] = JSON.parse(r.v); } catch (e) { /* skip */ } }
+    if (this.cnt) out[this.cnt.day] = this.cnt.m;
+    return out;
   }
 
   kvGet(k) { const r = this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray(); return r.length ? r[0].v : null; }
@@ -91,6 +118,7 @@ export class Hub {
     if ((await this.state.storage.getAlarm()) == null) await this.state.storage.setAlarm(Date.now() + 5_000);
   }
   async alarm() {
+    try { this.count("minute"); } catch (e) { /* never in the way */ }
     try { await this.tick(); }
     catch (e) { this.note("! tick: " + String(e).slice(0, 120)); }
     finally { await this.state.storage.setAlarm(Date.now() + 60_000); }
@@ -100,6 +128,7 @@ export class Hub {
     const u = new URL(req.url);
     try {
       await this.ensureAlarm();
+      try { this.count(u.pathname === "/v1/ws" ? "connect" : /^\/v1\/ch\//.test(u.pathname) ? "post" : u.pathname.replace(/^\/(v1\/|__)?/, "").slice(0, 20) || "root"); } catch (e) { /* never in the way */ }
       if (u.pathname === "/__cron") return json({ ok: true, alarm: await this.state.storage.getAlarm() });
       const mch = u.pathname.match(/^\/v1\/ch\/([a-z0-9-]{1,40})$/);
       if (mch && req.method === "POST") return await this.chPost(mch[1], req);
@@ -124,12 +153,13 @@ export class Hub {
         // one is set); handed on WITHOUT the devices' codes and sealed with the owner's public key - only the owner's side can open it,
         // wherever the answer passes through.
         const since = Number(u.searchParams.get("since") || 0) || (Date.now() - 72 * 3600_000);
-        const no = await this.ownerNo(req, u, "reports", String(since));
-        if (no) return no;
+        const who = await this.ownerWho(req, u, "reports", String(since), true);
+        if (who.no) return who.no;
+        // (the newest first; at most ~3 MB of text in one answer - the rest is asked for with a later "since")
         const rows = this.sql.exec("SELECT id, at, c, app, ver, title, note, text FROM reports WHERE at > ? ORDER BY id DESC LIMIT 200", since).toArray();
-        const out = [];
-        for (const r of rows) out.push(L.reportOut(r, (await this.sha(`rk-report:${r.c}`)).slice(0, 8)));
-        return json({ ok: true, now: Date.now(), n: out.length, enc: await this.seal(JSON.stringify({ now: Date.now(), reports: out })) });
+        const out = []; let size = 0;
+        for (const r of rows) { size += (r.text || "").length; if (out.length && size > 3_000_000) break; out.push(L.reportOut(r, (await this.sha(`rk-report:${r.c}`)).slice(0, 8))); }
+        return json({ ok: true, now: Date.now(), n: out.length, held: rows.length, enc: await this.seal(JSON.stringify({ now: Date.now(), reports: out }), who.key) });
       }
       if (u.pathname === "/v1/owner/notice" && req.method === "POST") {
         // A notice to EVERY device (owner, 2026-11-25): kept until it runs out, pushed at once to every device that holds its
@@ -206,9 +236,14 @@ export class Hub {
         }
         if (u.pathname === "/v1/report") {     // (owner: reports from everyone go to Discord, compiled once a day)
           if (this.rateHit("rep:" + c, 6 * 24)) return json({ ok: false, error: "too many" }, 429);
-          this.sql.exec(`INSERT INTO reports(at, c, app, ver, title, note, text) VALUES(?, ?, ?, ?, ?, ?, ?)`, now, c,
+          // (2026-12-06: the report is KEPT here and its number is the receipt the device shows as "delivered" - the reports are
+          //  read from here, sealed, by the side that mends what they show; the message service is no part of that way any more)
+          const rid = this.sql.exec(`INSERT INTO reports(at, c, app, ver, title, note, text) VALUES(?, ?, ?, ?, ?, ?, ?) RETURNING id`, now, c,
             String(b.app || "").slice(0, 10), String(b.ver || "").slice(0, 20), String(b.title || "").slice(0, 200),
-            String(b.note || "").slice(0, 1000), String(b.text || "").slice(0, 262_144));
+            String(b.note || "").slice(0, 1000), String(b.text || "").slice(0, 262_144)).one().id;
+          // (the newest 600 are kept, and at most 12 of one device - a device that reports every two hours cannot push the others out)
+          this.sql.exec("DELETE FROM reports WHERE c = ? AND id <= COALESCE((SELECT id FROM reports WHERE c = ? ORDER BY id DESC LIMIT 1 OFFSET 12), 0)", c, c);
+          this.sql.exec("DELETE FROM reports WHERE id <= COALESCE((SELECT id FROM reports ORDER BY id DESC LIMIT 1 OFFSET 600), 0)");
           // (2026-12-03, owner: "make sure you have access to the reports so we don't have to send them manually" - the free message
           //  service refuses his home's internet address, so his devices' reports never arrived where they are read.) A device that
           //  names its OWN private report channel has its report handed on to that channel from here: the same place, and the same
@@ -225,9 +260,9 @@ export class Hub {
               st = r.status;
               if (r.ok) await fetch(`https://ntfy.sh/${to}`, { method: "PUT", body: L.reportSummary(text), headers: { Title: `Restalker ${app} report (summary)`, Tags: "restalker-summary" } });
             } catch (e) { this.note("! report hand-on: " + String(e).slice(0, 80)); }
-            return json({ ok: true, fwd: st });
+            return json({ ok: true, fwd: st, id: rid, kept: true });
           }
-          return json({ ok: true });
+          return json({ ok: true, id: rid, kept: true });
         }
         if (u.pathname === "/v1/suggest") {
           const a = String(b.a || "");
@@ -307,23 +342,28 @@ export class Hub {
     return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("");
   }
   /** -> null when the request is the owner's (signed with the owner's key, or carrying the owner's secret); else the refusal. */
-  async ownerNo(req, u, what, extra) {
+  async ownerNo(req, u, what, extra) { return (await this.ownerWho(req, u, what, extra, false)).no || null; }
+  /** Who asks: { key } = allowed (the public key its answer is sealed with), { no } = the refusal. [reader]: the side that reads the
+   *  reports may ask this too (it may ask nothing else). */
+  async ownerWho(req, u, what, extra, reader) {
     const ip = req.headers.get("cf-connecting-ip") || "?";
     const key = String(this.env.DIGEST_TOPIC || ""), got = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-    if (key.length >= 16 && L.sameText(got, key)) return null;
+    if (key.length >= 16 && L.sameText(got, key)) return { key: OWNER_SPKI_B64 };
     const t = Number(u.searchParams.get("t") || 0), sig = L.b64uToBytes(u.searchParams.get("s") || "");
-    try {
-      if (sig && sig.length >= 128 && L.ownerFresh(t, Date.now())) {
-        const k = await crypto.subtle.importKey("spki", L.b64uToBytes(OWNER_SPKI_B64), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-        if (await crypto.subtle.verify("RSASSA-PKCS1-v1_5", k, sig, new TextEncoder().encode(L.ownerWords(what, t, extra)))) return null;
-      }
-    } catch (e) { /* not a signature */ }
-    if (this.rateHit("own:" + ip, 20)) return json({ ok: false, error: "too many" }, 429);
-    return json({ ok: false, error: "not allowed" }, 403);
+    for (const spki of (reader ? [OWNER_SPKI_B64, READER_SPKI_B64] : [OWNER_SPKI_B64])) {
+      try {
+        if (sig && sig.length >= 128 && L.ownerFresh(t, Date.now())) {
+          const k = await crypto.subtle.importKey("spki", L.b64uToBytes(spki), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+          if (await crypto.subtle.verify("RSASSA-PKCS1-v1_5", k, sig, new TextEncoder().encode(L.ownerWords(what, t, extra)))) return { key: spki };
+        }
+      } catch (e) { /* not a signature */ }
+    }
+    if (this.rateHit("own:" + ip, 20)) return { no: json({ ok: false, error: "too many" }, 429) };
+    return { no: json({ ok: false, error: "not allowed" }, 403) };
   }
-  /** Seals text with the owner's public key (a fresh AES-256-GCM key, itself sealed with RSA-OAEP): only the owner's side opens it. */
-  async seal(text) {
-    const pub = await crypto.subtle.importKey("spki", L.b64uToBytes(OWNER_SPKI_B64), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+  /** Seals text with a public key (a fresh AES-256-GCM key, itself sealed with RSA-OAEP): only the holder of its private half opens it. */
+  async seal(text, spki = OWNER_SPKI_B64) {
+    const pub = await crypto.subtle.importKey("spki", L.b64uToBytes(spki), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
     const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
     const aes = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
     const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, new TextEncoder().encode(text));
@@ -387,6 +427,7 @@ export class Hub {
   /** What a device sends over its open socket (1/20 of a request each): its sealed posts and its sightings. */
   async webSocketMessage(ws, msg) {
     const now = Date.now();
+    try { this.count("line_in"); } catch (e) { /* never in the way */ }
     let a; try { a = ws.deserializeAttachment() || {}; } catch (e) { a = {}; }
     if (now - (a.w0 || 0) > 10_000) { a.w0 = now; a.n = 0; }
     a.n = (a.n || 0) + 1;
@@ -584,6 +625,7 @@ export class Hub {
     const d = new Date(now), today = d.toISOString().slice(0, 10);
     if (d.getUTCHours() * 60 + d.getUTCMinutes() >= 16 * 60 + 7 && this.kvGet("daily") !== today) { this.kvSet("daily", today); out.daily = await this.daily(); }
     this.kvSet("tick_at", now);
+    try { this.countSave(); } catch (e) { this.note("! counts: " + String(e).slice(0, 80)); }
     out.told = this.tellActive(now);
     return out;
   }
@@ -760,6 +802,10 @@ export class Hub {
       last, crowdReadAt: Number(this.kvGet("crowd_at") || 0), tickAt: Number(this.kvGet("tick_at") || 0),
       alarm: await this.state.storage.getAlarm(), discord: !!(CFG.channels && CFG.channels.all_restocks),
     };
+    // (2026-12-06: the relay's real work by day and kind - "connect" = a device opening its line, "line_in" = a line a device sent
+    //  over it (20 of them count as one request with Cloudflare), "minute" = the relay's own every-minute round, the rest = one
+    //  request each; with devicesDay it says how many requests a device costs a day)
+    try { out.work = this.countsOut(); out.reportsHeld = one("SELECT COUNT(*) AS n FROM reports"); out.devices24h = one("SELECT COUNT(*) AS n FROM seen WHERE at > ?", now - 24 * 3600_000); } catch (e) { /* older store */ }
     if (withLog) out.log = JSON.parse(this.kvGet("log") || "[]");
     return out;
   }
