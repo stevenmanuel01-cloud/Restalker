@@ -11,7 +11,7 @@ def check(n, ok, more=""):
 
 import app, lifeline, phonelink, report, amazon_buy, updater, relay, matrix
 app.log = lambda *a, **k: None
-check("0 every file says v169", app.KIT_VERSION == "v169" and all(getattr(m, "VERSION", "v169") == "v169" for m in (lifeline, phonelink, report, amazon_buy, updater, relay)))
+check("0 every file says the same version (v169 or later)", int(app.KIT_VERSION[1:]) >= 169 and all(getattr(m, "VERSION", app.KIT_VERSION) == app.KIT_VERSION for m in (lifeline, phonelink, report, amazon_buy, updater, relay)))
 
 # ---------------------------------------------------------------- A: the net under Start again / an update
 d = tempfile.mkdtemp()
@@ -52,7 +52,7 @@ check("A7 at most 3 starts by itself within the hour - then it says so and stops
 d2 = tempfile.mkdtemp(); s1 = lifeline.want_restart(d2, start=False); time.sleep(0.01); s2 = lifeline.want_restart(d2, start=False); started.clear()
 check("A8 an older watcher (its note was replaced by a newer one) starts nothing", s1 != s2 and lifeline.ensure(d2, s1, wait=0, sleep=lambda x: None, starting=lambda f: False, start=lambda f, why: (started.append(1), True)[1]) == "came up" and not started)
 usrc = open(os.path.join(P, "updater.py"), encoding="utf-8").read(); asrc = open(os.path.join(P, "app.py"), encoding="utf-8").read()
-check("A9 the note is written before the starter is started, and the new copy takes it away at its start", usrc.index("lifeline.want_restart(HERE)") < usrc.index("lifeline.start_outside(rb, HERE)")
+check("A9 the note is written before this copy closes (v170: with this copy's number), and the new copy takes it away at its start", usrc.index("lifeline.want_restart(HERE, pid=os.getpid())") < usrc.index("if SHUTDOWN:")
       and asrc.index("lifeline.restart_done(") < asrc.index("lifeline.start_reaper("))
 # the watcher process itself is never ended with the program
 lifeline.KEEP_ALIVE.clear(); lifeline.KEEP_ALIVE.add("--ensure")
@@ -78,27 +78,24 @@ relay.report("x", "", "t", to="https://evil.example/x"); a = sent[-1][2]
 relay.report("x", "", "t", to="rkr-short"); b = sent[-1][2]
 relay.report("x", "", "t"); c = sent[-1][2]
 check("B2 anything that is not a report channel is never named (adversarial)", "to" not in a and "to" not in b and "to" not in c)
-report.direct = lambda: True; report.RETRY_WAIT = 0
-report._later_box.update(body=None, tries=0, thread=None)
-import threading as _th
-class NoThread:
-    def __init__(self, *a, **k): pass
-    def start(self): pass
-    def is_alive(self): return True
-report.threading.Thread = NoThread
-ok, code = report.send("Restalker v169 - diagnostics\nline\n", "sent by you", put=lambda u, h, b: 429)
-report.threading.Thread = _th.Thread
-check("B3 THE FAULT: the message service refuses this home's address -> the relay hands the report on to this PC's own channel", ok and sent[-1][2].get("to") == code and sent[-1][2]["title"].startswith("[owner]") and report._st["via"] == "relay", (ok, sent[-1][2].get("to"), code))
-relay._call = lambda m, path, body=None, timeout=10.0, http=None: {"ok": True, "fwd": 429}
+# (B3-B5 tested the way of v169: the message service first, and when it refused this home's address the relay handed the report on
+#  to this PC's own channel there. v170 took the message service out of the way: the relay KEEPS the report and its receipt is the
+#  delivery - pc_v170_test.py, section B. In its new form:)
+report.direct = lambda: True
+report.WAITING_FILE = os.path.join(tempfile.mkdtemp(), "report_waiting.json")
+relay._call = lambda m, path, body=None, timeout=10.0, http=None, raw=None: (sent.append((m, path, body)), {"ok": True, "id": 9, "kept": True})[1]
+ok, code = report.send("Restalker v170 - diagnostics\nline\n", "sent by you")
+check("B3 THE FAULT (the message service refuses this home's address): the report goes to the relay, which keeps it - delivered with its receipt",
+      ok and sent[-1][1] == "/v1/report" and sent[-1][2]["title"].startswith("[owner]") and report._st["via"] == "relay" and report._st["receipt"] == "9" and report._waiting() is None, (ok, report._st))
+relay._call = lambda m, path, body=None, timeout=10.0, http=None, raw=None: {"ok": True}
 logs = []; report.LOG = logs.append
-report.threading.Thread = NoThread
-ok, code = report.send("x\n", "sent by you", put=lambda u, h, b: 429)
-report.threading.Thread = _th.Thread
-check("B4 the relay took it but could not hand it on: said in plain words (and kept for the later tries)", ok and any("handing it on did not work" in l and "429" in l for l in logs) and report._later_box["body"] is not None, logs[-1:])
+ok, code = report.send("x\n", "sent by you")
+check("B4 the relay answered but without a receipt: NOT delivered - said in plain words, and kept to be sent again", ok is False and any("NOT delivered yet" in l for l in logs) and report._waiting() is not None, logs[-1:])
+report._waiting_save(None)
 report.direct = lambda: False; sent.clear()
-relay._call = lambda m, path, body=None, timeout=10.0, http=None: (sent.append(body), {"ok": True})[1]
-ok, who = report.send("x\n", "why", put=lambda u, h, b: 200)
-check("B5 another user's PC: its report names no channel (the team's daily digest, as before)", ok and sent and "to" not in sent[-1])
+relay._call = lambda m, path, body=None, timeout=10.0, http=None, raw=None: (sent.append(body), {"ok": True, "id": 10, "kept": True})[1]
+ok, who = report.send("x\n", "why")
+check("B5 another user's PC: its report names no channel and no owner mark", ok and sent and "to" not in sent[-1] and not sent[-1]["title"].startswith("[owner]") and who == "the Restalker team")
 relay._call = relay._call_real; report._later_box.update(body=None, tries=0, thread=None); report.LOG = None
 
 # ---------------------------------------------------------------- C: a phone removes a linked device; the phones are told who was removed
@@ -136,7 +133,7 @@ r5 = app._central_news(fetch=lambda: L2, path=f, have=set())
 check("D7 ... and it does not come back for the same products", r5 == [])
 check("D8 a list that cannot be read changes nothing (adversarial)", app._central_news(fetch=lambda: {"products": []}, path=f, have=set()) == [] and app._central_news(fetch=lambda: "junk", path=f, have=set()) == []
       and sorted(json.load(open(f))) == ["B0AAAAAAA1", "B0AAAAAAA2", "B0BBBBBBB1", "B0BBBBBBB2"])
-i = asrc.index("def _add_central_list(fetch=None, only=None)"); blk = asrc[i:i + 4000]
+i = asrc.index("def _add_central_list(fetch=None, only=None"); blk = asrc[i:i + 4000]
 check("D9 only the offered ones are added, each without a cap (not watched, not bought until you type one)", "if only is not None and a not in only:" in blk and 't["needs_cap"] = True' in blk)
 check("D10 the banner has the offer, hidden while there is none", 'id="newBtn"' in asrc and 'style="display:none' in asrc[asrc.index('id="newBtn"'):asrc.index('id="newBtn"') + 200] and "async function newProducts" in asrc)
 
@@ -167,7 +164,7 @@ allsrc = "".join(open(os.path.join(dp, fn), encoding="utf-8", errors="replace").
 check("F1 nothing of it is left in the program", not re.search(r"qtyfacts|qtyFacts|cart_facts|bb_qty_facts", allsrc))
 for fn in ("store_engine.js", "bb_engine.js"):
     es = open(os.path.join(P, "buyer_engine", fn), encoding="utf-8").read()
-    check(f"F2 {fn}: one of a product per order, as always (exactly 1, or nothing is ordered)", "not 1'" in es and "qty1" in es and "v169" in es)
+    check(f"F2 {fn}: one of a product per order, as always (exactly 1, or nothing is ordered)", "not 1'" in es and "qty1" in es and re.search(r"v1(69|[7-9]\d)", es))
 
 # ---------------------------------------------------------------- G: the pages still parse
 r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pc_jscheck.py"), P], capture_output=True, text=True)

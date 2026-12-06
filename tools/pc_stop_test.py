@@ -67,18 +67,22 @@ with sync_playwright() as pw:
     page.click("#stopBtn")
     page.wait_for_function("document.getElementById('statusText').innerText.includes('STOPPED')", timeout=15000)
     time.sleep(2.0)                                 # (a few more status answers arrive: they must not turn it back)
-    say("B2 after Stop the big button says 'Stopped' - not 'Actively watching' (the owner's report)", page.inner_text("#startBtn") == "Stopped" and page.is_disabled("#startBtn"), page.inner_text("#startBtn"))
+    # (v170, owner 2026-12-05: "the pc version still doesn't restart when I click the start button (after stopping it)" - the big button
+    #  was greyed out ("Stopped"); it IS the Start again button now)
+    say("B2 after Stop the big button says 'Start again' and can be pressed - not 'Actively watching', not greyed out (the owner's reports)", page.inner_text("#startBtn") == "Start again" and not page.is_disabled("#startBtn"), page.inner_text("#startBtn"))
     st = page.inner_text("#statusText")
     say("B3 next to STOPPED there is a 'Start again' button, and no instruction to go to the folder and open start_app.bat by hand",
         page.locator("#startAgainBtn").count() == 1 and "Start again" in st and "start_app.bat" not in st, st[:200])
     say("B4 the diagnostics and 'Report problem' are still there after Stop", "Download diagnostics" in st and "Report problem" in st)
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("document.getElementById('statusText').innerText.includes('STOPPED')", timeout=15000)
-    say("B5 the page opened or reloaded while the program is stopped shows the same: Stopped, with Start again", page.inner_text("#startBtn") == "Stopped" and page.locator("#startAgainBtn").count() == 1)
-    page.click("#startAgainBtn")
+    say("B5 the page opened or reloaded while the program is stopped shows the same: Start again on the big button and next to STOPPED", page.inner_text("#startBtn") == "Start again" and not page.is_disabled("#startBtn") and page.locator("#startAgainBtn").count() == 1)
+    page.click("#startBtn")                          # (v170: the BIG button - the one the owner pressed)
     page.wait_for_function("document.getElementById('statusText').innerText.includes('STARTING AGAIN')", timeout=8000)
+    spin = page.locator("#startBtn .rk-spin").count() == 1 and page.is_disabled("#startBtn")
+    page.evaluate("startAgain()")                    # (pressed again while it starts: still one start)
     time.sleep(1.2)
-    say("B6 Start again asks the program to start itself afresh (once) and the page says so", len(calls) == 1 and "STARTING AGAIN" in page.inner_text("#statusText"), (len(calls), page.inner_text("#statusText")[:80]))
+    say("B6 the big button asks the program to start itself afresh (once, also when pressed twice), shows a turning circle, and the page says so", len(calls) == 1 and spin and "STARTING AGAIN" in page.inner_text("#statusText"), (len(calls), spin, page.inner_text("#statusText")[:80]))
     # the fresh copy of the program answers
     app.BOOT_ID = "fresh-copy-1"; app.STATE["stopped_all"] = False; app.STATE["running"] = True
     try:

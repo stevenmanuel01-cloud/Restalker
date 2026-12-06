@@ -105,6 +105,9 @@ report.BUILD = lambda: "--- a ---\n(sweeper section failed: boom)\n"; report.LOG
 report.direct = lambda: True; report.auto_on = lambda: True; report.code = lambda: "rkr-test"; sent = []
 # (v168: each report is followed by its short summary - a message of its own, not counted as a report here)
 put = lambda url, headers, body: (None if str(headers.get("Title") or "").endswith("(summary)") else sent.append((headers.get("Message"), body.decode()[:120])), 200)[1]
+# (v170: a report goes to the relay and counts with its receipt - what goes out is caught there)
+report._kept = lambda title, small: (sent.append((str(title).replace("[owner] ", "", 1), small[:120])), str(len(sent)))[1]
+report.WAITING_FILE = os.path.join(tempfile.mkdtemp(), "report_waiting.json")
 got = report.check_once(put)
 say("8c after a start a failed part is reported by itself, the report begins with the SELF-CHECK line, and you are told once", got == ["sweeper"] and len(sent) == 1 and "SELF-CHECK: 1 PART(S) FAILED: sweeper" in sent[0][1] and tl == ["self-check"], sent)
 report.check_once(put)

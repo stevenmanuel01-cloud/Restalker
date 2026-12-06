@@ -93,17 +93,19 @@ o = report.no_orders(t)
 check("E1 no order number of any store is left", not any(x in o for x in ("102030000000", "111-1000000-2000001", "BBY01-806123456789", "9912345678")), o)
 check("E2 everything else is left", all(x in o for x in ("target_hobbit $89.99 order (hidden)", "order at GameStop unclear", "one order per product", "order 2 of 3", "cap $120.00", "B0TEST0001", "2026-11-30")), o)
 sent = {}
-import relay
-relay.report = lambda why, note, text, **k: (sent.update(text=text), True)[1]
+import relay, tempfile as _tf
+# (v170: every report goes to the relay, which keeps it - also the owner's own; so order numbers are taken out of every report)
+report.WAITING_FILE = os.path.join(_tf.mkdtemp(), "report_waiting.json")
+report._kept = lambda title, small: (sent.update(text=small, title=title), "1")[1]
 keep = report.direct
 report.direct = lambda: False
 report.send(t, "test")
 report.direct = keep
 check("E3 the report to the team goes out without them", "(hidden)" in sent.get("text", "") and "102030000000" not in sent.get("text", ""), sent)
-got = {}
+sent.clear()
 _keep_direct = report.direct
 report.direct = lambda: True
-report.send(t, "test", put=lambda url, headers, body: (got.setdefault("body", body), 200)[1])     # (v168: the first one is the report file; its summary follows)
+report.send(t, "test")
 report.direct = _keep_direct
-check("E4 the owner's own report is not changed", "102030000000" in (got.get("body") or b"").decode("utf-8", "replace") and b"(hidden)" not in (got.get("body") or b""), str(got)[:200])
+check("E4 the owner's own report is kept on the relay too now: no order number in it either (v170)", "(hidden)" in sent.get("text", "") and "102030000000" not in sent.get("text", "") and sent.get("title", "").startswith("[owner]"), str(sent)[:200])
 print(f"\n{sum(out)} of {len(out)} passed"); sys.exit(0 if all(out) else 1)

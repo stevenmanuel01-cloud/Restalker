@@ -18,21 +18,23 @@ sl = report.slim(big)
 check("A1 the smaller form leaves the long lists out and says so", len(sl) < 5000 and "left out of the smaller form" in sl and "last line" in sl and "this PC" in sl, len(sl))
 huge = "--- a ---\n" + "y" * 600000 + "\nTHE END"
 check("A2 what is still too long is cut in the middle, the end stays", len(report.slim(huge)) <= report.SLIM_MAX + 200 and report.slim(huge).endswith("THE END") and "middle of the report was left out" in report.slim(huge))
-import relay
+import relay, tempfile as _tf
+# (A3-A5 tested the way of v167: the message service first, the relay only when it refused. v170 turned that round - the relay
+#  keeps every report and its receipt is the delivery; pc_v170_test.py, section B. In its new form:)
 sent = {}
-relay.report = lambda title, note, text, **k: (sent.update(title=title, text=text), True)[1]
 report.direct = lambda: True
-report.RETRY_WAIT = 0
-def refuse(url, headers, body): raise OSError("[Errno 10054] An existing connection was forcibly closed by the remote host")
-ok, code = report.send(big, "sent by you", put=refuse)
-check("A3 the message service refuses: the report goes through the relay", ok and sent.get("title", "").startswith("[owner]") and report._st.get("via") == "relay", (ok, sent.get("title")))
+report.WAITING_FILE = os.path.join(_tf.mkdtemp(), "report_waiting.json")
+report._kept = lambda title, small: (sent.update(title=title, text=small), "3")[1]
+ok, code = report.send(big, "sent by you")
+check("A3 the report goes through the relay and is delivered with its receipt", ok and sent.get("title", "").startswith("[owner]") and report._st.get("via") == "relay" and report._st.get("receipt") == "3", (ok, sent.get("title")))
 check("A4 on that way no order number is in it", "200015731339338" not in sent.get("text", "x200015731339338") and "(hidden)" in sent.get("text", ""))
 sent.clear()
-ok2, _ = report.send("small order 200015731339338", "sent by you", put=lambda u, h, b: 200)
-check("A5 the message service works: it goes there, unchanged, and not to the relay", ok2 and not sent and report._st.get("via") == "direct")
-relay.report = lambda title, note, text, **k: False
-ok3, _ = report.send("x", "sent by you", put=refuse)
-check("A6 both ways refuse: said so, not 'sent'", ok3 is False and report._st.get("error"))
+ok2, _ = report.send("small order 200015731339338", "sent by you")
+check("A5 a small report goes the same way (the message service is no longer asked first)", ok2 and "200015731339338" not in sent.get("text", "x200015731339338") and report._st.get("via") == "relay")
+report._kept = lambda title, small: None
+ok3, _ = report.send("x", "sent by you")
+check("A6 the relay does not take it: said so, not 'sent' (v170: and it is kept to be sent again)", ok3 is False and report._st.get("error") and report._waiting() is not None)
+report._waiting_save(None)
 src_app = open(os.path.join(P, "app.py"), encoding="utf-8").read()
 check("A7 a report that cannot be sent no longer blocks the page with a pop-up", "alert('The report could not be sent" not in src_app and "rkNote('The report could not be sent" in src_app)
 check("A8 one Diagnostics button; the automatic copy is under Help with its time", 'saved copy</a>' not in src_app and "Last automatic copy of the diagnostics" in src_app and "/api/diagnostics-saved-at" in src_app)
@@ -357,7 +359,7 @@ left = os.listdir("alert_pages")
 check("H10 THE FAULT OF 2026-12-03: sixty pages of one Walmart product no longer push the Amazon alert pages out", sum(1 for n in left if "_amazon_" in n) == 3 and sum(1 for n in left if "_amazon_" not in n) == app.ALERT_PAGES_KEEP, (len(left), sum(1 for n in left if "_amazon_" in n)))
 
 # ---------------------------------------------------------------- I: small things
-check("I1 the banner has 'Add preloaded products'; the table no longer has the old button", 'id="preBtn"' in src_app and ">Add preloaded products</button>" in src_app and "Add every product Restalker knows" not in open(os.path.join(P, "matrix_ui.py"), encoding="utf-8").read())
+check("I1 the banner has the list button (v170: 'Add all MTG products', and 'Add newest MTG products' next to it); the table no longer has the old button", 'id="preBtn"' in src_app and ">Add all MTG products</button>" in src_app and 'id="preNewBtn"' in src_app and "Add every product Restalker knows" not in open(os.path.join(P, "matrix_ui.py"), encoding="utf-8").read())
 qi = {}
 amazon_buy.qty_of = lambda k: 3; amazon_buy.qty_bought = lambda k, store=None: 2; amazon_buy._qty_rec = lambda k: {}
 amazon_buy.lifetime_bought = lambda k: 2

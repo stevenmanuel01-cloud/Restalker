@@ -22,6 +22,9 @@ report.BUILD = lambda: "--- a ---\nall fine\n"
 sent = []
 # (v168: each report is followed by its short summary - a message of its own, not counted as a report here)
 put = lambda url, headers, body: (None if str(headers.get("Title") or "").endswith("(summary)") else sent.append((headers.get("Message"), body.decode()[:200])), 200)[1]
+# (v170: a report goes to the relay and counts with its receipt; the message service is only the reserve - what goes out is caught there)
+report._kept = lambda title, small: (sent.append((str(title).replace("[owner] ", "", 1), small[:200])), str(len(sent)))[1]
+report.WAITING_FILE = os.path.join(tempfile.mkdtemp(), "report_waiting.json")
 faults = ["tracker alerts are not heard: the alert browser has not connected for 31 min", "the PC has only 0.6 GB of free memory left"]
 report.HEALTH = lambda: list(faults)
 t0 = 1_800_000_000.0

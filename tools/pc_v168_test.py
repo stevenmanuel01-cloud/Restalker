@@ -80,9 +80,11 @@ try:
     ok3 = lifeline.start_outside(r"C:\kit\_update\restart.bat", r"C:\kit")
 finally:
     os.name = real_name; lifeline.subprocess.Popen = real_popen
-check("A9 the starter could not be started: said so (the program then stays open and says what to do)", ok3 is False and not lifeline.KEEP_ALIVE)
+check("A9 the starter could not be started this way: said so (v170: the other two ways still stand, and the program closes in every case)", ok3 is False and not lifeline.KEEP_ALIVE)
 src = open(os.path.join(P, "updater.py"), encoding="utf-8").read()
-check("A10 the program closes only AFTER the starter was started (order kept)", src.index("lifeline.start_outside(rb, HERE)") < src.index("if SHUTDOWN:") and "could not start the new version by itself" in src)
+# (v170: three ways instead of one - Task Scheduler, a window of its own, the watcher - and this copy closes in every case)
+check("A10 the program closes only AFTER the starters were started (order kept)", src.index('lifeline.start_outside(rb, HERE, "window")') < src.index("if SHUTDOWN:") and
+      src.index("_task_start(rb)") < src.index("if SHUTDOWN:") and "this copy closes all the same" in src)
 lifeline.KEEP_ALIVE.clear()
 
 # ---------------------------------------------------------------- B: a stopped PC says so with every post
@@ -119,50 +121,30 @@ check("C2 it has the head of the report and the newest lines that matter", sm.st
 check("C3 the same line at another moment is in it once", sm.count("NEW MENTION") == 1, sm.count("NEW MENTION"))
 check("C4 no order number in it", "200015948450933" not in sm)
 check("C5 a huge report still gives a summary within the limit", len(report.summary(big + "FAILED x\n" * 50000)) <= report.SUMMARY_MAX and len(report.summary("")) < 80 and len(report.summary(b"bytes \xff FAILED\n" * 3)) > 0)
+# (C6-C13 tested the way of v168: the free message service first, the relay when it refused, the refused report kept in memory for
+#  3 hours. v170 turned that round - the relay first, "delivered" only with its receipt, the report kept in a file and sent again
+#  for two days: pc_v170_test.py, section B. What still holds from here is checked in its new form:)
 report.direct = lambda: True
-report.RETRY_WAIT = 0
-puts = []
-def take(url, headers, body): puts.append((headers.get("Title"), headers.get("Filename"), body)); return 200
-report._later_box.update(body=None, tries=0)
-ok, code = report.send(big, "sent by you", put=take)
-check("C6 a report that is taken: the file, then its summary as a plain message", ok and [p[0] for p in puts] == ["Restalker desktop report", "Restalker desktop report (summary)"] and puts[0][1] and not puts[1][1]
-      and len(puts[1][2]) <= report.SUMMARY_MAX and report._later_box["body"] is None, [p[:2] for p in puts])
-import relay
-relayed = []
-relay.report = lambda title, note, text, **k: (relayed.append(title), True)[1]
-relay.last_fwd = lambda: 200
-started = []
-real_thread = report.threading.Thread
-class NoThread:
-    def __init__(self, *a, **k): started.append(k.get("name"))
-    def start(self): pass
-    def is_alive(self): return True
-report.threading.Thread = NoThread
-def refuse(url, headers, body): return 429
-ok, code = report.send(big, "sent by you", put=refuse)
-report.threading.Thread = real_thread
-check("C7 refused by the message service: through the relay as before - AND kept to be tried again", ok and relayed and report._later_box["body"] is not None and started == ["report-later"], (ok, relayed, started))
-check("C8 the diagnostics say a report is waiting", "tried again every 15 minutes" in report.status())
-check("C9 still refused: it stays kept", report.later_once(put=refuse) is False and report._later_box["body"] is not None and report._later_box["tries"] == 1)
-puts.clear()
-check("C10 taken at a later try: the file and its summary go out, nothing is kept any more", report.later_once(put=take) is True and report._later_box["body"] is None
-      and [p[0] for p in puts] == ["Restalker desktop report", "Restalker desktop report (summary)"], [p[:2] for p in puts])
-check("C11 nothing kept: a try does nothing", report.later_once(put=refuse) is True and "tried again every" not in report.status())
-report._later_box.update(body=b"x", why="w", tries=report.LATER_TRIES - 1)
-check("C12 after the last try it is given up (no endless tries)", report.later_once(put=refuse) is True and report._later_box["body"] is None)
-report._later_box.update(body=b"old", why="w", tries=5)
-report.threading.Thread = NoThread
-report._later_box["thread"] = None
-report._later(b"new", "newer")
-report.threading.Thread = real_thread
-check("C13 a newer refused report takes the place of the older one (only the newest is kept)", report._later_box["body"] == b"new" and report._later_box["tries"] == 0)
-def boom(url, headers, body): raise OSError("net down")
-check("C14 no internet at a later try: kept, no error", report.later_once(put=boom) is False and report._later_box["body"] == b"new")
-report._later_box.update(body=None, tries=0, thread=None)
+report.WAITING_FILE = os.path.join(tempfile.mkdtemp(), "report_waiting.json")
+taken = []
+ok, code = report.send(big, "sent by you", kept=lambda title, small: (taken.append((title, small)), "5")[1])
+check("C6 a report that is taken counts as delivered, and nothing is kept", ok and len(taken) == 1 and report._waiting() is None and "200015948450933" not in taken[0][1])
+ok, code = report.send(big, "sent by you", kept=lambda title, small: None)
+check("C7 a report that is not taken is kept to be sent again - and the diagnostics say that it waits", ok is False and report._waiting() is not None and "wait" in report.waiting_text().lower(), report.waiting_text())
+check("C9 still not taken: it stays kept", report.later_once(kept=lambda title, small: None) is False and report._waiting() is not None)
+check("C10 taken at a later try: nothing is kept any more", report.later_once(kept=lambda title, small: "6") is True and report._waiting() is None)
+check("C11 nothing kept: a try does nothing", report.later_once(kept=lambda title, small: None) is True)
+report.send(big, "older", kept=lambda title, small: None); report.send(big, "newer", kept=lambda title, small: None)
+check("C13 a newer report that was not taken takes the place of the older one (only the newest is kept)", (report._waiting() or {}).get("why") == "newer" and (report._waiting() or {}).get("tries") == 1)
+report._waiting_save(None)
+def boom(title, small): raise OSError("net down")
+report.send(big, "kept one", kept=lambda title, small: None)
+check("C14 no internet at a later try: kept, no error", report.later_once(kept=boom) is False and (report._waiting() or {}).get("why") == "kept one")
+report._waiting_save(None)
 report.direct = lambda: False
-puts.clear(); relayed.clear()
-ok, who = report.send(big, "x", put=take)
-check("C15 another user's PC: as before, only through the relay (no direct message, no summary there)", ok and not puts and relayed and report._later_box["body"] is None)
+taken.clear()
+ok, who = report.send(big, "x", kept=lambda title, small: (taken.append(title), "8")[1])
+check("C15 another user's PC: through the relay, without the owner's mark", ok and taken == ["x"] and who == "the Restalker team" and report._waiting() is None)
 
 # ---------------------------------------------------------------- D: (v169: the cart-quantity recording of v168 was taken out again -
 #      the owner decided against several of a product in one order; pc_v169_test.py checks that it is gone)
