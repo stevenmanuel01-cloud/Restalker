@@ -4,6 +4,13 @@ on:
   push:
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
+    inputs:
+      probe:
+        description: "1 = only the look at the REAL stores from a test phone (no app tests, nothing is released)"
+        default: ""
+      only:
+        description: "with probe: which parts (measure,gamestop,target,bestbuy,walmart,amazon) - empty = all"
+        default: ""
 
 concurrency:
   group: android-${{ github.ref }}
@@ -140,9 +147,40 @@ jobs:
             android/app/build/reports/tests/
           if-no-files-found: warn
 
+  # 1.1.15: a look at the REAL stores from a virtual phone on the open internet (asked for by hand only): what the app's own browser
+  # part gets from real product pages - no sign-in, nothing is put in a cart, nothing is ordered. Its notes are in this job's log.
+  probe:
+    needs: build
+    if: needs.build.outputs.ok == 'true' && github.event.inputs.probe == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: apk }
+      - name: Enable KVM (fast virtual phone)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Look at the real stores
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          cores: 3
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: RK_ONLY="${{ github.event.inputs.only }}" bash android/ci/probe.sh
+
   phone:
     needs: build
-    if: needs.build.outputs.ok == 'true' && needs.build.outputs.tested == ''
+    if: needs.build.outputs.ok == 'true' && needs.build.outputs.tested == '' && github.event.inputs.probe != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -193,7 +231,7 @@ jobs:
   # film the store asks for). Its result is needed before the bundle is handed over.
   phone-play:
     needs: build
-    if: needs.build.outputs.ok == 'true' && needs.build.outputs.tested == ''
+    if: needs.build.outputs.ok == 'true' && needs.build.outputs.tested == '' && github.event.inputs.probe != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

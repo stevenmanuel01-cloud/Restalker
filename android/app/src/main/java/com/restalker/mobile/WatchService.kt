@@ -38,6 +38,8 @@ class WatchService : Service() {
         web = AmazonWeb(this); web.create()
         storeWeb = AmazonWeb(this); storeWeb.create()
         peekWeb = AmazonWeb(this); peekWeb.create()
+        // 1.1.15: the three pages are really drawn - in a window of the app's own that is never shown (web/PageHost.kt)
+        try { if (com.restalker.mobile.web.PageHost.start(this)) { web.host(); storeWeb.host(); peekWeb.host() } } catch (e: Throwable) { }
         val store = RkApp.store()
         startRx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()); startAt = System.currentTimeMillis()
         // 2.2: the PC and the other phones apart (Who buys: pc / phone / both decides what the PC's buying means for this phone)
@@ -125,6 +127,7 @@ class WatchService : Service() {
         engine.send(Engine.Cmd.Quit)
         thread?.interrupt()
         web.destroy(); try { storeWeb.destroy(); peekWeb.destroy() } catch (e: Exception) { }
+        try { com.restalker.mobile.web.PageHost.stop() } catch (e: Throwable) { }
         try { wake?.release() } catch (e: Exception) {}
         super.onDestroy()
     }

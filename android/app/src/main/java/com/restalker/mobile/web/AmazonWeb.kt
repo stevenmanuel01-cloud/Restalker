@@ -112,10 +112,28 @@ class AmazonWeb(private val appCtx: Context) : Page {
 
     /** Not on screen: the page is still laid out at a desktop size (1280 x 2400 page pixels) so the checkout can see every button. */
     fun layoutDetached(w: View = web) {
-        val d = appCtx.resources.displayMetrics.density
-        val wPx = (1280 * d).toInt(); val hPx = (2400 * d).toInt()
+        val (wPx, hPx) = sizePx()
         w.measure(View.MeasureSpec.makeMeasureSpec(wPx, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hPx, View.MeasureSpec.EXACTLY))
         w.layout(0, 0, wPx, hPx)
+    }
+    private fun sizePx(): Pair<Int, Int> { val d = appCtx.resources.displayMetrics.density; return (1280 * d).toInt() to (2400 * d).toInt() }
+
+    /** 1.1.15: the page moves into the app's hidden window (web/PageHost.kt), where it is really drawn - at the same desktop size.
+     *  -> false when this phone has no such window (the page stays as it was: laid out, never drawn). */
+    fun host(): Boolean {
+        var ok = false
+        onMain { try { if (PageHost.on) { val (wPx, hPx) = sizePx(); ok = PageHost.attach(web, wPx, hPx) } } catch (e: Throwable) { } }
+        return ok
+    }
+    val hosted: Boolean get() = try { PageHost.holds(web) } catch (e: Throwable) { false }
+
+    /** A plain question to the page that is open (the report's facts, the tests): what the script returns, as text. */
+    fun eval(js: String, timeoutMs: Long = 4_000): String? {
+        val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+        onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+        l.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val v = ref.get() ?: return null
+        return try { org.json.JSONTokener(v).nextValue()?.toString() } catch (e: Exception) { v }
     }
 
     private inner class Client : WebViewClient() {
@@ -164,7 +182,11 @@ class AmazonWeb(private val appCtx: Context) : Page {
                 val parent = view.parent as? android.view.ViewGroup
                 parent?.removeView(view)
                 try { view.destroy() } catch (e: Throwable) { }
-                if (view === web) { web = newWebView(); baseNav = -1; parent?.addView(web) }
+                if (view === web) {
+                    web = newWebView(); baseNav = -1
+                    val (wPx, hPx) = sizePx()
+                    if (!(PageHost.on && PageHost.attach(web, wPx, hPx))) parent?.addView(web)
+                }
             } catch (e: Throwable) { }
             try { loadDone.countDown(); commitDone.countDown() } catch (e: Throwable) { }
             return true
@@ -211,11 +233,11 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun facts(): String {
         val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
         val js = "(function(){try{var t=(document.body&&document.body.innerText||'');return JSON.stringify({u:location.origin+location.pathname,t:(document.title||'').slice(0,70)," +
-            "n:t.length,r:document.readyState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
+            "n:t.length,r:document.readyState,v:document.visibilityState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
         onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
         l.await(2, TimeUnit.SECONDS)
         val m = try { MiniJson.obj(org.json.JSONTokener(ref.get() ?: "").nextValue() as? String ?: "") } catch (e: Exception) { null } ?: return ""
-        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
+        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, ${if (m["v"] == "visible") "drawn" else "not drawn"}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
     }
 
     override fun goto(url: String, timeoutMs: Long): Boolean {
