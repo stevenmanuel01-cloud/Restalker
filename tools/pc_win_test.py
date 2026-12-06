@@ -188,9 +188,14 @@ try:
     print("TRIM " + json.dumps({"in_use_before_mb": round(before.rss / 1048576), "in_use_after_mb": round(after.rss / 1048576), "taken_after_mb": round(c2["parts"].get("memtest", 0))}))
 except Exception as e:
     print("TRIM " + json.dumps({"error": str(e)[:120]}))
-# the guard's decision with this PC's real figures, as if the PC were short of memory - and its step: the part is closed by its mark
+# the guard's decision with the parts this PC really shows, as if the PC were short of memory and the stand-in had grown to 6 GB
+# (a part under 1.5 GB is never worth starting fresh) - and its step: the part is closed by its mark
 ram = psutil.virtual_memory().total / 2**30
-d = memguard.decide(time.time(), ram, 0.8, {k: v / 1024.0 for k, v in c["parts"].items()}, c["py"] / 1024.0, {})
+parts = {k: v / 1024.0 for k, v in c["parts"].items()}
+small = memguard.decide(time.time(), ram, 0.8, dict(parts), c["py"] / 1024.0, {})
+parts["memtest"] = 6.0
+d = memguard.decide(time.time(), ram, 0.8, parts, c["py"] / 1024.0, {})
+print("SMALL " + json.dumps({"decision_for_a_300_MB_part": list(small) if small else None}))
 n = g.kill_store_browsers("memtest"); time.sleep(2)
 print("ACT " + json.dumps({"decision": list(d) if d else None, "closed": n, "still_there": psutil.pid_exists(pid) if pid else None}))
 """
