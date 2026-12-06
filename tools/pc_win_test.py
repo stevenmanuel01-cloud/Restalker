@@ -98,6 +98,11 @@ def main(work, update_zip):
         print(tail(os.path.join(folder, "debug.log"), 40)); print(procs())
         return 3
     print(f"   version {s.get('version')}, watching: {s.get('running')}", flush=True)
+    # (as on a user's PC: watching - with its browsers open - when Stop is pressed. A new copy has no product yet; the program's own
+    #  answer says so, and the rounds then run from "not watching", which closes and starts the very same way.)
+    if not s.get("running"):
+        print("   Start watching pressed ->", call("/api/start", post=True, timeout=30), flush=True)
+        s = wait(lambda: (lambda x: x if (x and x.get("running")) else None)(call("/api/status")), 40, "it is watching") or (call("/api/status") or {})
     results = []
     for label, only in (("all three starters together (as on your PC)", ""), ("Windows Task Scheduler alone", "task"),
                         ("the starter's own window alone", "window"), ("the watcher alone", "watcher")):
@@ -121,6 +126,8 @@ def main(work, update_zip):
         s1 = wait(lambda: (lambda x: x if (x and x.get("boot") and x.get("boot") != boot0) else None)(call("/api/status")), 330, "a NEW copy of the program answers")
         took = time.time() - t0
         ok = bool(s1)
+        if ok:
+            print(f"   the new copy: version {s1.get('version')}, watching: {s1.get('running')}", flush=True)
         results.append((label, ok, took))
         print(f"   RESULT: {'CAME BACK' if ok else 'DID NOT COME BACK'} ({took:.0f} s)", flush=True)
         print("   restalker_restart.log (the last lines):\n" + tail(os.path.join(folder, "restalker_restart.log"), 14), flush=True)
@@ -130,12 +137,86 @@ def main(work, update_zip):
             subprocess.Popen(["cmd", "/c", "start_app.bat"], cwd=folder, creationflags=0x00000010)
         time.sleep(8)
     print("== closing the program", call("/api/quit", post=True, timeout=12), flush=True)
-    time.sleep(6)
-    subprocess.run(["taskkill", "/F", "/T", "/IM", "python.exe"], capture_output=True)
+    time.sleep(8)
+    # ---- v170: the memory guard's own tools, on real Windows. A stand-in "browser" that carries the program's mark is started the
+    #      way a browser can end up: OUTSIDE the program (not its child) - and holds 300 MB that it never touches again. The
+    #      program's count must find it by its mark, count what it has TAKEN, and "start it fresh" must close it.
+    mem = memory_check(folder)
     print("\n== SUMMARY")
     for label, ok, took in results:
         print(f"   {'PASS' if ok else 'FAIL'}  {label}: " + (f"back after {took:.0f} s" if ok else "did not come back"))
-    return 0 if results and all(ok for _, ok, _ in results) else 1
+    for label, ok in mem:
+        print(f"   {'PASS' if ok else 'FAIL'}  memory guard: {label}")
+    return 0 if results and all(ok for _, ok, _ in results) and all(ok for _, ok in mem) else 1
+
+
+def memory_check(folder):
+    out = []
+    print("== THE MEMORY GUARD on this Windows machine", flush=True)
+    code = r"""
+import sys, os, time, json, subprocess
+sys.path.insert(0, os.getcwd()); os.environ["RK_TEST_NOEXIT"] = "1"
+import psutil, cpu_monitor, ground_truth_poller as g, memguard
+me = psutil.Process()
+mi = me.memory_info()
+print("FIELDS " + json.dumps({"private": hasattr(mi, "private"), "rss_mb": round(mi.rss / 1048576), "private_mb": round(getattr(mi, "private", 0) / 1048576)}))
+# a stand-in browser with the program's mark, started through cmd's "start" - its parent ends at once, so it is NOT this program's child
+hog = "import time; x = bytearray(300 * 1048576); time.sleep(240)"
+subprocess.Popen(["cmd", "/c", "start", "", "/min", sys.executable, "-c", hog, "--rk-store=memtest"], creationflags=0x08000000)
+pid = None
+for i in range(30):
+    time.sleep(1)
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            if "--rk-store=memtest" in (p.info.get("cmdline") or []):
+                pid = p.pid
+        except Exception:
+            pass
+    if pid:
+        break
+time.sleep(3)
+kids = {k.pid for k in me.children(recursive=True)}
+c = cpu_monitor.census(psutil, me)
+print("CENSUS " + json.dumps({"found": pid is not None, "is_child": pid in kids, "part_mb": round(c["parts"].get("memtest", 0)), "strays": c["strays"], "browsers": c["browsers"].get("memtest", 0)}))
+# the working set is handed back to Windows (what the housekeeping does every 5 minutes): "in use" drops, "taken" stays
+try:
+    import hygiene
+    before = psutil.Process(pid).memory_info()
+    hygiene.trim_working_sets([pid]); time.sleep(2)
+    after = psutil.Process(pid).memory_info()
+    c2 = cpu_monitor.census(psutil, me)
+    print("TRIM " + json.dumps({"in_use_before_mb": round(before.rss / 1048576), "in_use_after_mb": round(after.rss / 1048576), "taken_after_mb": round(c2["parts"].get("memtest", 0))}))
+except Exception as e:
+    print("TRIM " + json.dumps({"error": str(e)[:120]}))
+# the guard's decision with this PC's real figures, as if the PC were short of memory - and its step: the part is closed by its mark
+ram = psutil.virtual_memory().total / 2**30
+d = memguard.decide(time.time(), ram, 0.8, {k: v / 1024.0 for k, v in c["parts"].items()}, c["py"] / 1024.0, {})
+n = g.kill_store_browsers("memtest"); time.sleep(2)
+print("ACT " + json.dumps({"decision": list(d) if d else None, "closed": n, "still_there": psutil.pid_exists(pid) if pid else None}))
+"""
+    try:
+        r = subprocess.run(["py", "-c", code], cwd=folder, capture_output=True, text=True, timeout=180)
+        txt = (r.stdout or "") + (r.stderr or "")
+    except Exception as e:
+        txt = f"(could not run: {e})"
+    got = {}
+    for line in txt.splitlines():
+        for k in ("FIELDS", "CENSUS", "TRIM", "ACT"):
+            if line.startswith(k + " "):
+                try:
+                    got[k] = json.loads(line[len(k) + 1:])
+                except Exception:
+                    pass
+        print("   " + line[:300], flush=True)
+    f, c, t, a = got.get("FIELDS") or {}, got.get("CENSUS") or {}, got.get("TRIM") or {}, got.get("ACT") or {}
+    out.append(("Windows gives the figure the guard goes by (what a process has taken)", bool(f.get("private"))))
+    out.append(("a marked browser that is NOT the program's child is found and what it took is counted (300 MB taken -> counted %s MB)" % c.get("part_mb"),
+                bool(c.get("found")) and c.get("is_child") is False and (c.get("part_mb") or 0) >= 290 and (c.get("strays") or 0) >= 1))
+    out.append(("after its pages were handed back to Windows, 'in use' fell to %s MB while 'taken' still shows %s MB (the leak the old limits could not see)" % (t.get("in_use_after_mb"), t.get("taken_after_mb")),
+                (t.get("in_use_after_mb") is not None) and t.get("in_use_after_mb") < 150 and (t.get("taken_after_mb") or 0) >= 290))
+    out.append(("with the PC short of memory the guard picks that part, and starting it fresh closes it", bool(a.get("decision")) and a["decision"][0] == "restart" and a["decision"][1] == "memtest"
+                and (a.get("closed") or 0) >= 1 and a.get("still_there") is False))
+    return out
 
 
 if __name__ == "__main__":
