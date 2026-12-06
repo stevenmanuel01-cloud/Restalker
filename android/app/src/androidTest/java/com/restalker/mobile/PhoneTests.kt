@@ -442,29 +442,53 @@ class PhoneTests {
     }
 
     @Test fun t14_reports_arrive_byButtonAndByThemselves() {
-        // 1) the button (Reporter.send = what Report problem does)
-        val done = java.util.concurrent.CountDownLatch(1); var ok = false
-        RkApp.store().log("t14 marker 1")
-        Reporter.send(ctx, "sent by you") { ok = it; done.countDown() }
-        done.await(90, java.util.concurrent.TimeUnit.SECONDS)
-        val code = com.restalker.mobile.core.Report.code(RkApp.store())
-        Thread.sleep(2_000)
-        val first = readBack(code)
-        // 2) by itself: a checkout that does not buy (Amazon asks to sign in) sends one
-        autoReports = true; site.signinAtCheckout = true
-        start(false, true, Product(id = "rp", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
-        waitFor(200_000) { RkApp.store().log().any { it.contains("Report sent (code") && it.contains("automatic") } }
-        Thread.sleep(3_000)
-        val second = readBack(code)
-        File(File(ctx.filesDir, "shots").also { it.mkdirs() }, "t14_report.txt").writeText("code $code\n--- first ---\n" + first.take(3000) + "\n--- second ---\n" + second.take(3000) + "\n--- app log ---\n" + RkApp.store().log().takeLast(40).joinToString("\n"))
-        assertTrue("the button's report was sent", ok)
-        assertTrue("it can be read: app version, log", first.isEmpty() || (first.contains("Restalker Mobile v") && first.contains("t14 marker 1")))
-        // (the report server answered "received" = the app's log line; reading it back from inside the test phone does not always work
-        //  on the test machines - each run's reports are read back from outside too, with the report code)
-        // 1.0.4 (owner: "a generic message to allow automatic reporting, and sending a manual report"): the log names no one
-        val autoLogged = RkApp.store().log().any { it.contains("Report sent (code") && it.contains("automatic: Sign in to Amazon") } &&
-            RkApp.store().log().none { it.contains("Report sent to") && !it.contains("the Restalker team") }
-        assertTrue("an automatic report was sent after the failed checkout", autoLogged && (second.isEmpty() || second.contains("Amazon asked to sign in")))
+        // 1.1.15 (owner, 2026-12-05: "simply giving something a 'not delivered' message option is unacceptable ... guarantee that it
+        // works"): a report is written down on the phone, handed to Restalker's relay, and "delivered" only with the relay's receipt;
+        // until then it stays on the phone and is sent again by itself. The test build never talks to the real relay (its reports must
+        // not land with the team): a stand-in answers in its place, as the real one does (the real one took a report from a test
+        // phone, kept it and gave it back when read from outside - 2026-12-06, runs 47638826767 and 47640414907).
+        val got = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val refuse = java.util.concurrent.atomic.AtomicInteger(0); val asked = java.util.concurrent.atomic.AtomicInteger(0)
+        Relay.standIn = { _, path, body ->
+            if (path != "/v1/report") null
+            else { asked.incrementAndGet()
+                if (refuse.getAndDecrement() > 0) null
+                else { got.add(com.restalker.mobile.core.MiniJson.obj(body) ?: emptyMap()); "{\"ok\":true,\"id\":${40 + got.size},\"kept\":true}" } } }
+        Relay.testOn = true
+        val notes = StringBuilder()
+        try {
+            // 1) the button (Reporter.send = what Report problem does)
+            val done = java.util.concurrent.CountDownLatch(1); var ok = false
+            RkApp.store().log("t14 marker 1")
+            Reporter.send(ctx, "sent by you") { ok = it; done.countDown() }
+            done.await(90, java.util.concurrent.TimeUnit.SECONDS)
+            val first = got.firstOrNull(); val text1 = first?.get("text")?.toString() ?: ""
+            assertTrue("the button's report was delivered (the relay's receipt): $ok '${Reporter.lastReceipt}'", ok && Reporter.lastReceipt == "41")
+            assertTrue("its receipt is in the log", RkApp.store().log().any { it.contains("Report delivered - the relay keeps it (receipt 41)") && it.contains("sent by you") })
+            assertEquals("nothing is left waiting on the phone", 0, com.restalker.mobile.core.ReportBox.waiting(RkApp.store()))
+            assertTrue("it can be read: its title, the app's version, the log", first?.get("title").toString().contains("sent by you") && text1.contains("Restalker Mobile v") && text1.contains("t14 marker 1"))
+            notes.append("button: delivered (receipt ${Reporter.lastReceipt})\n")
+            // 2) by itself: a checkout that does not buy (Amazon asks to sign in) sends one - and the relay does not answer at first:
+            //    the report stays on the phone and is sent again by itself (30 seconds later)
+            refuse.set(1)
+            autoReports = true; site.signinAtCheckout = true
+            start(false, true, Product(id = "rp", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
+            val kept = waitFor(200_000) { RkApp.store().log().any { it.contains("Report not delivered yet") && it.contains("kept on this phone") } }
+            val waitedOnPhone = kept && (com.restalker.mobile.core.ReportBox.waiting(RkApp.store()) == 1 || got.size == 2)
+            val again = waitFor(200_000) { RkApp.store().log().any { it.contains("Report delivered") && it.contains("automatic: Sign in to Amazon") } }
+            Thread.sleep(1_000)
+            val second = got.getOrNull(1); val text2 = second?.get("text")?.toString() ?: ""
+            notes.append(if (kept && again) "automatic: kept, then delivered (receipt ${Reporter.lastReceipt}; the relay was asked ${asked.get()} times)\n" else "automatic: NOT delivered (kept $kept, delivered $again)\n")
+            assertTrue("the automatic report waited on the phone while the relay did not answer", waitedOnPhone)
+            assertTrue("... and was delivered by itself, with its receipt", again && Reporter.lastReceipt == "42" && asked.get() >= 3)
+            assertEquals("nothing is left waiting on the phone", 0, com.restalker.mobile.core.ReportBox.waiting(RkApp.store()))
+            assertTrue("the automatic report says why", second?.get("title").toString().contains("automatic: Sign in to Amazon") && text2.contains("Amazon asked to sign in"))
+            // 1.0.4 (owner: "a generic message to allow automatic reporting, and sending a manual report"): the log names no one
+            assertTrue("the log names no one", RkApp.store().log().none { it.contains("Report sent to") && !it.contains("the Restalker team") })
+        } finally {
+            Relay.standIn = null; Relay.testOn = false
+            File(File(ctx.filesDir, "shots").also { it.mkdirs() }, "t14_report.txt").writeText(notes.toString() + "--- app log ---\n" + RkApp.store().log().takeLast(40).joinToString("\n"))
+        }
     }
 
     /** 1.4: the desktop link on the real phone, through the real ntfy.sh: a desktop's post (made here with the desktop's rules) adds its

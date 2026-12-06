@@ -88,16 +88,18 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
     var bad = 0L; private set
     var refused = 0L; private set
     var lastWhy = ""; private set
+    /** 1.1.15: the list is off because AMAZON REFUSED it (its robot check) - not because an answer was unreadable. */
+    var refusedOff = false; private set
 
     init {
         MiniJson.obj(saved ?: "")?.let { m ->
-            offUntil = m["offUntil"].asLong() ?: 0L; offN = (m["offN"].asLong() ?: 0L).toInt()
+            offUntil = m["offUntil"].asLong() ?: 0L; offN = (m["offN"].asLong() ?: 0L).toInt(); refusedOff = m["refusedOff"] == true
             good = m["good"].asLong() ?: 0L; bad = m["bad"].asLong() ?: 0L; refused = m["refused"].asLong() ?: 0L; lastWhy = m["why"].asStr() ?: ""
         }
     }
 
     fun on(): Boolean = now() >= offUntil
-    fun ok() { good++; badRow = 0; if (offN != 0) offN = 0 }
+    fun ok() { good++; badRow = 0; if (offN != 0) offN = 0; refusedOff = false }
     /** -> true when this answer switched the list off for a while. */
     fun fail(why: String, wasRefused: Boolean): Boolean {
         bad++; lastWhy = why.take(80)
@@ -106,8 +108,13 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         if (!wasRefused && badRow < OFF_AFTER) return false
         badRow = 0; offN++
         offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
+        refusedOff = wasRefused
         return true
     }
+    /** 1.1.15: you looked into it yourself (Amazon's check was open in the app's browser) - the list is asked again at once. */
+    fun retryNow() { offUntil = 0L; badRow = 0; refusedOff = false }
+    /** Amazon refuses the list right now (its robot check stands between this phone and its quick look). */
+    fun refusedNow(): Boolean = !on() && refusedOff
     /** The backstop: a product's page was opened right after the list said "no offer at all" for it. The page shows it for sale ->
      *  the list was wrong ([agrees] false); WRONG_AFTER such pages in a row switch the list off for a while, like unreadable answers.
      *  -> true when that happened now. */
@@ -121,9 +128,10 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
         return true
     }
-    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy))
+    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy, "refusedOff" to refusedOff))
     fun text(): String = "Light looks (1.1.9: Amazon's list of all offers is asked first - small and quick; the product's page only when the list shows an offer you could buy): " +
-        (if (on()) "ON" else "OFF for another ${(offUntil - now()) / 60_000 + 1} min (its answers could not be read: $lastWhy) - every look is the page look meanwhile") +
+        (if (on()) "ON" else if (refusedOff) "OFF for another ${(offUntil - now()) / 60_000 + 1} min - AMAZON REFUSES IT for this phone (its robot check: $lastWhy). You were told, with a tap-through to Amazon's page; every look is the page look meanwhile, and it is asked again the moment you close that page"
+            else "OFF for another ${(offUntil - now()) / 60_000 + 1} min (its answers could not be read: $lastWhy) - every look is the page look meanwhile") +
         "; answers read $good, not readable $bad" + (if (refused > 0) ", refused by Amazon $refused" else "") +
         (if (wrong > 0) ", the page showed an offer the list did not $wrong time(s)" else "") + (if (offN > 0) "; switched off ${offN}x in a row" else "")
 

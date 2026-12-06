@@ -818,6 +818,14 @@ class Link(private val store: Store, private val net: LinkNet,
         return desktopBuys() && nowS() - pcSeen(sn.second) < PC_WATCHING
     }
 
+    /** 1.1.15: your linked PC is RUNNING and was heard within PC_WATCHING - it watches and signals this device, whoever buys. */
+    fun pcSignalsNow(): Boolean {
+        val sn = snap ?: return false
+        if (!sn.first) return false
+        val p = sn.second
+        return p["r"].asStr() == "desktop" && !p["bye"].asBool() && !pcOffNow() && nowS() - pcSeen(p) < PC_WATCHING
+    }
+
     /** 1.1.9: this phone's place among your own phones / tablets that are heard now -> (index, how many) - core/ListLook.kt, Turns. */
     fun turnPlace(): Pair<Int, Int> {
         if (snap?.first != true) return 0 to 1

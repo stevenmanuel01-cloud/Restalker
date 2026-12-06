@@ -57,6 +57,30 @@ object Catalog {
     }
     fun dismiss(store: Store) { try { store.writeFile(NEW_FILE, MiniJson.write(mapOf("p" to emptyList<Any>()))) } catch (e: Exception) { } }
 
+    /** 1.1.15 (owner, 2026-12-05: 'a second button ... "add newest mtg products" ... a particular user can add all of the newest stuff
+     *  with a single click'): the NEWEST of the central list that are not in your list yet - what the list gained since this device
+     *  last read it, what the list itself marks as new, and the products of the newest sets (released in the year it was half
+     *  a year ago, or later - so there is no gap on the first of January). They come in as every
+     *  product of the central list does: no cap, not watched, not set to Buy. */
+    fun newestOf(json: String?, store: Store, yearNow: Int): Set<String> {
+        val root = MiniJson.obj(json ?: return emptySet()) ?: return emptySet()
+        val gained = try { news(json, store).map { it.asin }.toSet() } catch (e: Exception) { emptySet() }
+        return root["products"].asList().take(1000).mapNotNull { it.asMap() }.mapNotNull { m ->
+            val a = m["a"].asStr()?.takeIf { ASIN.matches(it) } ?: return@mapNotNull null
+            val year = Regex("(19|20)\\d{2}").find(m["gy"].asStr() ?: "")?.value?.toIntOrNull() ?: 0
+            if (a in gained || m["new"] == true || year >= yearNow) a else null }.toSet()
+    }
+    /** The year the "newest" sets start with: the year it was half a year ago (in March 2027 last autumn's sets still count). */
+    fun newestFrom(now: Long): Int = java.util.Calendar.getInstance().apply { timeInMillis = now - 183L * 86_400_000L }.get(java.util.Calendar.YEAR)
+    fun importNewest(json: String?, store: Store, now: Long = System.currentTimeMillis(), yearNow: Int = newestFrom(now)): Result? {
+        if (MiniJson.obj(json ?: return null)?.get("products").asList().isEmpty()) return null
+        val want = newestOf(json, store, yearNow)
+        val have = store.products().map { it.asin }.toSet()
+        val r = if (want.any { it !in have }) import(json, store, now, only = want) else Result(0, want.count { it in have }, 0)
+        dismiss(store)
+        return r?.let { Result(it.added, want.count { a -> a in have }, it.bad) }
+    }
+
     fun import(json: String?, store: Store, now: Long = System.currentTimeMillis(), only: Set<String>? = null): Result? {
         val root = MiniJson.obj(json ?: return null) ?: return null
         val list = root["products"].asList()

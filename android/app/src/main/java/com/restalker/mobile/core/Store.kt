@@ -10,6 +10,10 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     private var settings: Settings = Settings()
     private var purchases: List<Purchase> = emptyList()
     private val logLines = ArrayDeque<String>()
+    /** 1.1.15: the lasting Activity record (when, the line) - declared before init: init fills it. */
+    private val actLines = ArrayDeque<Pair<Long, String>>()
+    private var actWrites = 0
+    @Volatile private var frozen = false
     /** Files found damaged at start (set aside as NAME.bad; told in the log). Declared before init: init fills it. */
     val damaged = ArrayList<String>()
     var onChange: (() -> Unit)? = null
@@ -20,6 +24,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
         settings = read("settings.json")?.let { t -> MiniJson.obj(t) ?: run { setAside("settings.json"); null } }.let(Settings::fromMap)
         purchases = list("purchases.json")?.mapNotNull { it.asMap()?.let(Purchase::fromMap) } ?: emptyList()
         read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(it) }
+        loadActivity()
         if (damaged.isNotEmpty()) logLines.addLast("! These files were damaged and set aside (the app started without them): ${damaged.joinToString()}")
         // a checkout that was running when the app was closed: it is not running any more (the lock fields stay as they were)
         if (products.any { it.inProgress }) { products = products.map { it.copy(inProgress = false) }; saveProducts() }
@@ -57,6 +62,11 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
         }
         onChange?.invoke(); return out
     }
+    /** 1.1.15: the product as the FILE holds it now fits [pred] - read back from storage (a lock that only lives in memory is no lock). */
+    fun savedAs(id: String, pred: (Product) -> Boolean): Boolean = synchronized(lock) {
+        if (frozen) return@synchronized false
+        try { (list("products.json") ?: emptyList<Any?>()).mapNotNull { it.asMap()?.let(Product::fromMap) }.firstOrNull { it.id == id }?.let(pred) == true } catch (e: Exception) { false }
+    }
     fun add(p: Product): Boolean {
         synchronized(lock) { if (products.any { it.asin == p.asin }) return false; products = products + p; saveProducts() }
         onChange?.invoke(); return true
@@ -74,13 +84,54 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     fun log(line: String, quiet: Boolean = false) {
         val t = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(clock()))
         synchronized(lock) {
-            logLines.addLast("$t  ${if (quiet) QUIET else ""}$line"); while (logLines.size > LOG_MAX) logLines.removeFirst()
+            val full = "$t  ${if (quiet) QUIET else ""}$line"
+            logLines.addLast(full); while (logLines.size > LOG_MAX) logLines.removeFirst()
             if (++writes % 10 == 0 || line.startsWith("!")) write("log.txt", logLines.joinToString("\n"))
+            if (!quiet && ActivityLog.important(full)) addActivity(clock(), full)
         }
         onChange?.invoke()
     }
     fun flushLog() = synchronized(lock) { write("log.txt", logLines.joinToString("\n")) }
     private var writes = 0
+
+    // ---- 1.1.15 (owner, 2026-12-06: "the app is not saving and displaying activity logs correctly. It is only showing the data for the
+    // current day, whereas it should contain a running log ... of all activity"): the log above is the app's working record - its
+    // newest 400 lines, most of them details for a report - so Activity, which was made from it, reached back a few hours. What
+    // Activity shows now has a record of its own (activity.txt): every line that counts as an event, kept for ACT_KEEP_MS (90
+    // days, ACT_MAX lines at most), added to line by line, saved with "Save my data" and brought back by "Load my data".
+    private fun loadActivity() {
+        actLines.clear()
+        val t = read(ACT_FILE)
+        if (t == null) {
+            // (the first start with this record: what the working log still holds is taken over)
+            val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            for (l in logLines) if (ActivityLog.important(l)) {
+                val at = try { f.parse("$year-" + l.substring(0, 14))?.time ?: clock() } catch (e: Exception) { clock() }
+                actLines.addLast((if (at > clock() + 86_400_000L) at - 365L * 86_400_000L else at) to l)
+            }
+            if (actLines.isNotEmpty()) saveActivity()
+            return
+        }
+        for (row in t.lines()) { val i = row.indexOf('\t'); if (i <= 0) continue; val at = row.substring(0, i).toLongOrNull() ?: continue; actLines.addLast(at to row.substring(i + 1)) }
+        while (actLines.size > ACT_MAX) actLines.removeFirst()
+    }
+    private fun saveActivity() { try { write(ACT_FILE, actLines.joinToString("\n") { "${it.first}\t${it.second}" }) } catch (e: Exception) { } }
+    private fun addActivity(at: Long, full: String) {
+        actLines.addLast(at to full)
+        val old = at - ACT_KEEP_MS
+        var cut = false
+        while (actLines.size > ACT_MAX || (actLines.isNotEmpty() && actLines.first().first < old)) { actLines.removeFirst(); cut = true }
+        if (frozen) return
+        // (one line is added to the file; the whole file is written anew only when old lines were dropped, and now and then)
+        if (cut || ++actWrites % 200 == 0) saveActivity()
+        else try { dir.mkdirs(); File(dir, ACT_FILE).appendText((if (File(dir, ACT_FILE).length() > 0) "\n" else "") + "$at\t$full") } catch (e: Exception) { }
+    }
+    /** What Activity shows: every event line of the last 90 days, oldest first (the log's own form: "MM-dd HH:mm:ss  text"). */
+    fun activity(): List<String> = synchronized(lock) { actLines.map { it.second } }
+    fun activitySpan(): String = synchronized(lock) {
+        if (actLines.isEmpty()) "Activity record: empty" else "Activity record (1.1.15: kept 90 days, saved with your data): ${actLines.size} event lines, the oldest of " +
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(actLines.first().first)) }
 
     /** A small file of its own (the desktop link): read / written whole, safely. */
     fun readFile(name: String): String? = synchronized(lock) { read(name) }
@@ -96,16 +147,19 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
             settings = Settings.fromMap(read("settings.json")?.let { MiniJson.obj(it) })
             purchases = list("purchases.json")?.mapNotNull { it.asMap()?.let(Purchase::fromMap) } ?: emptyList()
             logLines.clear(); read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(it) }
+            loadActivity()
         }
         onChange?.invoke()
     }
     fun freeze() { synchronized(lock) { frozen = true } }
-    @Volatile private var frozen = false
 
     fun newId(): String = synchronized(lock) { "p" + clock().toString(36) + (products.size + 1) }
 
     companion object {
         const val LOG_MAX = 400
+        const val ACT_FILE = "activity.txt"
+        const val ACT_MAX = 6000
+        const val ACT_KEEP_MS = 90L * 86_400_000L
         /** 2.13 (owner: "All of the crossed out alerts are useless and shouldn't be included"): the mark of a report-only line. */
         const val QUIET = "· "
         /** What Activity (and a product's Latest) shows: every line but the report-only details. */

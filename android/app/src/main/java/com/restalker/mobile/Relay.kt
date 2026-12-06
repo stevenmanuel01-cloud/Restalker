@@ -17,6 +17,7 @@ object Relay {
     val enabled: Boolean get() = !BuildConfig.DEBUG || testOn
     @Volatile var testOn = false                 // (screen tests may switch it on against a stand-in)
     @Volatile var base = BASE
+    @Volatile var standIn: ((method: String, path: String, body: String) -> String?)? = null
 
     @Volatile var active: Int = -1; private set          // devices heard in the last 30 minutes (-1 = not known yet)
     @Volatile var activeAt = 0L; private set
@@ -27,6 +28,8 @@ object Relay {
 
     private fun call(method: String, path: String, body: Map<String, Any?>? = null, timeoutMs: Int = 6_000, raw: String? = null, list: List<Any?>? = null): Map<String, Any?>? {
         if (!enabled) return null
+        // (tests only: a stand-in answers in the relay's place - the test build never talks to the real relay)
+        standIn?.let { f -> return try { MiniJson.obj(f(method, path, raw ?: (if (body != null || list != null) MiniJson.write(body ?: list) else "")) ?: return null) } catch (e: Exception) { null } }
         return try {
             val c = java.net.URL(base + path).openConnection() as java.net.HttpURLConnection
             try {
@@ -393,7 +396,8 @@ object Relay {
     /** [to] (1.1.14): this device's own private report channel - the relay hands the report on to it (an owner's device whose home
      *  internet address the message service refuses). -> taken; with [to]: taken AND handed on. */
     fun report(title: String, note: String, text: String, to: String? = null): Boolean {
-        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
+        // (a test build names itself: the relay keeps its reports like any other, but leaves them out of the daily summary)
+        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to (if (BuildConfig.DEBUG) "phone-test" else "phone"), "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
             "note" to note.take(1000), "text" to text.take(250_000)))
         if (to != null) m["to"] = to
         val r = call("POST", "/v1/report", m, timeoutMs = 25_000) ?: return false
@@ -402,6 +406,18 @@ object Relay {
         return to == null || (lastFwd ?: 0) in 200..299
     }
     @Volatile var lastFwd: Int? = null
+    /** 1.1.15: the report is handed to the relay, which KEEPS it and answers with a receipt -> the receipt (null = not taken; why
+     *  is in [lastError]). The relay's answer is the proof of delivery: nothing else counts as "delivered". */
+    fun reportKept(title: String, note: String, text: String): String? {
+        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
+            "note" to note.take(1000), "text" to text.take(250_000)))
+        val r = call("POST", "/v1/report", m, timeoutMs = 30_000) ?: run { if (lastError.isBlank()) lastError = "the relay did not answer"; return null }
+        if (r["ok"] != true) { lastError = "the relay answered: " + (r["error"]?.toString()?.take(60) ?: "not taken"); return null }
+        // (the receipt is the report's number at the relay)
+        val id = when (val v = r["id"]) { is Number -> v.toLong().toString(); is String -> v; else -> null }
+        return id?.takeIf { it.isNotBlank() && r["kept"] == true } ?: run { lastError = "the relay took it without a receipt"; null }
+    }
+    val lastErr: String get() = lastError
 
     fun suggest(asin: String, name: String): Boolean =
         call("POST", "/v1/suggest", mapOf("c" to device(), "a" to asin, "name" to name.take(150)))?.get("ok") == true

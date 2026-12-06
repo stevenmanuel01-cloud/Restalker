@@ -1,0 +1,326 @@
+package com.restalker.mobile
+
+import android.content.Context
+import android.os.Bundle
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import com.restalker.mobile.core.ListLook
+import com.restalker.mobile.core.MiniJson
+import com.restalker.mobile.web.AmazonWeb
+import com.restalker.mobile.web.PageHost
+import org.junit.Assume
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 1.1.15 - NOT a test of the app: a look at the REAL stores from a test phone on the open internet (asked for by name only:
+ *  "-e probe 1"; every other run skips it). It opens real product pages in the app's own browser part - no sign-in, nothing is
+ *  added to a cart, nothing is ordered - and writes down what came back: what the page part reads, whether the page counts as
+ *  drawn, how fast its timers run. The notes are read from the run's log. */
+@RunWith(AndroidJUnit4::class)
+class ProbeTests {
+    private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun arg(k: String): String? = InstrumentationRegistry.getArguments().getString(k)
+    private fun say(s: String) {
+        s.chunked(3000).forEach { Log.i("RKPROBE", it) }
+        try { InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("stream", "\nRKPROBE " + s.take(6000)) }) } catch (e: Throwable) { }
+    }
+    private fun main(f: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync { f() }
+
+    private val MEASURE = "window.__m={r:0,t:0,io:0};(function f(){__m.r++;requestAnimationFrame(f)})();(function g(){__m.t++;setTimeout(g,50)})();" +
+        "try{new IntersectionObserver(function(e){__m.io+=e.length}).observe(document.documentElement)}catch(e){};'ok'"
+    private val READ = "JSON.stringify({vis:document.visibilityState,raf:__m.r,timer:__m.t,io:__m.io,w:innerWidth,h:innerHeight,dpr:devicePixelRatio})"
+    private fun measure(w: AmazonWeb, label: String) {
+        w.eval(MEASURE); Thread.sleep(3_000)
+        say("MEASURE $label (3 s: timer of 50 ms should count ~60, frames ~100+): " + w.eval(READ))
+    }
+
+    private val FACTS = "(function(){try{var q=function(s){return document.querySelectorAll(s).length};" +
+        "var b=document.querySelector('.js-add-to-cart,[data-gtmdata*=\"productInfo\"]');" +
+        "var money=[].slice.call(document.querySelectorAll('span,div,p,strong,b')).filter(function(e){return e.children.length==0&&/^\\s*\\$\\s*\\d[\\d,]*\\.\\d\\d\\s*$/.test(e.textContent||'')}).slice(0,8)" +
+        ".map(function(e){return e.tagName+'.'+String(e.className||'').slice(0,50)+'|'+e.textContent.trim()+'|rects='+e.getClientRects().length+'|par='+String((e.parentElement&&e.parentElement.className)||'').slice(0,50)});" +
+        "return JSON.stringify({u:location.href.slice(0,140),t:document.title.slice(0,80),rs:document.readyState,vis:document.visibilityState,len:(document.body&&document.body.innerText||'').length," +
+        "h1:((document.querySelector('h1')||{}).innerText||'').slice(0,80),h2:((document.querySelector('h2.product-name,.product-name')||{}).innerText||'').slice(0,80)," +
+        "atc:q('.js-add-to-cart'),gtm:q('[data-gtmdata]'),ip:q('[itemprop=\"price\"]'),ap:q('[class*=\"actual-price\" i]'),pp:q('[class*=\"primary-price\" i]'),tp:q('[data-test=\"product-price\"]')," +
+        "btn:b?b.outerHTML.slice(0,900):'',money:money,txt:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,400)})}catch(e){return 'ERR '+e}})()"
+
+    private fun page(w: AmazonWeb, label: String, url: String, face: String, ask: Boolean = true, settle: Long = 0) {
+        try {
+            w.face(face)
+            val t0 = System.currentTimeMillis()
+            val ok = w.open(url, 35_000)
+            val tOpen = System.currentTimeMillis() - t0
+            var pdp: Map<String, Any?>? = null
+            if (ask) pdp = try { w.ask(mapOf("bb" to "pdp", "want" to mapOf("sku" to null, "tokens" to emptyList<String>(), "forbid" to emptyList<String>(), "name" to ""), "ship" to true, "wait" to 10_000), 25_000) } catch (e: Exception) { mapOf("exception" to e.toString()) }
+            val tAsk = System.currentTimeMillis() - t0
+            say("PAGE $label [$face, drawn=${w.hosted}] open=$ok in ${tOpen} ms, answered after ${tAsk} ms\n  PART: " + (pdp?.let { MiniJson.write(it).take(1500) } ?: "(no answer)") + "\n  FACTS: " + (w.eval(FACTS, 6_000) ?: "(none)").take(2600))
+            if (settle > 0) {
+                Thread.sleep(settle)
+                val again = if (ask) try { w.ask(mapOf("bb" to "pdp", "want" to mapOf("sku" to null, "tokens" to emptyList<String>(), "forbid" to emptyList<String>(), "name" to ""), "ship" to true, "wait" to 2_000), 10_000) } catch (e: Exception) { null } else null
+                say("PAGE $label +${settle} ms\n  PART: " + (again?.let { MiniJson.write(it).take(900) } ?: "-") + "\n  FACTS: " + (w.eval(FACTS, 6_000) ?: "(none)").take(1800))
+            }
+        } catch (e: Throwable) { say("PAGE $label FAILED: $e") }
+    }
+
+    private fun fetch(w: AmazonWeb, label: String, base: String, url: String) {
+        val r = try { w.fetchText(base, url, 20_000) } catch (e: Throwable) { null }
+        say("FETCH $label: " + (if (r == null) "no answer" else "HTTP ${r.first}, ${r.second.length} letters: " + r.second.replace(Regex("\\s+"), " ").take(1400)))
+    }
+
+    @Test fun probe() {
+        Assume.assumeTrue("asked for by name only", arg("probe") == "1")
+        AmazonWeb.testSite = null
+        WatchService.stop(ctx); Thread.sleep(1_500)
+        val dev = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        try { dev.wakeUp() } catch (e: Throwable) { }
+        say("PHONE Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), WebView " + (try { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(ctx)?.versionName } catch (e: Throwable) { "?" }))
+        val only = arg("only") ?: ""
+        fun want(k: String) = only.isEmpty() || only.split(",").contains(k)
+
+        // ---- 1) a page that belongs to no window (as until 1.1.14) against a page in the app's hidden window
+        val plain = AmazonWeb(ctx); plain.create()
+        var started = false
+        main { started = PageHost.start(ctx) }
+        say("HIDDEN WINDOW started=$started ${PageHost.text()}")
+        val drawn = AmazonWeb(ctx); drawn.create(); val placed = drawn.host()
+        say("HIDDEN WINDOW page placed=$placed hosted=${drawn.hosted}")
+        if (want("measure")) {
+            plain.goto("https://www.gamestop.com/robots.txt", 20_000); measure(plain, "no window, screen on")
+            drawn.goto("https://www.gamestop.com/robots.txt", 20_000); measure(drawn, "hidden window, screen on")
+            try { dev.sleep(); Thread.sleep(4_000) } catch (e: Throwable) { say("screen off failed: $e") }
+            measure(plain, "no window, screen OFF"); measure(drawn, "hidden window, screen OFF")
+            Thread.sleep(20_000)
+            measure(drawn, "hidden window, screen OFF for 25 s")
+            try { dev.wakeUp(); Thread.sleep(1_500) } catch (e: Throwable) { }
+            measure(drawn, "hidden window, screen on again")
+        }
+
+        // ---- 2) the real stores
+        val gsLong = "https://www.gamestop.com/toys-games/trading-cards/products/magic-the-gathering-secrets-of-strixhaven-collector-booster-box/20033176.html"
+        val gsShort = "https://www.gamestop.com/toys-games/trading-cards/products/magic-the-gathering-the-hobbit-collector-booster-box/446252.html"
+        if (want("gamestop")) {
+            page(plain, "GameStop product (long number), NOT drawn", gsLong, "desktop", settle = 6_000)
+            page(drawn, "GameStop product (long number)", gsLong, "desktop", settle = 6_000)
+            page(drawn, "GameStop product (short number)", gsShort, "desktop")
+            page(drawn, "GameStop product (long number) as tablet", gsLong, "tablet")
+            page(drawn, "GameStop cart (empty)", "https://www.gamestop.com/cart/", "desktop", ask = false)
+            drawn.face("desktop")
+            val tile = "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data="
+            fetch(drawn, "GameStop quick check, the PC's way (numbers with commas)", "https://www.gamestop.com/robots.txt", tile + "20033176%2C446252%2C20036547%2C20037511&useTileImage=false")
+            fetch(drawn, "GameStop quick check, the app's way until 1.1.14 (a list)", "https://www.gamestop.com/robots.txt", tile + java.net.URLEncoder.encode("[\"20033176\",\"446252\"]", "UTF-8") + "&useTileImage=false")
+        }
+        if (want("target")) {
+            page(drawn, "Target product (live link)", "https://www.target.com/p/magic-the-gathering-star-trek-beam-me-up-bundle/-/A-1012944771", "tablet")
+            page(drawn, "Target product (the link the PC also finds dead)", "https://www.target.com/p/-/A-1008962948", "tablet")
+            page(drawn, "Target account (asks to sign in)", "https://www.target.com/account", "tablet", ask = false, settle = 5_000)
+            page(drawn, "Target product (live link) as desktop", "https://www.target.com/p/magic-the-gathering-star-trek-beam-me-up-bundle/-/A-1012944771", "desktop")
+        }
+        if (want("bestbuy")) {
+            page(drawn, "Best Buy product (new kind of link)", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", "tablet")
+            page(drawn, "Best Buy product (old kind of link)", "https://www.bestbuy.com/site/wizards-of-the-coast-magic-the-gathering-edge-of-eternities-collector-booster-box-12-packs/6620416.p?skuId=6620416", "tablet")
+            page(drawn, "Best Buy product (new kind of link) as desktop", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", "desktop")
+            drawn.face("tablet")
+            fetch(drawn, "Best Buy quick check (prices)", "https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=6620416,6678107,6678101")
+            fetch(drawn, "Best Buy quick check (button words)", "https://www.bestbuy.com/robots.txt",
+                "https://www.bestbuy.com/api/tcfb/model.json?paths=" + java.net.URLEncoder.encode("[[\"shop\",\"buttonstate\",\"v5\",\"item\",\"skus\",[6620416,6678107,6678101],\"conditions\",\"NONE\",\"destinationZipCode\",\"10001\",\"storeId\",\"\",\"context\",\"cyp\",\"addAll\",\"false\"]]", "UTF-8") + "&method=get")
+        }
+        if (want("walmart")) page(drawn, "Walmart product", "https://www.walmart.com/ip/MTG-THE-HOBBIT-GIFT-BUNDLE/20455667791", "tablet")
+        if (want("amazon")) {
+            page(drawn, "Amazon product", "https://www.amazon.com/dp/B0GXC89N66", "desktop", ask = false, settle = 4_000)
+            page(drawn, "Amazon product with Amazon as the seller", ListLook.pinUrl("B0GXC89N66"), "desktop", ask = false)
+            val pk = AmazonWeb(ctx); pk.create(); pk.host()
+            val r = try { pk.peek(ListLook.listUrl("B0GXC89N66"), 15_000) } catch (e: Throwable) { null }
+            say("AMAZON offers list (quick check): " + (r?.let { MiniJson.write(it).take(1500) } ?: "no answer"))
+            page(drawn, "Amazon offers list opened as a page", ListLook.listUrl("B0GXC89N66"), "desktop", ask = false)
+        }
+        // ---- 3) round 2 (asked for by name): the cart at a real store, Target's and Best Buy's small requests, one Amazon page
+        fun named(k: String) = only.split(",").contains(k)
+        fun js(w: AmazonWeb, label: String, code: String, ms: Long = 8_000) = say("JS $label: " + (try { w.eval(code, ms) } catch (e: Throwable) { "ERR $e" } ?: "(none)").take(5000))
+        fun cartRound(label: String, face: String, url: String, cartUrl: String, sku: String?, alts: List<String>) {
+            try {
+                drawn.face(face); drawn.images(true)
+                val ok = drawn.open(url, 35_000)
+                val want = mapOf("sku" to sku, "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>(), "name" to "")
+                val p1 = try { drawn.ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25_000) } catch (e: Exception) { null }
+                say("CART $label: page open=$ok, product page: " + (p1?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+                val a = try { drawn.askOnce(mapOf("bb" to "add", "maxQueueMs" to 0), 25_000) } catch (e: Exception) { null }
+                say("CART $label: Add to cart pressed once -> " + (a?.let { MiniJson.write(it).take(500) } ?: "(no answer - the page moved on)"))
+                Thread.sleep(1_500)
+                val okc = drawn.open(cartUrl, 30_000)
+                var c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 20_000) } catch (e: Exception) { null }
+                say("CART $label: cart open=$okc -> " + (c?.let { MiniJson.write(it).take(1500) } ?: "(no answer)") + "\n  FACTS: " + (drawn.eval(FACTS, 6_000) ?: "(none)").take(900))
+                val items = (c?.get("items") as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+                for (it in items.take(3)) {
+                    val lsku = it["sku"]?.toString()?.takeIf { x -> x.isNotBlank() && x != "null" }
+                    val words = Regex("[a-z0-9]{3,}").findAll((it["title"]?.toString() ?: "").lowercase()).map { m -> m.value }.distinct().take(8).toList()
+                    val w1 = mapOf("sku" to lsku, "skuAlt" to emptyList<String>(), "tokens" to (if (lsku != null) emptyList() else words), "forbid" to emptyList<String>())
+                    val r = try { drawn.askOnce(mapOf("bb" to "remove", "want" to w1), 15_000) } catch (e: Exception) { null }
+                    say("CART $label: taking out line \"${it["title"].toString().take(50)}\" no. $lsku (known as this product: ${it["mine"]}) -> " + (r?.let { x -> MiniJson.write(x).take(300) } ?: "(no answer)"))
+                    Thread.sleep(1_500)
+                }
+                c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 15_000) } catch (e: Exception) { null }
+                say("CART $label: afterwards -> " + (c?.let { MiniJson.write(it).take(600) } ?: "(no answer)"))
+            } catch (e: Throwable) { say("CART $label FAILED: $e") }
+        }
+        if (named("r2gs")) {
+            drawn.face("desktop")
+            val tile = "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=20033176%2C446252&useTileImage=false"
+            val t = try { drawn.fetchText("https://www.gamestop.com/robots.txt", tile, 20_000) } catch (e: Throwable) { null }
+            val alts = com.restalker.mobile.core.StoreLight.alts("gamestop", t?.second)
+            say("GAMESTOP numbers from the quick check: $alts ; readings: " + com.restalker.mobile.core.StoreLight.read("gamestop", t?.second).map { (k, v) -> "$k=${v.state}@${v.price}" })
+            page(drawn, "GameStop product (short number), its buttons", gsShort, "desktop")
+            js(drawn, "GameStop add-to-cart elements", "JSON.stringify([].slice.call(document.querySelectorAll('.js-add-to-cart,[data-gtmdata]')).slice(0,16).map(function(e){return {tag:e.tagName,id:e.id,cls:String(e.className).slice(0,70),pid:e.getAttribute('data-pid'),gtm:(e.getAttribute('data-gtmdata')||'').replace(/&quot;/g,'\"').slice(0,230),shown:e.getClientRects().length}}))")
+            js(drawn, "GameStop header cart", "String((document.querySelector('.minicart,[class*=\"minicart\"]')||{}).outerHTML||'').replace(/\\s+/g,' ').slice(0,700)")
+            cartRound("GameStop (the link's number 20033176, the cart's is another)", "desktop", gsLong, "https://www.gamestop.com/cart/", "20033176", (alts["20033176"] ?: emptySet()).toList())
+        }
+        if (named("r2wm")) cartRound("Walmart", "tablet", "https://www.walmart.com/ip/MTG-THE-HOBBIT-GIFT-BUNDLE/20455667791", "https://www.walmart.com/cart", "20455667791", emptyList())
+        if (named("r2tg")) {
+            page(drawn, "Target product (live link), 20 s", "https://www.target.com/p/magic-the-gathering-star-trek-beam-me-up-bundle/-/A-1012944771", "tablet", settle = 14_000)
+            js(drawn, "Target page words around the product", "(function(){var t=(document.body.innerText||'').replace(/\\s+/g,' ');var i=t.indexOf('Beam Me Up');return t.slice(Math.max(0,i-100),i+2600)})()")
+            js(drawn, "Target buttons", "JSON.stringify([].slice.call(document.querySelectorAll('button,[role=button]')).map(function(e){return (e.getAttribute('aria-label')||e.innerText||'').replace(/\\s+/g,' ').trim().slice(0,40)}).filter(Boolean).slice(0,60))")
+            val ck = try { android.webkit.CookieManager.getInstance().getCookie("https://www.target.com") } catch (e: Throwable) { null } ?: ""
+            say("TARGET cookies: " + ck.split(";").map { it.trim().substringBefore("=") }.joinToString(",").take(600))
+            fun cv(n: String) = ck.split(";").map { it.trim() }.firstOrNull { it.startsWith("$n=") }?.substringAfter("=") ?: ""
+            say("TARGET place: GuestLocation=${cv("GuestLocation")} fiatsCookie=${cv("fiatsCookie").take(80)} visitorId=${cv("visitorId")}")
+            val gl = java.net.URLDecoder.decode(cv("GuestLocation"), "UTF-8").split("|")
+            val storeId = Regex("DSI_(\\d+)").find(java.net.URLDecoder.decode(cv("fiatsCookie"), "UTF-8"))?.groupValues?.get(1)
+            val base = "https://redsky.target.com/redsky_aggregations/v1/web/product_summary_with_fulfillment_v1?key=9f36aeafbe60771e321a7cc95a78140772ab3e96&tcins=1012944771%2C1012055683%2C1008962948%2C1001978056"
+            fun u(st: String, zip: String, state: String, lat: String, lon: String, vid: String) = "$base&store_id=$st&zip=$zip&state=$state&latitude=$lat&longitude=$lon&scheduled_delivery_store_id=$st&required_store_id=$st&has_required_store_id=true&channel=WEB&visitor_id=$vid"
+            if (gl.size >= 4 && storeId != null) fetch(drawn, "Target quick check with this browser's own place (store $storeId, zip ${gl[0]})", "https://www.target.com/robots.txt", u(storeId, gl[0], gl[3], gl[1], gl[2], cv("visitorId").ifBlank { "0123456789ABCDEF0123456789ABCDEF" }))
+            else say("TARGET: this browser has no place of its own yet (GuestLocation / fiatsCookie)")
+            fetch(drawn, "Target quick check with a fixed real store (1375 Minneapolis)", "https://www.target.com/robots.txt", u("1375", "55403", "MN", "44.9690", "-93.2730", "0123456789ABCDEF0123456789ABCDEF"))
+            page(drawn, "Target product (second live link)", "https://www.target.com/p/-/A-1012055683", "tablet", settle = 8_000)
+        }
+        if (named("r2bb")) {
+            page(drawn, "Best Buy home page", "https://www.bestbuy.com/", "tablet", ask = false, settle = 6_000)
+            page(drawn, "Best Buy product after the home page", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", "tablet")
+            page(drawn, "Best Buy cart", "https://www.bestbuy.com/cart", "tablet", ask = false, settle = 4_000)
+            val h = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", 25_000) } catch (e: Throwable) { null }
+            say("BESTBUY product page asked for as a small request: " + (if (h == null) "no answer" else "HTTP ${h.first}, ${h.second.length} letters, its number: ${com.restalker.mobile.core.StoreLight.bestbuySku(h.second)}, begins: " + h.second.replace(Regex("\\s+"), " ").take(300)))
+            drawn.goto("https://www.bestbuy.com/robots.txt", 20_000)
+            js(drawn, "Best Buy add-to-cart request (a sold-out product: only its answer is wanted)", "(function(){window.__bb='';fetch('https://www.bestbuy.com/cart/api/v1/addToCart',{method:'POST',credentials:'include',headers:{'content-type':'application/json; charset=UTF-8','accept':'application/json'},body:JSON.stringify({items:[{skuId:'6620416'}]})}).then(function(r){return r.text().then(function(t){window.__bb=r.status+' '+t.slice(0,700)})}).catch(function(e){window.__bb='ERR '+e});return 'sent'})()")
+            Thread.sleep(6_000)
+            js(drawn, "Best Buy add-to-cart answer", "String(window.__bb)")
+        }
+        if (named("r2kami")) {
+            val az = AmazonWeb(ctx); az.create()
+            for ((asin, nm) in listOf("B09M8WPGK1" to "Kamigawa Neon Dynasty Collector Booster Box", "B0GXC89N66" to "The Hobbit Collector Booster Box")) {
+                val okA = az.goto("https://www.amazon.com/dp/$asin", 35_000)
+                Thread.sleep(2_500)
+                js(az, "Amazon $asin page (open=$okA)", "JSON.stringify({href:location.href.slice(0,120),inputs:[].slice.call(document.querySelectorAll('#ASIN,input[name=\"ASIN\"],input[name=\"asin\"]')).slice(0,6).map(function(e){return e.id+'|'+e.name+'|'+e.value}),canon:((document.querySelector('link[rel=canonical]')||{}).href||'').slice(0,120),title:((document.getElementById('productTitle')||{}).innerText||'').trim().slice(0,90),parent:((document.documentElement.innerHTML.match(/\"parentAsin\"\\s*:\\s*\"([A-Z0-9]{10})\"/)||[])[1]||''),twister:!!document.getElementById('twister')})")
+                val pr = com.restalker.mobile.core.Product(id = "probe$asin", asin = asin, cap = 350.0, kind = "other", watch = true, buy = false, name = nm)
+                val r = try { az.ask(mapOf("bb" to "eligible", "product" to pr.forPage()), 12_000) } catch (e: Throwable) { null }
+                say("AMAZON $asin the page part says: " + (r?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+            }
+            try { az.destroy() } catch (e: Throwable) { }
+        }
+        // ---- 4) round 3 (asked for by name): the REAL checkout steps (core/StoreRun.kt) against the real stores as a guest - nothing
+        //      can be ordered (no account, no card; the last step is refused by the probe itself); a report through the live relay
+        if (named("r3gs")) {
+            try {
+                val gs = com.restalker.mobile.core.Stores.byKey("gamestop")!!
+                drawn.face("desktop"); drawn.images(true)
+                val tile = "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=446252%2C20033176&useTileImage=false"
+                val t = try { drawn.fetchText("https://www.gamestop.com/robots.txt", tile, 20_000) } catch (e: Throwable) { null }
+                val alts = (com.restalker.mobile.core.StoreLight.alts("gamestop", t?.second)["446252"] ?: emptySet()).toList()
+                val known = com.restalker.mobile.core.StoreLight.read("gamestop", t?.second)["446252"]?.price
+                say("R3 GameStop: the quick check says numbers $alts, price $known")
+                fun runGs(label: String, cap: Double, left: List<Map<String, String>>): com.restalker.mobile.core.StoreRun.Result {
+                    val run = com.restalker.mobile.core.StoreRun(drawn, com.restalker.mobile.core.RealClock, gs) { st -> say("   step: $st") }
+                    val res = run.run(com.restalker.mobile.core.StoreRun.Job(gsShort, cap, "Magic: The Gathering The Hobbit Collector Booster Box", { _, _ -> "" }, alts, known, left),
+                        stillWanted = { true }, beforePlace = { "the probe never orders" })
+                    say("R3 GameStop RUN $label -> ${res.kind}: ${res.reason} | Place order pressed=${res.submitted} | left in the cart=${res.left} | old leftovers taken out=${res.cleared} | cart read=${res.cartRead}")
+                    return res
+                }
+                runGs("A (cap \$100, the price is \$749.99: must stop BEFORE adding)", 100.0, emptyList())
+                val b1 = runGs("B (cap \$2000: adds once, goes on, never orders)", 2000.0, emptyList())
+                val b2 = runGs("C (again, with what B left written down)", 2000.0, b1.left)
+                drawn.open("https://www.gamestop.com/cart/", 30_000)
+                var c = try { drawn.ask(mapOf("bb" to "cart", "want" to mapOf("sku" to "446252", "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 20_000) } catch (e: Exception) { null }
+                say("R3 GameStop: the cart after the runs -> " + (c?.let { MiniJson.write(it).take(900) } ?: "(no answer)"))
+                for (i in 0 until 3) {
+                    val items = (c?.get("items") as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+                    if (items.isEmpty()) break
+                    val l = items[0]; val lsku = l["sku"]?.toString()?.takeIf { x -> x.isNotBlank() && x != "null" }
+                    val r = try { drawn.askOnce(mapOf("bb" to "remove", "want" to mapOf("sku" to lsku, "skuAlt" to emptyList<String>(), "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 15_000) } catch (e: Exception) { null }
+                    say("R3 GameStop: tidying up - line no. $lsku qty ${l["qty"]} taken out -> " + (r?.let { x -> MiniJson.write(x).take(200) } ?: "(no answer)"))
+                    Thread.sleep(1_500)
+                    c = try { drawn.ask(mapOf("bb" to "cart", "want" to mapOf("sku" to "446252", "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 15_000) } catch (e: Exception) { null }
+                }
+                say("R3 GameStop: the cart at the end -> " + (c?.let { MiniJson.write(it).take(400) } ?: "(no answer)") + " | C left=${b2.left}")
+            } catch (e: Throwable) { say("R3 GameStop FAILED: $e") }
+        }
+        if (named("r3bb")) {
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                drawn.goto("https://www.bestbuy.com/", 30_000); Thread.sleep(5_000)
+                val found = drawn.eval("(function(){var h=document.documentElement.innerHTML;var m=(h.match(/sku[a-z_-]{0,6}[\"'=:\\s\\/]{1,4}(\\d{7})\\b/gi)||[]).concat(h.match(/\\/(\\d{7})\\.p\\b/g)||[]);var o={};m.forEach(function(x){var d=(x.match(/(\\d{7})/)||[])[1];if(d)o[d]=1});return Object.keys(o).slice(0,40).join(',')})()", 8_000)?.trim('"') ?: ""
+                say("R3 Best Buy: product numbers on its home page: ${found.take(400)}")
+                val skus = found.split(",").map { it.trim() }.filter { Regex("\\d{7}").matches(it) }
+                val pb = if (skus.isEmpty()) null else try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }
+                val read = com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)
+                say("R3 Best Buy: quick check of them -> HTTP ${pb?.first}, " + read.map { (k, v) -> "$k=${v.state}@${v.price}" }.take(40))
+                val pick = read.entries.filter { it.value.state == "in" && (it.value.price ?: 9999.0) < 400.0 }.minByOrNull { it.value.price ?: 9999.0 }
+                if (pick == null) say("R3 Best Buy: none of them is in stock by the quick check - the add-to-cart request is not tried")
+                else {
+                    val r = try { drawn.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"${pick.key}\"}]}") } catch (e: Throwable) { null }
+                    say("R3 Best Buy: its own add-to-cart request for ${pick.key} (\$${pick.value.price}) -> " + (if (r == null) "no answer" else "HTTP ${r.first}: " + r.second.replace(Regex("\\s+"), " ").take(500)))
+                    drawn.images(true)
+                    val okc = drawn.open("https://www.bestbuy.com/cart", 30_000)
+                    val want = mapOf("sku" to pick.key, "skuAlt" to emptyList<String>(), "tokens" to emptyList<String>(), "forbid" to emptyList<String>())
+                    var c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 25_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: cart open=$okc -> " + (c?.let { MiniJson.write(it).take(1200) } ?: "(no answer)") + "\n  FACTS: " + (drawn.eval(FACTS, 6_000) ?: "(none)").take(700))
+                    val rm = try { drawn.askOnce(mapOf("bb" to "remove", "want" to want), 20_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: taking it out again -> " + (rm?.let { MiniJson.write(it).take(300) } ?: "(no answer)"))
+                    Thread.sleep(2_500)
+                    c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 20_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: the cart at the end -> " + (c?.let { MiniJson.write(it).take(500) } ?: "(no answer)"))
+                }
+            } catch (e: Throwable) { say("R3 Best Buy FAILED: $e") }
+        }
+        if (named("r3tg")) {
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                drawn.goto("https://www.target.com/p/-/A-1012055683", 30_000); Thread.sleep(6_000)
+                val ck = try { drawn.cookies("https://www.target.com") } catch (e: Throwable) { "" }
+                val place = com.restalker.mobile.core.StoreLight.targetPlace(ck)
+                say("R3 Target: this browser's own place: " + (place?.let { "store ${it["store_id"]}, zip ${it["zip"]}, ${it["state"]}" } ?: "none (cookies: ${ck.length} letters)"))
+                val tg = com.restalker.mobile.core.Stores.byKey("target")!!
+                val ids = listOf("1012944771", "1012055683", "1008962948", "1001978056")
+                for ((nm, pl) in listOf("its own place" to place, "the fixed store" to com.restalker.mobile.core.StoreLight.TARGET_ANY_PLACE)) {
+                    val u = com.restalker.mobile.core.StoreLight.url(tg, ids, pl)
+                    val r = if (u == null) null else try { drawn.fetchText(com.restalker.mobile.core.StoreLight.base(tg), u, 20_000) } catch (e: Throwable) { null }
+                    say("R3 Target quick check with $nm -> HTTP ${r?.first}: " + com.restalker.mobile.core.StoreLight.read("target", r?.second).map { (k, v) -> "$k=${v.state}@${v.price} \"${v.name.take(40)}\"" })
+                }
+            } catch (e: Throwable) { say("R3 Target FAILED: $e") }
+        }
+        if (named("r3kami")) {
+            try {
+                val az = AmazonWeb(ctx); az.create()
+                az.goto("https://www.amazon.com/dp/B09M8WPGK1", 35_000); Thread.sleep(2_000)
+                val pr = com.restalker.mobile.core.Product(id = "probeK", asin = "B09M8WPGK1", cap = 350.0, kind = "box", watch = true, buy = false, name = "Kamigawa: Neon Dynasty Collector Booster Box")
+                val r1 = try { az.ask(mapOf("bb" to "eligible", "product" to pr.forPage()), 12_000) } catch (e: Throwable) { null }
+                say("R3 Amazon B09M8WPGK1: asked under the link's number -> " + (r1?.let { MiniJson.write(it).take(400) } ?: "(no answer)"))
+                val pa = r1?.get("pageAsin") as? String
+                if (pa != null && pa != "B09M8WPGK1") {
+                    val r2 = try { az.ask(mapOf("bb" to "eligible", "product" to pr.copy(asin = pa).forPage()), 12_000) } catch (e: Throwable) { null }
+                    say("R3 Amazon B09M8WPGK1: asked under the page's own number $pa -> " + (r2?.let { MiniJson.write(it).take(500) } ?: "(no answer)"))
+                }
+                try { az.destroy() } catch (e: Throwable) { }
+            } catch (e: Throwable) { say("R3 Amazon FAILED: $e") }
+        }
+        if (named("r3rep")) {
+            try {
+                Relay.testOn = true
+                val stamp = System.currentTimeMillis()
+                val id = Relay.reportKept("[probe] delivery check $stamp", "sent from a test phone on GitHub's machines", "REPORT: delivery check $stamp\n\nThis is the probe's own report - it proves the way from the app to the relay and on to the reader.\n" + "line\n".repeat(200))
+                say("R3 REPORT through the live relay: stamp $stamp -> receipt " + (id ?: "NONE (${Relay.lastErr})"))
+                Relay.testOn = false
+            } catch (e: Throwable) { say("R3 REPORT FAILED: $e") }
+        }
+        say("PROBE DONE")
+        try { plain.destroy(); drawn.destroy() } catch (e: Throwable) { }
+        main { PageHost.stop() }
+    }
+}

@@ -112,10 +112,28 @@ class AmazonWeb(private val appCtx: Context) : Page {
 
     /** Not on screen: the page is still laid out at a desktop size (1280 x 2400 page pixels) so the checkout can see every button. */
     fun layoutDetached(w: View = web) {
-        val d = appCtx.resources.displayMetrics.density
-        val wPx = (1280 * d).toInt(); val hPx = (2400 * d).toInt()
+        val (wPx, hPx) = sizePx()
         w.measure(View.MeasureSpec.makeMeasureSpec(wPx, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hPx, View.MeasureSpec.EXACTLY))
         w.layout(0, 0, wPx, hPx)
+    }
+    private fun sizePx(): Pair<Int, Int> { val d = appCtx.resources.displayMetrics.density; return (1280 * d).toInt() to (2400 * d).toInt() }
+
+    /** 1.1.15: the page moves into the app's hidden window (web/PageHost.kt), where it is really drawn - at the same desktop size.
+     *  -> false when this phone has no such window (the page stays as it was: laid out, never drawn). */
+    fun host(): Boolean {
+        var ok = false
+        onMain { try { if (PageHost.on) { val (wPx, hPx) = sizePx(); ok = PageHost.attach(web, wPx, hPx) } } catch (e: Throwable) { } }
+        return ok
+    }
+    val hosted: Boolean get() = try { PageHost.holds(web) } catch (e: Throwable) { false }
+
+    /** A plain question to the page that is open (the report's facts, the tests): what the script returns, as text. */
+    fun eval(js: String, timeoutMs: Long = 4_000): String? {
+        val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+        onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+        l.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val v = ref.get() ?: return null
+        return try { org.json.JSONTokener(v).nextValue()?.toString() } catch (e: Exception) { v }
     }
 
     private inner class Client : WebViewClient() {
@@ -164,7 +182,11 @@ class AmazonWeb(private val appCtx: Context) : Page {
                 val parent = view.parent as? android.view.ViewGroup
                 parent?.removeView(view)
                 try { view.destroy() } catch (e: Throwable) { }
-                if (view === web) { web = newWebView(); baseNav = -1; parent?.addView(web) }
+                if (view === web) {
+                    web = newWebView(); baseNav = -1
+                    val (wPx, hPx) = sizePx()
+                    if (!(PageHost.on && PageHost.attach(web, wPx, hPx))) parent?.addView(web)
+                }
             } catch (e: Throwable) { }
             try { loadDone.countDown(); commitDone.countDown() } catch (e: Throwable) { }
             return true
@@ -211,11 +233,11 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun facts(): String {
         val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
         val js = "(function(){try{var t=(document.body&&document.body.innerText||'');return JSON.stringify({u:location.origin+location.pathname,t:(document.title||'').slice(0,70)," +
-            "n:t.length,r:document.readyState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
+            "n:t.length,r:document.readyState,v:document.visibilityState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
         onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
         l.await(2, TimeUnit.SECONDS)
         val m = try { MiniJson.obj(org.json.JSONTokener(ref.get() ?: "").nextValue() as? String ?: "") } catch (e: Exception) { null } ?: return ""
-        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
+        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, ${if (m["v"] == "visible") "drawn" else "not drawn"}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
     }
 
     override fun goto(url: String, timeoutMs: Long): Boolean {
@@ -372,6 +394,37 @@ class AmazonWeb(private val appCtx: Context) : Page {
     }
 
     /** 1.1.14 (core/StoreLight.kt): a store's small data answer, asked from that store's own small text page - nothing is drawn. */
+    /** 1.1.15: one POST of [json] to [url] from inside the small page [base] of the same site (its own address and cookies) - Best
+     *  Buy's own add-to-cart request. Sent exactly once; -> (the answer's number, its text), null = not sent / no answer in time. */
+    override fun postJson(base: String, url: String, json: String, timeoutMs: Long): Pair<Int, String>? {
+        val u = Uri.parse(url)
+        if (!available || !allowed(u) || !allowed(Uri.parse(base)) || url.contains('\'') || url.contains('\\') || amazon(u)) return null
+        wake()
+        if (!goto(base, 12_000)) return null
+        val key = "__rkPost_$token"; val id = token.take(6) + System.nanoTime().toString(36)
+        val body = org.json.JSONObject.quote(json)
+        val js = "(function(){var k='$key';window[k]={id:'$id',done:false};try{fetch('$url',{method:'POST',credentials:'include',headers:{'content-type':'application/json; charset=UTF-8','accept':'application/json'},body:$body})" +
+            ".then(function(r){return r.text().then(function(t){window[k]={id:'$id',done:true,status:r.status,text:String(t).slice(0,20000)}})})" +
+            ".catch(function(e){window[k]={id:'$id',done:true,status:0,text:String(e)}})}catch(e){window[k]={id:'$id',done:true,status:0,text:String(e)}}})()"
+        onMain { web.evaluateJavascript(js, null) }
+        val ask = "(function(){var s=window['$key'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(80)
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript(ask) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(3, TimeUnit.SECONDS)
+            val text = try { org.json.JSONTokener(ref.get() ?: continue).nextValue() as? String } catch (e: Exception) { null }
+            if (text.isNullOrEmpty()) continue
+            val m = MiniJson.obj(text) ?: return null
+            return ((m["status"] as? Number)?.toInt() ?: 0) to (m["text"] as? String ?: "")
+        }
+        return null
+    }
+
+    /** 1.1.15: this browser's cookies for [url] (only to read the place - store and zip - Target's own pages use; never logged). */
+    override fun cookies(url: String): String = try { android.webkit.CookieManager.getInstance().getCookie(url) ?: "" } catch (e: Throwable) { "" }
+
     override fun fetchText(base: String, url: String, timeoutMs: Long): Pair<Int, String>? {
         val u = Uri.parse(url)
         if (!available || !allowed(u) || !allowed(Uri.parse(base)) || url.contains('\'') || url.contains('\\') || amazon(u)) return null

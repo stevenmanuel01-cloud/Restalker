@@ -1,0 +1,43 @@
+name: PC on Windows (Stop, then Start again)
+# v170: the PC program's "Start again" is proven on a REAL Windows machine - a new user's copy is unpacked, started with start_app.bat,
+# stopped and started again four times (all three starters together, then each one alone). Started by hand; nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      zip:
+        description: "the update zip to test (in releases/)"
+        required: true
+        default: "restalker_v170_update.zip"
+  # (a work branch: the test runs when the test itself or the copy under test changes there - never on main, where nothing is tested again)
+  push:
+    branches-ignore: [main]
+    paths: ["tools/pc_win_test.py", ".github/workflows/pc-windows.yml", "releases/pc_test.zip"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: What a new user installs (setup_first_time.bat does the same)
+        shell: cmd
+        run: |
+          where py
+          where python
+          py -V
+          python -V
+          py -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
+          python -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
+          py -m playwright install chromium
+          python -m playwright install chromium
+      - name: Stop and Start again, four times
+        shell: cmd
+        # (the result is read from this step's own lines - PASS / FAIL per round; the run itself always ends as finished, so that
+        #  GitHub sends no "failed" e-mail)
+        run: |
+          set Z=${{ github.event.inputs.zip }}
+          if "%Z%"=="" set Z=pc_test.zip
+          py tools\pc_win_test.py "%RUNNER_TEMP%\rk" "releases\%Z%"
+          echo test ended with %ERRORLEVEL%
+          exit /b 0

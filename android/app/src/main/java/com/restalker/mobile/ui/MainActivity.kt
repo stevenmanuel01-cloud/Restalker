@@ -95,6 +95,17 @@ class MainActivity : ComponentActivity() {
     private var update = mutableStateOf<Pair<String, String>?>(null)
     private var reportResult = mutableStateOf<String?>(null)
     private var linkMsg = mutableStateOf<String?>(null)
+    /** 1.1.15: a text of the app's own shown in the app (title to the file in its assets) - the privacy policy, the guide. */
+    private var docShown = mutableStateOf<Pair<String, String>?>(null)
+    private fun docText(asset: String): String = try {
+        assets.open(asset).bufferedReader().use { it.readText() }.lines().joinToString("\n") { l ->
+            l.replace(Regex("^#{1,6}\\s*"), "").replace("**", "").replace(Regex("\\[([^\\]]+)\\]\\(([^)]+)\\)"), "$1 ($2)") }
+    } catch (e: Exception) { "This text could not be opened." }
+    private fun openPlayStore() {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).setPackage("com.android.vending")) }
+        catch (e: Exception) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))) } catch (e2: Exception) { } }
+    }
+    /** 1.1.15: "Get Restalker for your PC" asks for the address to send the link to (null = not asked). */
     /** 1.6: "Report a problem" first asks what went wrong (optional) - your words go with the report. */
     private var asking = mutableStateOf(false)
     private fun report() { asking.value = true }
@@ -102,11 +113,12 @@ class MainActivity : ComponentActivity() {
         reportResult.value = "Sending..."
         val n = note.replace(Regex("\\s+"), " ").trim().take(1500)
         Reporter.send(this, if (n.isEmpty()) "sent by you" else "sent by you - your note: $n", n) { ok ->
-            reportResult.value = if (!ok) "Could not send it (no internet?). Try again."
-                // 1.0.4 (owner: "it should be a generic message to allow automatic reporting, and sending a manual report"): the same plain words for everyone;
-                // the owner's devices also show their report code (it is how their reports are found)
-                else if (Reporter.direct()) "Report sent.\nYour report code:\n${com.restalker.mobile.core.Report.code(RkApp.store())}"
-                else "Report sent to the Restalker team. Problems are looked at once a day - for help sooner, ask in the Restalker Discord (Settings, Community)."
+            // 1.1.15 (owner, 2026-12-05: a report must ARRIVE): "delivered" is said only with the relay's receipt in hand. Without it
+            // the report is NOT lost - it is kept on this phone and sent again by itself until the receipt comes.
+            reportResult.value = if (!ok) "Not delivered yet - the report is kept on this phone and is sent again by itself until it arrives (" +
+                    (Relay.lastErr.ifBlank { "the relay was not reached" }).take(80) + "). You do not need to send it again."
+                else if (Reporter.direct()) "Report delivered.\nReceipt: ${Reporter.lastReceipt}"
+                else "Report delivered to the Restalker team (receipt ${Reporter.lastReceipt}). Problems are looked at once a day - for help sooner, ask in the Restalker Discord (Settings, Community)."
         }
     }
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
@@ -136,6 +148,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         RkApp.listeners.add(bump)
         sharedText(intent)
+        goPlace(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         if (RkApp.store().settings().watching && WatchService.instance == null) try { WatchService.start(this) } catch (e: Exception) { }
@@ -159,7 +172,10 @@ class MainActivity : ComponentActivity() {
         try { WatchService.cmd(this, "baseline") } catch (e: Exception) { }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); sharedText(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); sharedText(intent); goPlace(intent) }
+    /** 1.1.15: a message was tapped - the app opens AT its place (Notifier.go). */
+    private var goTo = mutableStateOf<String?>(null)
+    private fun goPlace(i: Intent?) { try { i?.getStringExtra(Notifier.EXTRA_GO)?.let { goTo.value = it; i.removeExtra(Notifier.EXTRA_GO) } } catch (e: Exception) { } }
     override fun onResume() {
         super.onResume(); shown = true; bump(); ticker.post(tick)
         // (back from "allow installs": go on at once - 2.4: only then, NOT after Android's install question closes, which also brings
@@ -168,6 +184,8 @@ class MainActivity : ComponentActivity() {
         if (DeskLink.get().linked()) DeskLink.cycleAsync { bump() }          // (opening the app: the desktop's latest at once)
         Relay.heartbeat()                                                     // 2.15: the live "active now" count
         com.restalker.mobile.HealthRunner.tick(this)                          // 1.7: the self-check (a report by itself when something is wrong)
+        try { Reporter.retry(this) } catch (e: Exception) { }                 // 1.1.15: a report without its receipt is sent again when the app opens
+        try { com.restalker.mobile.Trackers.check(this) } catch (e: Exception) { }   // 1.1.15: the tracker listening is connected - or asked for again
         try { CrowdNet.tick(force = true) } catch (e: Exception) { }          // 2.8: the contributor count and the central list's pictures, also when not watching
     }
     override fun onPause() { shown = false; ticker.removeCallbacks(tick); super.onPause() }
@@ -229,6 +247,20 @@ class MainActivity : ComponentActivity() {
         // 1.1.9 (the owner's report, 2026-11-28: one tap on "Stop watching" on a Wednesday - and nothing was watched or bought on this
         // phone for 57 hours, with nothing to say so): stopping is asked once more; while it is off a notice says so (Notifier.watchingOff)
         if (shared.value != null && !adding) adding = true
+        // 1.1.15: the place a tapped message names
+        val place = goTo.value
+        LaunchedEffect(place) {
+            if (place != null) {
+                try {
+                    when {
+                        place.startsWith("product:") -> { val id = place.removePrefix("product:"); if (products.any { it.id == id }) openId = id else { openId = null; pager.scrollToPage(0) } }
+                        place.startsWith("tab:") -> { openId = null; pager.scrollToPage((place.removePrefix("tab:").toIntOrNull() ?: 0).coerceIn(0, 3)) }
+                        place.startsWith("settings:") -> { openId = null; openSecs.clear(); openSecs.add(place.removePrefix("settings:")); pager.scrollToPage(3) }
+                    }
+                } catch (e: Exception) { }
+                goTo.value = null
+            }
+        }
         val open = openId?.let { id -> products.firstOrNull { it.id == id } }
         BackHandler(enabled = open != null) { openId = null }
 
@@ -279,7 +311,10 @@ class MainActivity : ComponentActivity() {
         }
         reportResult.value?.let { msg ->
             AlertDialog(onDismissRequest = { reportResult.value = null }, title = { Text("Report problem") },
-                text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(msg, modifier = Modifier.testTag("report-msg")) } },
+                text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    // (1.1.15, owner: "there should be an animated circle when the user is waiting to send the manual report")
+                    if (msg == "Sending...") { CircularProgressIndicator(modifier = Modifier.size(22.dp).testTag("report-wait"), strokeWidth = 2.5.dp); Spacer(Modifier.width(12.dp)) }
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(msg, modifier = Modifier.testTag("report-msg")) } } },
                 confirmButton = {
                     Row {
                         if (msg.contains("rkr-")) TextButton(onClick = {
@@ -289,6 +324,12 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = { reportResult.value = null }) { Text("OK") }
                     }
                 })
+        }
+        docShown.value?.let { (title, asset) ->
+            val body = remember(asset) { docText(asset) }
+            AlertDialog(onDismissRequest = { docShown.value = null }, title = { Text(title) },
+                text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) { Text(body, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("doc-text")) } },
+                confirmButton = { TextButton(onClick = { docShown.value = null }, modifier = Modifier.testTag("doc-close")) { Text("Close") } })
         }
         linkMsg.value?.let { m ->
             AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Desktop link") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
@@ -848,7 +889,7 @@ class MainActivity : ComponentActivity() {
                 try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { onSettings() } }
             if (!trk) TextButton(onClick = { com.restalker.mobile.Trackers.skip() }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-trackers-skip")) {
                 Text("Not now (other apps' alerts are not heard)", color = Look.Muted, fontSize = 12.sp) }
-            TextButton(onClick = { openOutside(GUIDE_URL) }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-guide")) {
+            TextButton(onClick = { if (BuildConfig.PLAY) docShown.value = "Restalker guide" to "guide.md" else openOutside(GUIDE_URL) }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-guide")) {
                 Text("Setup guide and troubleshooting", color = Look.Navy, fontSize = 13.sp) }
             if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted, modifier = Modifier.testTag("battery-how"))
             if (!batt) Text("Samsung / Xiaomi / OnePlus: also set Restalker to \"Unrestricted\" in the phone's battery settings.", fontSize = 12.sp, color = Look.Muted)
@@ -985,7 +1026,7 @@ class MainActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("pricebar-${p.asin}")) {
             val w = maxWidth
             val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val texts = PriceMarks.labels(nowPr, cap, p.msrp, p.tcg, lo)
+            val texts = PriceMarks.labels(nowPr, cap, p.msrp, p.tcg, lo, scale)
             val sizes = texts.mapValues { (k, t) -> tm.measure(t, styleOf(k), maxLines = 1).size }
             val padPx = with(dens) { 6.dp.toPx() }
             val marks = PriceMarks.of(nowPr, cap, p.msrp, p.tcg, scale, sizes.mapValues { (_, z) -> ((z.width + padPx) / wPx).toDouble() }, lo)
@@ -1052,9 +1093,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // 2.10: what the bar covers
-        Text("Bar: \$${Engine.money(lo).removeSuffix(".00")} to \$${Engine.money(scale).removeSuffix(".00")} (a bit under the lowest to a quarter over the highest price)",
-            fontSize = 11.sp, color = Look.Muted, modifier = Modifier.padding(top = 2.dp).testTag("pricebar-end-${p.asin}"))
+        // (1.1.15, owner, 2026-12-04: "For the price bar, we don't need the explanation at all ... The upper limit of the bar should be
+        //  listed": the line of words under the bar is gone; the bar's own right end carries its price - the label "tick-top" above)
     }
 
     /** 2.7: the TCG market price over time: a navy line on a light area, the highest and lowest price, the first and last day, the price
@@ -1409,7 +1449,7 @@ class MainActivity : ComponentActivity() {
                             Text("New cap \$${Engine.money(held.value)} is saved in ${(left + 999) / 1000} s", color = Look.AmberText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             TextButton(onClick = { CapLater.commit(p.id) }, modifier = Modifier.testTag("capsave-${p.asin}")) { Text("Save now", fontSize = 12.sp) }
                         }
-                    } else Text("Drag the cap knob under the bar, tap − / + (\$5 steps), or type an exact cap in the box and tap Done.", color = Look.Muted, fontSize = 11.sp)
+                    }      // (1.1.15, owner: "For the price bar, we dont need the explanation at all" - the line that stood here is gone)
                     Text(seenText(p).ifEmpty { "Not checked yet" }.replaceFirstChar { it.uppercase() } + if (p.lastCheck > 0 && p.lastCheck >= p.dAt) " · " + p.status else "",
                         color = Look.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                     // 2.4 (owner: "include a hyperlink for the TCG price to the actual page so the use can view that"): the TCG price opens its
@@ -1548,7 +1588,10 @@ class MainActivity : ComponentActivity() {
                                 if (at > 0) Text("seen ${ago(at)}", color = Look.Muted, fontSize = 11.sp)
                             }
                             val (t, bg, fg) = when (st) { "in" -> Triple("In stock", Look.TealSoft, Look.TealText); "over" -> Triple("Over cap", Look.OrangeSoft, Look.OrangeText)
-                                "out" -> Triple("Out of stock", Look.GreySoft, Look.GreyText); else -> Triple("Not read yet", Look.GreySoft, Look.GreyText) }
+                                "out" -> Triple("Out of stock", Look.GreySoft, Look.GreyText)
+                                // (1.1.15: the store itself says this page does not exist - it is not "not read yet")
+                                "gone" -> Triple("Page not found there", Look.GreySoft, Look.GreyText)
+                                else -> Triple("Not read yet", Look.GreySoft, Look.GreyText) }
                             Chip(t + (pr?.let { " · \$${Engine.money(it)}" } ?: ""), bg, fg)
                             // 2.11 (owner: "Provide links to all stores even if out of stock (in case the user wants to watch it separately, add to
                             // favorites, wishlists, etc)")
@@ -1831,7 +1874,9 @@ class MainActivity : ComponentActivity() {
         val L = com.restalker.mobile.core.ActivityLog
         // 1.0.2 (owner: "each notification should have a basic one line of what happened ... only once for each event ... a restock happened,
         // what action was taken, and the ultimate result in the same notification"): one entry per event - the product, then one line
-        val days = remember(r) { L.eventsByDay(L.events(RkApp.store().log().filter { L.important(it) })) }
+        // 1.1.15 (owner, 2026-12-06: Activity showed "only the data for the current day"): made from the lasting Activity record
+        // (90 days - Store.activity), not from the working log's newest 400 lines
+        val days = remember(r) { L.eventsByDay(L.events(RkApp.store().activity())) }
         val now = System.currentTimeMillis()
         LazyColumn(Modifier.fillMaxSize().testTag("log")) {
             // (1.0.2: the report button moved to Settings, Help and about - Activity shows only what happened)
@@ -1906,14 +1951,31 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxWidth().padding(16.dp).testTag("getpc")) {
                             Text("Restalker for Windows watches every store (Amazon, Target, Walmart, Best Buy, GameStop) and the restock trackers all day, " +
                                 "and tells this phone at once. It is free, and each one works on its own too.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
-                            listOf("Tap Send me the link and e-mail it to yourself.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
+                            listOf("Type your e-mail address below, tap E-mail me the link, and send the message your mail app shows.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
                                 "In Restalker on the PC click Phone - it shows a code.", "Here, tap Scan the desktop's QR code (above) and point the phone at it. Your products here go to the PC.")
                                 .forEachIndexed { i, t -> Text("${i + 1}. $t", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink, modifier = Modifier.padding(top = 4.dp)) }
-                            Button(onClick = {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Restalker for my PC")
-                                    .putExtra(Intent.EXTRA_TEXT, "Restalker for Windows - open this on the PC:\n$PC_URL\n\nThen in Restalker on the PC click Phone, and scan the code it shows with the app " +
-                                        "(Settings, Linked devices, Scan the desktop's QR code)."), "Send me the link"))
-                            }, colors = Look.btn(), modifier = Modifier.padding(top = 10.dp).heightIn(min = 44.dp).testTag("getpc-send")) { Text("Send me the link", fontWeight = FontWeight.SemiBold) }
+                            // 1.1.15 (owner, 2026-12-05: "the phone app should have a way to push a download link to users PCs ... prompt the
+                            // user for an email address ... it should still require manual device linking"): the address is typed right here
+                            // and the phone's own mail app opens with the message ready - Restalker itself sends nothing and keeps no address.
+                            // The devices are linked by you, later, the usual way (the PC shows a code, this phone scans it): the e-mail
+                            // links nothing. (A field on the page, not a pop-up: on a small Android 11 screen with large text a pop-up
+                            // with the keyboard open did not settle - the test phone hung in it twice, 2026-12-06.)
+                            var addr by remember { mutableStateOf("") }
+                            val okAddr = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(addr.trim())
+                            OutlinedTextField(value = addr, onValueChange = { addr = it.take(120) }, singleLine = true, label = { Text("Your e-mail address") },
+                                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("getpc-mail"))
+                            Button(enabled = okAddr, onClick = {
+                                val to = addr.trim()
+                                val subject = "Restalker for my PC"
+                                val text = "Restalker for Windows - open this on the PC:\n$PC_URL\n\nThe page has the download and the start-up steps.\n\n" +
+                                    "To link the PC with the phone afterwards: in Restalker on the PC click Phone - it shows a code. In the app: Settings, Linked devices, Scan the desktop's QR code."
+                                try { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(to) + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text)))) }
+                                catch (e: Exception) {
+                                    // (no mail app on this phone: any app that can send a text)
+                                    try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_EMAIL, arrayOf(to)).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text), "Send me the link")) } catch (e2: Exception) { }
+                                }
+                            }, colors = Look.btn(), modifier = Modifier.padding(top = 8.dp).heightIn(min = 44.dp).testTag("getpc-send")) { Text("E-mail me the link", fontWeight = FontWeight.SemiBold) }
                             androidx.compose.foundation.text.selection.SelectionContainer {
                                 Text(PC_URL.removePrefix("https://"), fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp).testTag("getpc-url")) }
                         }
@@ -2109,32 +2171,39 @@ class MainActivity : ComponentActivity() {
                 // ---- 2.2: all products from the central list (no caps, nothing watched)
                 var catMsg by remember { mutableStateOf("") }
                 var catBusy by remember { mutableStateOf(false) }
-                                Section("catalog", "Products", "Add every product Restalker knows") {
+                Section("catalog", "Products", "Add all · Add newest") {
+                    // 1.1.15 (owner, 2026-12-05: "remove the brief description under the header, and add a second button. The first one
+                    // should be used for initial app setup - add all mtg products - and the second should be add newest mtg products")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("catalog")) {
-                        Text("Adds every Magic product Restalker knows (names, Amazon codes, MSRP and other stores' links) that is not in your list yet. " +
-                            "They come in WITHOUT a cap and are not watched: set a cap and switch Watch / Buy on for the ones you want.",
-                            fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp)
-                        Button(colors = Look.btn(), enabled = !catBusy, onClick = {
+                        fun fetchList(): String? = try {
+                            val c = java.net.URL(com.restalker.mobile.core.Catalog.URL + "?t=" + System.currentTimeMillis() / 60_000).openConnection() as java.net.HttpURLConnection
+                            c.connectTimeout = 15_000; c.readTimeout = 20_000; c.setRequestProperty("User-Agent", "RestalkerMobile")
+                            try { c.inputStream.bufferedReader().use { it.readText().take(2_000_000) } } finally { c.disconnect() }
+                        } catch (e: Exception) { null }
+                        fun go(newest: Boolean) {
                             catBusy = true; catMsg = "Getting the list..."
                             Thread {
-                                val r = try {
-                                    val c = java.net.URL(com.restalker.mobile.core.Catalog.URL + "?t=" + System.currentTimeMillis() / 60_000).openConnection() as java.net.HttpURLConnection
-                                    c.connectTimeout = 15_000; c.readTimeout = 20_000; c.setRequestProperty("User-Agent", "RestalkerMobile")
-                                    val body = try { c.inputStream.bufferedReader().use { it.readText().take(2_000_000) } } finally { c.disconnect() }
-                                    com.restalker.mobile.core.Catalog.import(body, store)
-                                } catch (e: Exception) { null }
+                                val body = fetchList()
+                                val r = try { if (newest) com.restalker.mobile.core.Catalog.importNewest(body, store) else com.restalker.mobile.core.Catalog.import(body, store) } catch (e: Exception) { null }
                                 runOnUiThread {
                                     catBusy = false
                                     catMsg = when {
                                         r == null -> "The list could not be read - check the internet and try again."
+                                        r.added == 0 && newest -> "Nothing new - you have the newest products already (${r.already})."
                                         r.added == 0 -> "Nothing new - you have every product already (${r.already})."
                                         else -> "${r.added} products added (not watched yet). Switch Watch on for the ones you want; set a cap only to buy."
                                     }
                                     bump()
                                 }
                             }.start()
-                        }, modifier = Modifier.padding(top = 8.dp).testTag("catalog-go")) { Text("Get all products") }
-                        if (catMsg.isNotEmpty()) Text(catMsg, fontSize = 12.sp, color = Look.TealText, modifier = Modifier.padding(top = 4.dp).testTag("catalog-msg"))
+                        }
+                        Button(colors = Look.btn(), enabled = !catBusy, onClick = { go(false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("catalog-go")) { Text("Add all MTG products") }
+                        Button(colors = Look.btn(), enabled = !catBusy, onClick = { go(true) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 44.dp).testTag("catalog-new")) { Text("Add newest MTG products") }
+                        if (catMsg.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                            // (1.1.15: a turning circle wherever you wait)
+                            if (catBusy) { CircularProgressIndicator(modifier = Modifier.size(16.dp).testTag("catalog-wait"), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+                            Text(catMsg, fontSize = 12.sp, color = Look.TealText, modifier = Modifier.testTag("catalog-msg"))
+                        }
                     }
                 }
                 // ---- 2.6: the Restalker crowd
@@ -2210,15 +2279,18 @@ class MainActivity : ComponentActivity() {
                     DataMoveRows()
                     SubHead("About")
                     // 1.1.8 (owner, 2026-11-25: "a link in the app to the github which can show all of the revisions and update notes")
-                    Row(Modifier.fillMaxWidth().clickable { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(VERSIONS_URL))) } catch (e: Exception) { } }
+                    // 1.1.15 (owner, 2026-12-04: "on the app, the about section still points us to the github"): in the Google Play edition
+                    // this part stays with Google Play and with the app itself - what's new and updates open Restalker's page in the
+                    // Play Store, and the privacy policy is shown here in the app. (The edition downloaded from GitHub keeps its pages there.)
+                    Row(Modifier.fillMaxWidth().clickable { if (BuildConfig.PLAY) openPlayStore() else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(VERSIONS_URL))) } catch (e: Exception) { } }
                         .padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("versions"), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("What's new - all versions", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text("Every released version and what changed in it (you have v$APP_VERSION)", fontSize = 13.sp, color = Look.Muted)
+                            Text(if (BuildConfig.PLAY) "Restalker in the Play Store" else "What's new - all versions", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(if (BuildConfig.PLAY) "What's new, updates and your rating (you have v$APP_VERSION)" else "Every released version and what changed in it (you have v$APP_VERSION)", fontSize = 13.sp, color = Look.Muted)
                         }
                         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
                     }
-                    Row(Modifier.fillMaxWidth().clickable { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) } catch (e: Exception) { } }
+                    Row(Modifier.fillMaxWidth().clickable { if (BuildConfig.PLAY) docShown.value = "Privacy policy" to "privacy.md" else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) } catch (e: Exception) { } }
                         .padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("privacy"), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Privacy policy", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)

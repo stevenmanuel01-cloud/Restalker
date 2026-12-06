@@ -42,7 +42,7 @@ if [ "$SCOPE" = "full" ] && ! grep -q "^OK (\|FAILURES\|Tests run" instrument_a.
   sleep 5; adb shell am instrument -w -r -e debug false -e class $P.PhoneTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_a.txt 2>&1
 fi
 adb shell am force-stop $P 2>/dev/null || true; sleep 3
-adb shell am instrument -w -r -e debug false -e class $P.ScreenTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_b.txt 2>&1
+timeout 2400 adb shell am instrument -w -r -e debug false -e class $P.ScreenTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_b.txt 2>&1 || true
 # 1.0.6: the screen tests ended without a result (the run itself died - seen once: the test framework read the screen from its own
 # thread while the app drew it, "Detected multithreaded access to SnapshotStateObserver"): say what it said, and run them once more.
 # A fault of the app fails the second run too.
@@ -85,18 +85,14 @@ if ! alive && ! up; then echo "THE VIRTUAL PHONE DROPPED OFF RIGHT AFTER THE APP
   tail -40 live_logcat.txt | cut -c1-220
   finish; fi
 
-echo "=== the phone's reports, read back from outside (with the report code)"
-if [ "$SCOPE" != "full" ]; then echo "(not needed for this change: $SCOPE)"; code=skip; else code=$(adb exec-out run-as $P cat files/shots/t14_report.txt 2>/dev/null | sed -n 's/^code \(rkr-[a-z0-9]\{20\}\).*/\1/p' | head -1)
-fi
-if [ "$code" = "skip" ]; then :; elif [ -z "$code" ]; then echo "no report code from the test"; fail=1; else
-  got=""; for i in 1 2 3 4 5 6; do got=$(curl -s -A "Restalker-CI" "https://ntfy.sh/$code/json?poll=1&since=all" || true)
-    echo "$got" | grep -q '"sent by you' && echo "$got" | grep -q 'automatic: Sign in to Amazon' && break; sleep 5; done
-  if echo "$got" | grep -q '"sent by you' && echo "$got" | grep -q 'automatic: Sign in to Amazon'; then
-    url=$(echo "$got" | grep 'automatic: Sign in' | grep -o '"url":"[^"]*"' | tail -1 | cut -d'"' -f4)
-    body=$(curl -s -A "Restalker-CI" "$url" || true)
-    if echo "$body" | grep -q "Restalker Mobile v" && echo "$body" | grep -q "Amazon asked to sign in"; then echo "reports read back: OK (button + automatic, file readable)"
-    else echo "REPORT FILE NOT READABLE"; fail=1; fi
-  else echo "REPORTS NOT FOUND ON THE REPORT SERVER"; echo "$got" | cut -c1-300; fail=1; fi
+# 1.1.15: a report goes to Restalker's relay and counts as delivered only with the relay's receipt; until then it is kept on the phone
+# and sent again by itself. The test build never talks to the real relay - test t14 runs the whole way against a stand-in and writes
+# down what happened. (The real relay took a report from a test phone, kept it, and gave it back when read from outside: the probe.)
+echo "=== the phone's reports (to the relay, with a receipt; kept on the phone until then)"
+if [ "$SCOPE" != "full" ]; then echo "(not needed for this change: $SCOPE)"; else
+  rep=$(adb exec-out run-as $P cat files/shots/t14_report.txt 2>/dev/null | head -3)
+  if echo "$rep" | grep -q "^button: delivered (receipt" && echo "$rep" | grep -q "^automatic: kept, then delivered (receipt"; then echo "reports delivered: OK (button + automatic; the automatic one waited on the phone and went out again by itself)"
+  else echo "REPORTS NOT DELIVERED IN THE TEST"; echo "$rep" | cut -c1-300; fail=1; fi
 fi
 
 echo "=== Amazon's real picture server, from the phone (t18)"
@@ -193,11 +189,16 @@ echo "=== big text, small screen"
 adb shell settings put system font_scale 1.3; adb shell wm size 720x1280; adb shell wm density 320; sleep 5
 if ! up; then echo "(the virtual phone dropped off after the screen change - big-text run not possible on this one; it ran on the others)"
 else
-adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1
+# (1.1.15: with a limit - on 2026-12-06 the Android 11 phone stopped answering in the middle of this run and the job sat there for
+#  an hour until it was cancelled; now that is seen after 25 minutes, with the last test it was in)
+timeout 1500 adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1 || {
+  echo "--- the big-text run did not end by itself (stopped after 25 min or the phone dropped off); the last tests it was in:"; grep -o "INSTRUMENTATION_STATUS: test=[a-zA-Z0-9_]*" instrument_big.txt | tail -3; }
 if ! grep -q "^OK (\|FAILURES\|Tests run" instrument_big.txt && adb shell true 2>/dev/null; then      # (1.0.6: ended without a result - once more, as above)
   echo "--- big-text screen tests ended without a result:"; grep -m3 "INSTRUMENTATION_STATUS: stack=\|INSTRUMENTATION_RESULT\|Process crashed" instrument_big.txt | cut -c1-300
   adb shell am force-stop $P 2>/dev/null || true; sleep 5
-  adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1
+  timeout 1500 adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1 || {
+    echo "--- the big-text run did not end by itself the second time either; the last tests it was in:"; grep -o "INSTRUMENTATION_STATUS: test=[a-zA-Z0-9_]*" instrument_big.txt | tail -3
+    echo "INSTRUMENTATION_FAILED: the big-text screen tests did not finish" >> instrument_big.txt; }
 fi
 grep -E "^OK|FAILURES|Tests run" instrument_big.txt | tail -3
 awk '/INSTRUMENTATION_STATUS: stack=/{s=$0; getline n; s=s" | "n} /INSTRUMENTATION_STATUS: test=/{t=$0} /INSTRUMENTATION_STATUS_CODE: -2/{print t" || "s}' instrument_big.txt | cut -c1-600

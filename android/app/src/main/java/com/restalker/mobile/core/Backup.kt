@@ -14,7 +14,8 @@ object Backup {
     const val MARK = "restalker_backup"
     const val MAX_CHARS = 6_000_000
     /** Kept on any device. */
-    val FILES = listOf("products.json", "settings.json", "purchases.json", "log.txt", "folded.json", "suggested.txt", "fix16.done")
+    val FILES = listOf("products.json", "settings.json", "purchases.json", "log.txt", "folded.json", "suggested.txt", "fix16.done",
+        "activity.txt")                       // (1.1.15: the lasting Activity record)
     /** This device's own: the link with the other devices (its code seals what they tell each other) and the codes this device goes
      *  by. Put back only on the same kind of device - a file loaded on another phone must not make two devices that claim to be one. */
     val DEVICE_FILES = listOf("link.json", "crowd.json", "discord_name.txt")
