@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
         Relay.heartbeat()                                                     // 2.15: the live "active now" count
         com.restalker.mobile.HealthRunner.tick(this)                          // 1.7: the self-check (a report by itself when something is wrong)
         try { Reporter.retry(this) } catch (e: Exception) { }                 // 1.1.15: a report without its receipt is sent again when the app opens
-        try { Trackers.check(this) } catch (e: Exception) { }                 // 1.1.15: the tracker listening is connected - or asked for again
+        try { com.restalker.mobile.Trackers.check(this) } catch (e: Exception) { }   // 1.1.15: the tracker listening is connected - or asked for again
         try { CrowdNet.tick(force = true) } catch (e: Exception) { }          // 2.8: the contributor count and the central list's pictures, also when not watching
     }
     override fun onPause() { shown = false; ticker.removeCallbacks(tick); super.onPause() }
