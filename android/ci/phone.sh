@@ -42,7 +42,7 @@ if [ "$SCOPE" = "full" ] && ! grep -q "^OK (\|FAILURES\|Tests run" instrument_a.
   sleep 5; adb shell am instrument -w -r -e debug false -e class $P.PhoneTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_a.txt 2>&1
 fi
 adb shell am force-stop $P 2>/dev/null || true; sleep 3
-adb shell am instrument -w -r -e debug false -e class $P.ScreenTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_b.txt 2>&1
+timeout 2400 adb shell am instrument -w -r -e debug false -e class $P.ScreenTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_b.txt 2>&1 || true
 # 1.0.6: the screen tests ended without a result (the run itself died - seen once: the test framework read the screen from its own
 # thread while the app drew it, "Detected multithreaded access to SnapshotStateObserver"): say what it said, and run them once more.
 # A fault of the app fails the second run too.
@@ -196,7 +196,9 @@ timeout 1500 adb shell am instrument -w -r -e debug false -e class $P.ScreenTest
 if ! grep -q "^OK (\|FAILURES\|Tests run" instrument_big.txt && adb shell true 2>/dev/null; then      # (1.0.6: ended without a result - once more, as above)
   echo "--- big-text screen tests ended without a result:"; grep -m3 "INSTRUMENTATION_STATUS: stack=\|INSTRUMENTATION_RESULT\|Process crashed" instrument_big.txt | cut -c1-300
   adb shell am force-stop $P 2>/dev/null || true; sleep 5
-  adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1
+  timeout 1500 adb shell am instrument -w -r -e debug false -e class $P.ScreenTests -e shotTag _big $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_big.txt 2>&1 || {
+    echo "--- the big-text run did not end by itself the second time either; the last tests it was in:"; grep -o "INSTRUMENTATION_STATUS: test=[a-zA-Z0-9_]*" instrument_big.txt | tail -3
+    echo "INSTRUMENTATION_FAILED: the big-text screen tests did not finish" >> instrument_big.txt; }
 fi
 grep -E "^OK|FAILURES|Tests run" instrument_big.txt | tail -3
 awk '/INSTRUMENTATION_STATUS: stack=/{s=$0; getline n; s=s" | "n} /INSTRUMENTATION_STATUS: test=/{t=$0} /INSTRUMENTATION_STATUS_CODE: -2/{print t" || "s}' instrument_big.txt | cut -c1-600

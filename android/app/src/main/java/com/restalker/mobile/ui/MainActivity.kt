@@ -106,7 +106,6 @@ class MainActivity : ComponentActivity() {
         catch (e: Exception) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))) } catch (e2: Exception) { } }
     }
     /** 1.1.15: "Get Restalker for your PC" asks for the address to send the link to (null = not asked). */
-    private var pcMail = mutableStateOf<String?>(null)
     /** 1.6: "Report a problem" first asks what went wrong (optional) - your words go with the report. */
     private var asking = mutableStateOf(false)
     private fun report() { asking.value = true }
@@ -331,32 +330,6 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { docShown.value = null }, title = { Text(title) },
                 text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) { Text(body, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("doc-text")) } },
                 confirmButton = { TextButton(onClick = { docShown.value = null }, modifier = Modifier.testTag("doc-close")) { Text("Close") } })
-        }
-        // 1.1.15 (owner, 2026-12-05: "the phone app should have a way to push a download link to users PCs ... prompt the user for an
-        // email address ... it should still require manual device linking"): the address is asked for, and the phone's own mail app
-        // opens with the message ready - Restalker itself sends nothing and keeps no address. The devices are linked by you, later,
-        // the usual way (the PC shows a code, this phone scans it): the e-mail links nothing.
-        pcMail.value?.let { addr ->
-            val okAddr = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(addr.trim())
-            AlertDialog(onDismissRequest = { pcMail.value = null }, title = { Text("Get Restalker for your PC") },
-                text = { Column {
-                    Text("Where should the download link go? Your own mail app opens with the message ready - check it and press send there. Restalker keeps no address.", fontSize = 13.sp, lineHeight = 18.sp)
-                    OutlinedTextField(value = addr, onValueChange = { pcMail.value = it.take(120) }, singleLine = true, label = { Text("E-mail address") },
-                        keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("getpc-mail"))
-                } },
-                confirmButton = { Button(colors = Look.btn(), enabled = okAddr, modifier = Modifier.testTag("getpc-mail-go"), onClick = {
-                    val to = addr.trim(); pcMail.value = null
-                    val subject = "Restalker for my PC"
-                    val text = "Restalker for Windows - open this on the PC:\n$PC_URL\n\nThe page has the download and the start-up steps.\n\n" +
-                        "To link the PC with the phone afterwards: in Restalker on the PC click Phone - it shows a code. In the app: Settings, Linked devices, Scan the desktop's QR code."
-                    try { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(to) + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text)))) }
-                    catch (e: Exception) {
-                        // (no mail app on this phone: any app that can send a text)
-                        try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_EMAIL, arrayOf(to)).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text), "Send me the link")) } catch (e2: Exception) { }
-                    }
-                }) { Text("Open my mail app") } },
-                dismissButton = { TextButton(onClick = { pcMail.value = null }) { Text("Cancel") } })
         }
         linkMsg.value?.let { m ->
             AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Desktop link") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
@@ -1978,10 +1951,31 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxWidth().padding(16.dp).testTag("getpc")) {
                             Text("Restalker for Windows watches every store (Amazon, Target, Walmart, Best Buy, GameStop) and the restock trackers all day, " +
                                 "and tells this phone at once. It is free, and each one works on its own too.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
-                            listOf("Tap E-mail me the link, type your address, and send the message your mail app shows.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
+                            listOf("Type your e-mail address below, tap E-mail me the link, and send the message your mail app shows.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
                                 "In Restalker on the PC click Phone - it shows a code.", "Here, tap Scan the desktop's QR code (above) and point the phone at it. Your products here go to the PC.")
                                 .forEachIndexed { i, t -> Text("${i + 1}. $t", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink, modifier = Modifier.padding(top = 4.dp)) }
-                            Button(onClick = { pcMail.value = "" }, colors = Look.btn(), modifier = Modifier.padding(top = 10.dp).heightIn(min = 44.dp).testTag("getpc-send")) { Text("E-mail me the link", fontWeight = FontWeight.SemiBold) }
+                            // 1.1.15 (owner, 2026-12-05: "the phone app should have a way to push a download link to users PCs ... prompt the
+                            // user for an email address ... it should still require manual device linking"): the address is typed right here
+                            // and the phone's own mail app opens with the message ready - Restalker itself sends nothing and keeps no address.
+                            // The devices are linked by you, later, the usual way (the PC shows a code, this phone scans it): the e-mail
+                            // links nothing. (A field on the page, not a pop-up: on a small Android 11 screen with large text a pop-up
+                            // with the keyboard open did not settle - the test phone hung in it twice, 2026-12-06.)
+                            var addr by remember { mutableStateOf("") }
+                            val okAddr = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(addr.trim())
+                            OutlinedTextField(value = addr, onValueChange = { addr = it.take(120) }, singleLine = true, label = { Text("Your e-mail address") },
+                                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("getpc-mail"))
+                            Button(enabled = okAddr, onClick = {
+                                val to = addr.trim()
+                                val subject = "Restalker for my PC"
+                                val text = "Restalker for Windows - open this on the PC:\n$PC_URL\n\nThe page has the download and the start-up steps.\n\n" +
+                                    "To link the PC with the phone afterwards: in Restalker on the PC click Phone - it shows a code. In the app: Settings, Linked devices, Scan the desktop's QR code."
+                                try { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(to) + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text)))) }
+                                catch (e: Exception) {
+                                    // (no mail app on this phone: any app that can send a text)
+                                    try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_EMAIL, arrayOf(to)).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text), "Send me the link")) } catch (e2: Exception) { }
+                                }
+                            }, colors = Look.btn(), modifier = Modifier.padding(top = 8.dp).heightIn(min = 44.dp).testTag("getpc-send")) { Text("E-mail me the link", fontWeight = FontWeight.SemiBold) }
                             androidx.compose.foundation.text.selection.SelectionContainer {
                                 Text(PC_URL.removePrefix("https://"), fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp).testTag("getpc-url")) }
                         }

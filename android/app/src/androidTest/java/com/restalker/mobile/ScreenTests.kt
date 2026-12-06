@@ -176,6 +176,8 @@ class ScreenTests {
     }
 
     @Test fun t9_reportButton_showsCodeToCopy() {
+        // (the big-text run is a second run on the same phone: a report of the first run may still wait there)
+        com.restalker.mobile.core.ReportBox.list(RkApp.store()).forEach { com.restalker.mobile.core.ReportBox.done(RkApp.store(), it.id) }
         // (the screen may still be drawing on a slow test phone: wait for it, and scroll a second time if the first try is too early)
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("tab3").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
@@ -1137,15 +1139,15 @@ class ScreenTests {
         compose.onNodeWithTag("getpc-url", useUnmergedTree = true).assertExists()
         Thread.sleep(300); shot("t43_get_the_pc")
         // 1.1.15 (owner, 2026-12-05: "prompt the user for an email address ... it should still require manual device linking"): the
-        // address is asked for; the button opens the phone's own mail app only once an address is there; nothing is linked by it
-        compose.onNodeWithTag("getpc-send").performClick(); compose.waitForIdle()
-        compose.onNodeWithTag("getpc-mail").assertIsDisplayed()
-        compose.onNodeWithTag("getpc-mail-go").assert(androidx.compose.ui.test.isNotEnabled())
-        compose.onNodeWithTag("getpc-mail").performTextInput("me@example.com"); compose.waitForIdle()
-        compose.onNodeWithTag("getpc-mail-go").assert(androidx.compose.ui.test.isEnabled())
+        // address is typed on the page; the button opens the phone's own mail app only once an address is there; nothing is linked by it
+        compose.onNodeWithTag("getpc-mail").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("getpc-send").performScrollTo().assert(androidx.compose.ui.test.isNotEnabled())
+        compose.onNodeWithTag("getpc-mail").performScrollTo().performTextInput("not an address"); compose.waitForIdle()
+        compose.onNodeWithTag("getpc-send").performScrollTo().assert(androidx.compose.ui.test.isNotEnabled())
+        compose.onNodeWithTag("getpc-mail").performScrollTo().performTextReplacement("me@example.com"); compose.waitForIdle()
+        compose.onNodeWithTag("getpc-send").performScrollTo().assert(androidx.compose.ui.test.isEnabled())
         Thread.sleep(300); shot("t43_get_the_pc_mail")
-        compose.onNodeWithText("Cancel").performClick(); compose.waitForIdle()
-        assertTrue("asking for the address links nothing", !DeskLink.get().linked())
+        assertTrue("typing the address links nothing", !DeskLink.get().linked())
         val code = com.restalker.mobile.core.LinkCrypto.make(); val sec0 = com.restalker.mobile.core.LinkCrypto.parse(code)!!.second
         assertEquals(null, DeskLink.get().connect(code))
         val t = System.currentTimeMillis() / 1000.0
