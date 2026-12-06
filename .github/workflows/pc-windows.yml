@@ -20,16 +20,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: What a new user installs (setup_first_time.bat does the same)
         shell: cmd
         run: |
-          where py || (echo @python %%* > "%SystemRoot%\py.cmd")
+          where py
+          where python
           py -V
+          python -V
           py -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
+          python -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
           py -m playwright install chromium
+          python -m playwright install chromium
       - name: Stop and Start again, four times
         shell: cmd
         # (the result is read from this step's own lines - PASS / FAIL per round; the run itself always ends as finished, so that
