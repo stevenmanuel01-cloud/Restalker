@@ -22,11 +22,13 @@ class PriceMarks private constructor(val items: List<Mark>, val max: Double, val
 
     companion object {
         const val ZERO = "zero"; const val MSRP = "msrp"; const val TCG = "tcg"; const val CAP = "cap"; const val NOW = "now"
+        /** 1.1.15 (owner, 2026-12-04: "The upper limit of the bar should be listed"): the price at the bar's right end. */
+        const val TOP = "top"
         /** The width assumed for a label the screen did not measure (share of the bar). */
         const val NEAR = 0.27
         /** Room left between two labels on one row (share of the bar). */
         const val GAP = 0.02
-        const val MAX_ROWS = 4                      // (four labels at most above the line: they never overlap)
+        const val MAX_ROWS = 5                      // (five labels at most above the line - 1.1.15: the bar's right end too: they never overlap)
 
         private fun m(v: Double) = "\$" + if (v >= 1000) String.format(java.util.Locale.US, "%,.0f", v) else String.format(java.util.Locale.US, "%.0f", v)
 
@@ -50,7 +52,8 @@ class PriceMarks private constructor(val items: List<Mark>, val max: Double, val
         fun centre(f: Double, w: Double = NEAR): Double { val h = (w / 2).coerceAtMost(0.5); return f.coerceIn(h, 1 - h) }
 
         /** The labels' texts (the screen measures them before calling [of]). */
-        fun labels(now: Double?, cap: Double, msrp: Double?, tcg: Double?, min: Double = 0.0): Map<String, String> = linkedMapOf<String, String>().apply {
+        fun labels(now: Double?, cap: Double, msrp: Double?, tcg: Double?, min: Double = 0.0, top: Double? = null): Map<String, String> = linkedMapOf<String, String>().apply {
+            top?.takeIf { it.isFinite() && it > min }?.let { put(TOP, m(it)) }      // (the right end's price)
             put(ZERO, m(min))                         // (2.10: the left end's price - half the MSRP, not always $0)
             msrp?.takeIf { it.isFinite() && it > 0 }?.let { put(MSRP, "MSRP ${m(it)}") }
             tcg?.takeIf { it.isFinite() && it > 0 }?.let { put(TCG, "TCG ${m(it)}") }
@@ -63,8 +66,8 @@ class PriceMarks private constructor(val items: List<Mark>, val max: Double, val
         fun of(now: Double?, cap: Double, msrp: Double?, tcg: Double?, scale: Double? = null, widths: Map<String, Double> = emptyMap(), min: Double = 0.0): PriceMarks {
             val vals = listOfNotNull(now, cap, msrp, tcg).filter { it.isFinite() && it >= 0 }
             val max = scale?.takeIf { it.isFinite() && it > min } ?: ((vals.maxOrNull() ?: 1.0) * 1.12).coerceAtLeast(min + 1.0)
-            val txt = labels(now, cap, msrp, tcg, min)
-            val vOf = mapOf(ZERO to min, MSRP to (msrp ?: 0.0), TCG to (tcg ?: 0.0), NOW to (now ?: 0.0), CAP to cap)
+            val txt = labels(now, cap, msrp, tcg, min, scale?.takeIf { it.isFinite() && it > min })
+            val vOf = mapOf(ZERO to min, MSRP to (msrp ?: 0.0), TCG to (tcg ?: 0.0), NOW to (now ?: 0.0), CAP to cap, TOP to max)
             val top = txt.keys.filter { it != CAP }.map { Mark(it, vOf[it]!!, txt[it]!!, 0) }.sortedBy { it.value }
             fun w(k: String) = (widths[k] ?: NEAR).coerceIn(0.01, 1.0)
             // each label takes the lowest row where it clears the label before it on that row (its right edge + a small gap)

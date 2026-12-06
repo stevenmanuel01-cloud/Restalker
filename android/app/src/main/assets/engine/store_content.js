@@ -363,7 +363,14 @@
           if (m && c2) { prices.push(Number(m[1].replace(/,/g, '') + '.' + c2[1])); if (prices.length >= 3) break; }
         }
       }
-      out.push({box, remove: b, title: norm(link.innerText) || norm(link.getAttribute('aria-label')), href: link.getAttribute('href'), sku, qty,
+      // v170 (real gamestop.com cart, read by a test phone 2026-12-06: the line's product link holds only its picture - the name was
+      // empty): the name is also taken from the link's picture, from another link of the line to the same page, or from the line's
+      // own name / title element
+      const lname = norm(link.innerText) || norm(link.getAttribute('aria-label')) || norm(link.getAttribute('title')) ||
+                    norm((link.querySelector('img[alt]') || {alt: ''}).alt) ||
+                    norm(([...box.querySelectorAll('a[href]')].find(a2 => a2 !== link && a2.getAttribute('href') === link.getAttribute('href') && norm(a2.innerText)) || {innerText: ''}).innerText) ||
+                    norm((box.querySelector('[class*="product-name" i], [class*="item-name" i], [class*="line-item-name" i], [itemprop="name"], h2, h3, h4') || {innerText: ''}).innerText);
+      out.push({box, remove: b, title: lname, href: link.getAttribute('href'), sku, qty,
                 seller: ((t.match(/\b(?:sold (?:and shipped )?by|sold by)\s+([^\n|]{2,40}?)(?=\s{2}|\s*(?:\||$|fulfilled|shipped|free|arrives|\$))/i) || [])[1] || '').trim().slice(0, 40) || null,
                 price: cur ? Number(cur[1].replace(/,/g, '')) : (prices.length ? Math.max(...prices.filter(x => x > 0.5).slice(0, 3).concat([0])) || null : null)});
     }

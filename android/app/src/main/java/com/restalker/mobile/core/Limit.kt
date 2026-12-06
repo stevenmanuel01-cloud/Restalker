@@ -10,6 +10,7 @@ object Limit {
     private val HASHES = setOf(
         "77f1096b2366d0cc97ad304aeb07cbbe49baf9d5475b594910f73008175c6948",     // the owner's PC (its report code)
         "6168946e644a94ac4d5c14e7becf946436ef2e8e8bc19895e57f662f5259db03",     // the owner's phone (its report code)
+        "0f2b1bf6b4834e9e9b6891a083d6f685c0660ded892f9001b0ee0fe8d251ffcb",     // the owner's phone (its report code since the Play edition; 1.1.15)
         "ade0a35119b780e65be47fcfb31222e9f863eb97d4b9639ef59b646b27d5be62",     // the owner's master code
     )
     fun fp(s: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(s.trim().toByteArray())

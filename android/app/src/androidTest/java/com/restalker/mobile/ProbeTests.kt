@@ -255,7 +255,7 @@ class ProbeTests {
             try {
                 drawn.face("tablet"); drawn.images(false)
                 drawn.goto("https://www.bestbuy.com/", 30_000); Thread.sleep(5_000)
-                val found = drawn.eval("(function(){var m=document.documentElement.innerHTML.match(/\"skuId\"\\s*:\\s*\"?(\\d{7})/g)||[];var o={};m.forEach(function(x){o[x.replace(/\\D/g,'')]=1});return Object.keys(o).slice(0,40).join(',')})()", 8_000)?.trim('"') ?: ""
+                val found = drawn.eval("(function(){var h=document.documentElement.innerHTML;var m=(h.match(/sku[a-z_-]{0,6}[\"'=:\\s\\/]{1,4}(\\d{7})\\b/gi)||[]).concat(h.match(/\\/(\\d{7})\\.p\\b/g)||[]);var o={};m.forEach(function(x){var d=(x.match(/(\\d{7})/)||[])[1];if(d)o[d]=1});return Object.keys(o).slice(0,40).join(',')})()", 8_000)?.trim('"') ?: ""
                 say("R3 Best Buy: product numbers on its home page: ${found.take(400)}")
                 val skus = found.split(",").map { it.trim() }.filter { Regex("\\d{7}").matches(it) }
                 val pb = if (skus.isEmpty()) null else try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }

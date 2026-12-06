@@ -393,7 +393,8 @@ object Relay {
     /** [to] (1.1.14): this device's own private report channel - the relay hands the report on to it (an owner's device whose home
      *  internet address the message service refuses). -> taken; with [to]: taken AND handed on. */
     fun report(title: String, note: String, text: String, to: String? = null): Boolean {
-        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
+        // (a test build names itself: the relay keeps its reports like any other, but leaves them out of the daily summary)
+        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to (if (BuildConfig.DEBUG) "phone-test" else "phone"), "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
             "note" to note.take(1000), "text" to text.take(250_000)))
         if (to != null) m["to"] = to
         val r = call("POST", "/v1/report", m, timeoutMs = 25_000) ?: return false
@@ -409,7 +410,9 @@ object Relay {
             "note" to note.take(1000), "text" to text.take(250_000)))
         val r = call("POST", "/v1/report", m, timeoutMs = 30_000) ?: run { if (lastError.isBlank()) lastError = "the relay did not answer"; return null }
         if (r["ok"] != true) { lastError = "the relay answered: " + (r["error"]?.toString()?.take(60) ?: "not taken"); return null }
-        return (r["id"] as? String)?.takeIf { it.isNotBlank() && r["kept"] == true } ?: run { lastError = "the relay took it without a receipt"; null }
+        // (the receipt is the report's number at the relay)
+        val id = when (val v = r["id"]) { is Number -> v.toLong().toString(); is String -> v; else -> null }
+        return id?.takeIf { it.isNotBlank() && r["kept"] == true } ?: run { lastError = "the relay took it without a receipt"; null }
     }
     val lastErr: String get() = lastError
 

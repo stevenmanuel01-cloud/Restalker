@@ -184,12 +184,16 @@ class ScreenTests {
         compose.onNodeWithTag("report").performScrollTo().performClick()
         compose.onNodeWithTag("report-note").performTextInput("test note: pictures missing")      // 1.6: your words go with it
         compose.onNodeWithTag("report-send").performClick()
+        // 1.1.15 (owner: "there should be an animated circle when the user is waiting to send the manual report"; a report must ARRIVE):
+        // a turning circle while it is sent; "delivered" only with the relay's receipt - else it is kept and sent again by itself
         compose.waitUntil(90_000) { compose.onAllNodesWithTag("report-msg").fetchSemanticsNodes().isNotEmpty() &&
-            RkApp.store().log().any { it.contains("Report sent") || it.contains("could not be sent") } }
+            RkApp.store().log().any { it.contains("Report delivered") || it.contains("Report not delivered yet") } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("report-wait").fetchSemanticsNodes().isEmpty() }
         compose.waitForIdle(); Thread.sleep(1_000)
         shot("t9_report")
-        val code = com.restalker.mobile.core.Report.code(RkApp.store())
-        compose.onNodeWithText(code, substring = true).assertIsDisplayed()
+        val delivered = RkApp.store().log().any { it.contains("Report delivered") }
+        compose.onNodeWithText(if (delivered) "Receipt" else "Not delivered yet", substring = true).assertIsDisplayed()
+        if (!delivered) assertEquals("kept on the phone until it arrives", 1, com.restalker.mobile.core.ReportBox.waiting(RkApp.store()))
     }
 
     private fun prod(asin: String, name: String, year: String = "", set: String = "", buyable: Boolean = false, buy: Boolean = false, price: Double? = null) =
@@ -461,6 +465,31 @@ class ScreenTests {
         assertTrue("the own product is not doubled", s.products().count { it.asin == "B0GXC89N66" } == 1)
     }
 
+    /** 1.1.15 (owner, 2026-12-05: "remove the brief description under the header, and add a second button ... add newest mtg products"):
+     *  the second button brings in the newest sets only (no cap, not watched); pressed again, nothing comes twice. */
+    @Test fun t17b_add_newest_products() {
+        val s = RkApp.store()
+        s.products().forEach { s.remove(it.id) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
+        sec("catalog")
+        compose.onNodeWithTag("catalog-go").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Add all MTG products").assertExists()
+        compose.onNodeWithText("Add newest MTG products").assertExists()
+        compose.onNodeWithTag("catalog-new").performScrollTo().performClick()
+        compose.waitUntil(45_000) { compose.onAllNodesWithText("products added", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val from = com.restalker.mobile.core.Catalog.newestFrom(System.currentTimeMillis())
+        val added = s.products()
+        shot("t17b_newest_products")
+        assertTrue("the newest came in (${added.size})", added.isNotEmpty())
+        assertTrue("only the newest sets ($from and later)", added.all { (Regex("(19|20)\\d{2}").find(it.year)?.value?.toIntOrNull() ?: 0) >= from })
+        assertTrue("no caps, not watched, not Buy", added.all { it.cap == 0.0 && !it.watch && !it.buy })
+        compose.onNodeWithTag("catalog-new").performScrollTo().performClick()
+        compose.waitUntil(45_000) { compose.onAllNodesWithText("Nothing new", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("nothing came twice", added.size, s.products().size)
+    }
+
     /** 1.4: a product's own screen - Buy, Watch, the cap, Remove (asks once), Back. */
     @Test fun t11_productScreen() {
         val s = RkApp.store()
@@ -655,8 +684,9 @@ class ScreenTests {
         android.util.Log.i("RkTest", "t19 step 15")
         compose.onNodeWithTag("pricebar-gradient", useUnmergedTree = true).assertExists()             // 2.5: the gradient bar
         android.util.Log.i("RkTest", "t19 step 16")
-        compose.onNodeWithTag("pricebar-end-B0TEST0701").assertExists()                             // 2.8
-        compose.onNodeWithText("(a bit under the lowest to a quarter over the highest price)", substring = true).assertExists()    // 1.0.2
+        // 1.1.15 (owner: "we don't need the explanation at all ... The upper limit of the bar should be listed")
+        compose.onNodeWithTag("tick-top", useUnmergedTree = true).assertExists()
+        assertTrue("no line of words under the bar", compose.onAllNodesWithText("a bit under the lowest", substring = true).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("tcgchart-B0TEST0701").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("TCGplayer, last 3 months", substring = true).assertExists()
         compose.onNodeWithTag("tcgchange-B0TEST0701", useUnmergedTree = true).assertExists()
@@ -1100,6 +1130,16 @@ class ScreenTests {
         compose.onNodeWithTag("getpc-send").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("getpc-url", useUnmergedTree = true).assertExists()
         Thread.sleep(300); shot("t43_get_the_pc")
+        // 1.1.15 (owner, 2026-12-05: "prompt the user for an email address ... it should still require manual device linking"): the
+        // address is asked for; the button opens the phone's own mail app only once an address is there; nothing is linked by it
+        compose.onNodeWithTag("getpc-send").performClick(); compose.waitForIdle()
+        compose.onNodeWithTag("getpc-mail").assertIsDisplayed()
+        compose.onNodeWithTag("getpc-mail-go").assert(androidx.compose.ui.test.isNotEnabled())
+        compose.onNodeWithTag("getpc-mail").performTextInput("me@example.com"); compose.waitForIdle()
+        compose.onNodeWithTag("getpc-mail-go").assert(androidx.compose.ui.test.isEnabled())
+        Thread.sleep(300); shot("t43_get_the_pc_mail")
+        compose.onNodeWithText("Cancel").performClick(); compose.waitForIdle()
+        assertTrue("asking for the address links nothing", !DeskLink.get().linked())
         val code = com.restalker.mobile.core.LinkCrypto.make(); val sec0 = com.restalker.mobile.core.LinkCrypto.parse(code)!!.second
         assertEquals(null, DeskLink.get().connect(code))
         val t = System.currentTimeMillis() / 1000.0

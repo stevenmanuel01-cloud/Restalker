@@ -1,3 +1,44 @@
+# Restalker Mobile 1.1.15 (2026-12-06)
+- Reports arrive. A report (the button, or an automatic one) is written down on the phone first, handed to Restalker's own relay,
+  and called "delivered" only when the relay's receipt is here. Until then it stays on the phone and is sent again by itself
+  (after 30 seconds, 2 minutes, 10 minutes, then every 30 minutes for two days) - you do not have to send it twice. A turning
+  circle shows while it is sent. The message service is no longer part of that way.
+- A notification opens its own place: a restock or a price drop opens that product; a purchase opens Bought; a store's or
+  Amazon's "is it you" check opens that very page in the app's browser; "your PC went quiet" opens Linked devices; a tracker
+  problem opens the tracker settings; anything else opens Activity, where its line is.
+- Alerts come from the app itself - also on a phone that has the ntfy app installed (until now the app stayed quiet there).
+- Tracker alerts: every minute the app checks that Android still hands it the notifications, asks to be connected again by itself
+  when it is not, keeps a small record (every connect, every drop, every tracker alert - also the ones it could not match to a
+  product), and tells you after 5 minutes without that connection.
+- A store's cart is safe. Nothing is added when the price is known to be over your cap. Add to cart is pressed once. The cart is
+  read before anything is ordered: a product is known by every number its store uses for it (GameStop shows another number in
+  the cart than in the link) or by its name; anything of yours in the cart is never touched - then nothing is ordered and you
+  are told what is in the way. Only what this checkout added is taken out again, also at the next checkout there when a
+  sign-in or a check stopped the first one.
+- GameStop: the quick check asks the way the PC does - price and both item numbers; the page's price is waited for.
+- Target: a page Target says does not exist is shown as "Page not found there" (once, under Warnings) instead of "did not answer";
+  such a page is looked at every 6 hours, not every 10 minutes. Target has a quick check now, too.
+- Best Buy: the quick check covers every product (new-style links get their number from the page once). A product page that
+  cannot be loaded ("Webpage not available") is asked for again at once; when Best Buy's own quick check shows the product in
+  stock at or under your cap and the page still will not load, it is added by Best Buy's own request - the cart and the checkout
+  then check its number, name and price as always.
+- Amazon: when Amazon asks this phone to prove it's a person on the quick look, you get a message - tap it, that page opens in the
+  app's browser, and the quick look is asked again the moment you close it (the app never answers such a check). While that
+  stands and your PC is running, the phone's own whole-page looks are spaced out (they were back to back: about 190 MB an hour).
+  An alert still looks at once, and goes straight to the page with Amazon as the seller.
+- A product whose Amazon page moved to another product number is read under that number (price and stock are shown); nothing is
+  bought from it until its link is changed.
+- Right before an order: your cap and the price are read again; the order's total must fit the price, the shipping and the tax
+  shown - a checkout that shows no total is not ordered from, you are asked; the "bought" mark is saved to the phone's storage
+  before the order goes out; a second phone does not order when the shared lock cannot be asked.
+- Every product gets a first look - watched or not, also the ones added later, and again when a look could not be made. The
+  other stores' links too. ("Not checked yet" is only what a product says until then.)
+- Price bar: the line of words under it is gone; the bar's upper price is on the bar.
+- Settings, Products: "Add all MTG products" and "Add newest MTG products" (no description; a turning circle while it works).
+- Linked devices: "Get Restalker for your PC" - type an address and your own mail app opens with the link (nothing is linked by it).
+- Activity keeps a lasting record of its own (90 days), saved and loaded with your data.
+- Google Play edition: Help and about opens Restalker in the Play Store; the privacy policy and the guide open inside the app.
+
 # Restalker Mobile 1.1.14 (2026-12-03)
 - Three pages instead of one. Until now Amazon's looks, the other stores, every checkout and your own sign-in shared ONE browser
   page: you saw it cycle through products while you signed in, a store's question could land on an Amazon page ("not read"), and

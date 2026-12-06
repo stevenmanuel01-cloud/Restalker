@@ -60,6 +60,8 @@ class WatchService : Service() {
             raceOn = { Relay.enabled && DeskLink.get().raceReady() }, raceLock = { a -> Relay.lock(a) }, raceRelease = { a, r -> Relay.release(a, r) },
             storePageIn = storeWeb, peekPageIn = peekWeb,        // 2.7: at most 3 purchases of a product
             pcSignals = { DeskLink.get().pcSignalsNow() })       // 1.1.15: the linked PC is running and heard lately
+        // 1.1.15: every product gets its first look from the watcher itself (the test build only when a test asks for it)
+        engine.firstLooksOn = { !BuildConfig.DEBUG || com.restalker.mobile.ui.MainActivity.startLookInTests }
         if (!web.available) store.log("! This phone's browser part (Android System WebView) is too old - update it in the Play Store.")
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "restalker:watch").also { it.acquire() }
         thread = Thread({ engine.run() }, "restalker-engine").also { it.isDaemon = true; it.start() }

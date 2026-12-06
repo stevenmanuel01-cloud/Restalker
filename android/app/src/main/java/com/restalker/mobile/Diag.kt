@@ -71,6 +71,7 @@ object Diag {
         sb.append("\nSelf-check: ${if (hp.isEmpty()) "nothing wrong found" else hp.joinToString("\n  ", "\n  ") { "${it.first}: ${it.second}" }}\n")
         sb.append(try { NtfyOut.status() } catch (e: Exception) { "ntfy alerts: ?" }).append("\n")
         sb.append(try { com.restalker.mobile.core.ReportBox.text(RkApp.store(), System.currentTimeMillis()) } catch (e: Exception) { "Reports waiting: ?" }).append("\n")
+        sb.append(try { RkApp.store().activitySpan() } catch (e: Exception) { "Activity record: ?" }).append("\n")
         sb.append(try { Relay.status() + " · race to checkout: " + (if (DeskLink.get().raceReady()) "on (every linked device knows the shared lock)" else "off (a linked device does not know the shared lock yet)") +
             " · reports go: " + (if (Reporter.direct()) "directly (the owner's device)" else "to the Restalker team") } catch (e: Exception) { "relay: ?" }).append("\n")
         sb.append(try { Quota.status() } catch (e: Exception) { "message service: ?" }).append("\n")

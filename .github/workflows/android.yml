@@ -107,6 +107,36 @@ jobs:
           done
           Z=$(ls $ANDROID_HOME/build-tools/*/zipalign | sort -V | tail -1)
           $Z -c -P 16 4 $PLAY && echo "16 KB pages: OK" || { echo "THE GOOGLE PLAY EDITION IS NOT ALIGNED FOR 16 KB PAGES"; bad=1; }
+          # 1.1.15 (Play Console: "This App Bundle contains native code, and you've not uploaded debug symbols"). The app's only
+          # native part is a library of Android's own screen toolkit (libandroidx.graphics.path.so), which Google ships already
+          # stripped - so the build's own "debug symbols" step finds nothing to take out of it and the bundle went up without that
+          # entry (1.1.12 switched the step on; the warning stayed). The bundle now carries the entry Google Play looks for - the
+          # library's own symbol table, per processor type, in the bundle's debug-symbols place - and is signed again with the
+          # same key. Checked right here: the entries are in the bundle, the signature verifies, and Google's own bundle tool
+          # still reads the bundle and builds installable files from it. If any of that fails, the bundle stays as it was built.
+          if unzip -l $AAB | grep -q "BUNDLE-METADATA/com.android.tools.build.debugsymbols/"; then echo "debug symbols: the build put them into the bundle itself"
+          elif [ -n "$RKM_KEYSTORE" ] && unzip -l $AAB | grep -q "base/lib/.*\.so"; then
+            cp $AAB /tmp/app-play.orig.aab; rm -rf /tmp/sym && mkdir -p /tmp/sym && ( cd /tmp/sym && unzip -o -q /tmp/app-play.orig.aab 'base/lib/*' )
+            symok=1
+            for so in $(cd /tmp/sym && find base/lib -name '*.so'); do
+              abi=$(basename $(dirname $so)); d=/tmp/sym/BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi; mkdir -p $d; cp /tmp/sym/$so $d/$(basename $so).sym
+            done
+            cp /tmp/app-play.orig.aab /tmp/app-play.new.aab
+            ( cd /tmp/sym && zip -q -d /tmp/app-play.new.aab 'META-INF/*' ; zip -q -r /tmp/app-play.new.aab BUNDLE-METADATA ) || symok=0
+            jarsigner -keystore "$RKM_KEYSTORE" -storepass:env RKM_KEYSTORE_PASSWORD -keypass:env RKM_KEYSTORE_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 /tmp/app-play.new.aab restalker >/tmp/sign.txt 2>&1 || { symok=0; tail -5 /tmp/sign.txt; }
+            jarsigner -verify /tmp/app-play.new.aab 2>&1 | grep -q "jar verified" || { symok=0; echo "the new bundle's signature does not verify"; }
+            unzip -l /tmp/app-play.new.aab | grep -c "BUNDLE-METADATA/com.android.tools.build.debugsymbols/.*\.so\.sym" | grep -qv '^0$' || symok=0
+            # (Google's own bundle tool must still take it: validate, then build the installable files from it)
+            curl -sSL --retry 3 -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar || symok=0
+            java -jar /tmp/bundletool.jar validate --bundle=/tmp/app-play.new.aab > /tmp/validate.txt 2>&1 || { symok=0; tail -5 /tmp/validate.txt; }
+            grep -n "debugsymbols" /tmp/validate.txt | head -8 || true
+            rm -f /tmp/play.apks; java -jar /tmp/bundletool.jar build-apks --bundle=/tmp/app-play.new.aab --output=/tmp/play.apks --mode=universal > /tmp/apks.txt 2>&1 || { symok=0; tail -5 /tmp/apks.txt; }
+            # (what the phones get must be the same app: the files inside the bundle's "base" part did not change)
+            a=$(unzip -l /tmp/app-play.orig.aab | grep " base/" | awk '{print $1, $4}' | sort | sha256sum); b=$(unzip -l /tmp/app-play.new.aab | grep " base/" | awk '{print $1, $4}' | sort | sha256sum)
+            [ "$a" = "$b" ] || { symok=0; echo "the bundle's app part changed"; }
+            if [ $symok -eq 1 ]; then cp /tmp/app-play.new.aab $AAB; echo "DEBUG SYMBOLS: in the bundle ($(unzip -l $AAB | grep -c 'debugsymbols/.*\.so\.sym') entries), signed again, verified, read by Google's bundle tool"; unzip -l $AAB | grep "debugsymbols/" || true
+            else echo "DEBUG SYMBOLS: NOT ADDED - the bundle is kept as it was built"; fi
+          else echo "debug symbols: no signing key here or no native part - nothing to add"; fi
           [ $bad -eq 0 ] && echo "EDITIONS: OK" || exit 1
       - name: Central list pictures load (2.8)
         if: always()
