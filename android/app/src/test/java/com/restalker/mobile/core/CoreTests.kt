@@ -272,13 +272,14 @@ object CoreTests {
         var mode = "pc"; var other = false; var fo = true; var handed = false; var pcw = false; var batt: Pair<Int?, Boolean> = null to false
         val verdicts = HashMap<String, Pair<String, Long>>()
         var verdictFn: ((String) -> Pair<String, Long>?)? = null
+        var pcSig = false                                              // 1.1.15: the linked PC is running and was heard a moment ago
         var place = 0 to 1; val sightings = ArrayList<Pair<String, Double?>>(); val own = ArrayList<Pair<String, Double?>>()
         val storeSightings = ArrayList<String>(); var race = false; var raceAnswer: Boolean? = null; val raceLog = ArrayList<String>()
         val engine = Engine(store, amz, said, clock, { net }, { desk }, { other }, { mode }, { a -> verdictFn?.invoke(a) ?: verdicts[a] },
             failover = { fo }, pcHanded = { handed }, pcWatches = { pcw }, battery = { batt }, onSighting = { a, p -> sightings.add(a to p) },
             turn = { place }, onOwn = { a, p -> own.add(a to p) }, onStoreSighting = { a, st, p -> storeSightings.add("$a|$st|$p") },
             raceOn = { race }, raceLock = { a -> raceLog.add("claim $a"); raceAnswer }, raceRelease = { a, how -> raceLog.add("release $a $how") },
-            rxBytes = { amz.rx })
+            rxBytes = { amz.rx }, pcSignals = { pcSig })
         /** 1.1.11: a watched product with a link to another store (the central list's kind of row), and that store's stand-in page. */
         fun atStore(asin: String, key: String, cap: Double, buy: Boolean, price: Double? = 89.99, stock: Boolean = true, storeOn: Boolean = true,
                     name: String = "The Hobbit Collector Booster Box", kind: String = "box", sku: String = "1001234567"): FakeShop {
@@ -4163,6 +4164,28 @@ object CoreTests {
             val storeRow = row.st == "in" && row.price == 89.99 && sh.places == 0 && w4.said.restocks.isEmpty() && w4.said.storeBought.isEmpty() && w4.amz.storeOpens.size == 1
             println("    295: four=$four failedOnce=$failedOnce quiet=$quiet again=$again once=$once ($pagesFor) text=$text whileOff=$whileOff offAsBefore=$offAsBefore storeRow=$storeRow (${row.st} ${row.price} opens ${w4.amz.storeOpens.size}) | ${w.engine.firstText().takeLast(160)}")
             four && failedOnce && quiet && again && once && text && whileOff && offAsBefore && storeRow
+        }
+        t("296_both_buy_the_lock_cannot_be_asked_and_the_pc_is_running_the_pc_orders_the_phone_does_not") {
+            val A = "B0TEST0001"
+            fun phone(lockReady: Boolean, pcRunning: Boolean, verdict: String? = null): World { val x = World(desk = true); x.mode = "both"
+                x.race = lockReady; x.raceAnswer = null; x.pcSig = pcRunning
+                x.add(A, 100.0, true, stock = true, price = 89.99)
+                if (verdict != null) x.verdicts[A] = verdict to x.clock.t
+                x.check(A); return x }
+            // the lock cannot be asked, the PC is running and says nothing about this product: the PC is the one that orders
+            val a = phone(true, true)
+            val held = a.amz.places == 0 && !a.p(A).purchased && !a.p(A).attempted && a.p(A).status.contains("the PC is the one that orders")
+            // ... the PC is NOT heard: this phone is on its own as far as it can tell - it orders (never locked out)
+            val b = phone(true, false)
+            val alone = b.amz.places == 1 && b.p(A).purchased
+            // ... the PC says its own try failed: this phone orders; the PC bought it: it does not
+            val c = phone(true, true, "failed"); val d = phone(true, true, "bought")
+            val words = c.amz.places == 1 && d.amz.places == 0
+            // the lock is not in use at all (an older PC version in the group): as before - the phone orders after the PC's silence
+            val e = phone(false, true)
+            val asBefore = e.amz.places == 1
+            println("    296: held=$held alone=$alone words=$words asBefore=$asBefore | ${a.p(A).status.take(140)}")
+            held && alone && words && asBefore
         }
         return results
     }

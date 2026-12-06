@@ -476,8 +476,14 @@ class ScreenTests {
         compose.onNodeWithTag("catalog-go").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Add all MTG products").assertExists()
         compose.onNodeWithText("Add newest MTG products").assertExists()
-        compose.onNodeWithTag("catalog-new").performScrollTo().performClick()
-        compose.waitUntil(45_000) { compose.onAllNodesWithText("products added", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // (a device's FIRST reading of the central list only takes note of what is there; what the list "gained" is counted from
+        //  then on. Earlier tests of this run have read parts of it - so the list is read once here, and then the button is judged.)
+        compose.onNodeWithTag("catalog-new").performScrollTo().performClick(); compose.waitForIdle()
+        compose.waitUntil(45_000) { compose.onAllNodesWithText("products added", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithText("Nothing new", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        s.products().forEach { s.remove(it.id) }; compose.waitForIdle()
+        compose.onNodeWithTag("catalog-new").performScrollTo().performClick(); compose.waitForIdle()
+        compose.waitUntil(45_000) { compose.onAllNodesWithText("products added", substring = true).fetchSemanticsNodes().isNotEmpty() && s.products().isNotEmpty() }
         compose.waitForIdle()
         val from = com.restalker.mobile.core.Catalog.newestFrom(System.currentTimeMillis())
         val added = s.products()

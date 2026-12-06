@@ -17,6 +17,7 @@ object Relay {
     val enabled: Boolean get() = !BuildConfig.DEBUG || testOn
     @Volatile var testOn = false                 // (screen tests may switch it on against a stand-in)
     @Volatile var base = BASE
+    @Volatile var standIn: ((method: String, path: String, body: String) -> String?)? = null
 
     @Volatile var active: Int = -1; private set          // devices heard in the last 30 minutes (-1 = not known yet)
     @Volatile var activeAt = 0L; private set
@@ -27,6 +28,8 @@ object Relay {
 
     private fun call(method: String, path: String, body: Map<String, Any?>? = null, timeoutMs: Int = 6_000, raw: String? = null, list: List<Any?>? = null): Map<String, Any?>? {
         if (!enabled) return null
+        // (tests only: a stand-in answers in the relay's place - the test build never talks to the real relay)
+        standIn?.let { f -> return try { MiniJson.obj(f(method, path, raw ?: (if (body != null || list != null) MiniJson.write(body ?: list) else "")) ?: return null) } catch (e: Exception) { null } }
         return try {
             val c = java.net.URL(base + path).openConnection() as java.net.HttpURLConnection
             try {

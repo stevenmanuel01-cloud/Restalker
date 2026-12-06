@@ -1656,7 +1656,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     /** 2.2 (Who buys: both): right before Place your order this phone waits for the PC's OWN try at the same product - it orders only if
      *  that try FAILED (or the PC is not trying it at all); the PC bought it / the PC's word does not come in time -> not ordered here.
      *  One order per product, whichever is faster. -> null = go ahead, else why not. */
-    private fun holdForPc(p: Product, startedAt: Long): String? {
+    private fun holdForPc(p: Product, startedAt: Long, lockUnasked: Boolean = false): String? {
         if (buyerMode() != "both" || !desktopBuys() || overrideDesk == p.id) return null
         val t0 = now()
         log("${p.label}: at Place your order - waiting for the PC's own try first (Who buys: both; one order only).")
@@ -1670,6 +1670,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
                     "failed" -> { log("${p.label}: the PC's try did not buy it - this phone orders now."); return null }
                 }
             } else if (!saw && now() - t0 >= HOLD_NONE_MS) {
+                // 1.1.15 (the review of 2026-12-04, PC-01 / APP-01): the shared lock could not be ASKED and the PC's word does not come
+                // either, while the PC itself was heard a moment ago: the two cannot agree right now. Then the PC is the one that
+                // orders (it does not wait for the lock when it cannot be asked) and this phone does not - "one order" must not rest
+                // on the hope that the other one is not trying. A phone whose PC is not heard orders, as before (never locked out).
+                if (lockUnasked && (try { pcSignals() } catch (e: Exception) { false }))
+                    return "the shared lock between your devices could not be asked and your PC is running - while the two cannot agree, the PC is the one that orders (never two orders)"
                 log("${p.label}: the PC is not checking this one out - this phone orders now."); return null
             }
             clock.sleep(400)
@@ -1756,7 +1762,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                             }
                             // 2.2: Who buys = both - the PC's own try first (when the shared lock could not be asked)
                             val h0 = now()
-                            val held = if (claim == true) null else holdForPc(p, startedAt)
+                            val held = if (claim == true) null else holdForPc(p, startedAt, lockUnasked = claim == null && raceOn())
                             until += now() - h0                  // (the wait does not count against the checkout's own time)
                             if (held != null) {
                                 page.ask(mapOf("bb" to "reply", "n" to x["n"], "value" to mapOf("ok" to false, "reason" to held)), 4_000)

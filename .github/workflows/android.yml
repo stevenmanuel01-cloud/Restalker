@@ -122,15 +122,15 @@ jobs:
               abi=$(basename $(dirname $so)); d=/tmp/sym/BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi; mkdir -p $d; cp /tmp/sym/$so $d/$(basename $so).sym
             done
             cp /tmp/app-play.orig.aab /tmp/app-play.new.aab
-            ( cd /tmp/sym && zip -q -d /tmp/app-play.new.aab 'META-INF/*' ; zip -q -r /tmp/app-play.new.aab BUNDLE-METADATA ) || symok=0
+            ( cd /tmp/sym && zip -q -d /tmp/app-play.new.aab 'META-INF/*' ; zip -q -r -D -X /tmp/app-play.new.aab BUNDLE-METADATA ) || symok=0
             jarsigner -keystore "$RKM_KEYSTORE" -storepass:env RKM_KEYSTORE_PASSWORD -keypass:env RKM_KEYSTORE_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 /tmp/app-play.new.aab restalker >/tmp/sign.txt 2>&1 || { symok=0; tail -5 /tmp/sign.txt; }
             jarsigner -verify /tmp/app-play.new.aab 2>&1 | grep -q "jar verified" || { symok=0; echo "the new bundle's signature does not verify"; }
             unzip -l /tmp/app-play.new.aab | grep -c "BUNDLE-METADATA/com.android.tools.build.debugsymbols/.*\.so\.sym" | grep -qv '^0$' || symok=0
             # (Google's own bundle tool must still take it: validate, then build the installable files from it)
             curl -sSL --retry 3 -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar || symok=0
-            java -jar /tmp/bundletool.jar validate --bundle=/tmp/app-play.new.aab > /tmp/validate.txt 2>&1 || { symok=0; tail -5 /tmp/validate.txt; }
+            java -jar /tmp/bundletool.jar validate --bundle=/tmp/app-play.new.aab > /tmp/validate.txt 2>&1 || { symok=0; grep -v "^\s*at " /tmp/validate.txt | head -6; }
             grep -n "debugsymbols" /tmp/validate.txt | head -8 || true
-            rm -f /tmp/play.apks; java -jar /tmp/bundletool.jar build-apks --bundle=/tmp/app-play.new.aab --output=/tmp/play.apks --mode=universal > /tmp/apks.txt 2>&1 || { symok=0; tail -5 /tmp/apks.txt; }
+            rm -f /tmp/play.apks; java -jar /tmp/bundletool.jar build-apks --bundle=/tmp/app-play.new.aab --output=/tmp/play.apks --mode=universal > /tmp/apks.txt 2>&1 || { symok=0; grep -v "^\s*at " /tmp/apks.txt | head -6; }
             # (what the phones get must be the same app: the files inside the bundle's "base" part did not change)
             a=$(unzip -l /tmp/app-play.orig.aab | grep " base/" | awk '{print $1, $4}' | sort | sha256sum); b=$(unzip -l /tmp/app-play.new.aab | grep " base/" | awk '{print $1, $4}' | sort | sha256sum)
             [ "$a" = "$b" ] || { symok=0; echo "the bundle's app part changed"; }
