@@ -2518,7 +2518,9 @@ object CoreTests {
             w.amz.pinItems[HOB] = FakeAmazon.Item(true, 455.88, "Magic: The Gathering | The Hobbit Collector Booster Box | 12")
             w.engine.send(Engine.Cmd.Tracker(HOB, "TrackaLacker", 455.88)); w.engine.step()
             println("    246: ${w.amz.gone} bought=${w.said.bought}")
-            w.amz.gone.take(2) == listOf(w.p(HOB).url, ListLook.pinUrl(HOB)) && w.said.bought.size == 1 && w.amz.peeks == 0
+            // 1.1.15: the page with Amazon as the seller is opened FIRST (until 1.1.14 the ordinary page came first - it showed the
+            // reseller's $698 - and only then that one), and the product is bought from it at once
+            w.amz.gone.first() == ListLook.pinUrl(HOB) && w.said.bought.size == 1 && w.amz.peeks == 0
         }
         t("247_at_most_eight_close_watches_an_hour_and_the_page_backstop_checks_the_list") {
             val w = World(); w.mode = "solo"; w.amz.peekOn = true

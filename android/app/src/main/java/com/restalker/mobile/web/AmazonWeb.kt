@@ -394,6 +394,37 @@ class AmazonWeb(private val appCtx: Context) : Page {
     }
 
     /** 1.1.14 (core/StoreLight.kt): a store's small data answer, asked from that store's own small text page - nothing is drawn. */
+    /** 1.1.15: one POST of [json] to [url] from inside the small page [base] of the same site (its own address and cookies) - Best
+     *  Buy's own add-to-cart request. Sent exactly once; -> (the answer's number, its text), null = not sent / no answer in time. */
+    override fun postJson(base: String, url: String, json: String, timeoutMs: Long): Pair<Int, String>? {
+        val u = Uri.parse(url)
+        if (!available || !allowed(u) || !allowed(Uri.parse(base)) || url.contains('\'') || url.contains('\\') || amazon(u)) return null
+        wake()
+        if (!goto(base, 12_000)) return null
+        val key = "__rkPost_$token"; val id = token.take(6) + System.nanoTime().toString(36)
+        val body = org.json.JSONObject.quote(json)
+        val js = "(function(){var k='$key';window[k]={id:'$id',done:false};try{fetch('$url',{method:'POST',credentials:'include',headers:{'content-type':'application/json; charset=UTF-8','accept':'application/json'},body:$body})" +
+            ".then(function(r){return r.text().then(function(t){window[k]={id:'$id',done:true,status:r.status,text:String(t).slice(0,20000)}})})" +
+            ".catch(function(e){window[k]={id:'$id',done:true,status:0,text:String(e)}})}catch(e){window[k]={id:'$id',done:true,status:0,text:String(e)}}})()"
+        onMain { web.evaluateJavascript(js, null) }
+        val ask = "(function(){var s=window['$key'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(80)
+            val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
+            onMain { try { web.evaluateJavascript(ask) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
+            l.await(3, TimeUnit.SECONDS)
+            val text = try { org.json.JSONTokener(ref.get() ?: continue).nextValue() as? String } catch (e: Exception) { null }
+            if (text.isNullOrEmpty()) continue
+            val m = MiniJson.obj(text) ?: return null
+            return ((m["status"] as? Number)?.toInt() ?: 0) to (m["text"] as? String ?: "")
+        }
+        return null
+    }
+
+    /** 1.1.15: this browser's cookies for [url] (only to read the place - store and zip - Target's own pages use; never logged). */
+    override fun cookies(url: String): String = try { android.webkit.CookieManager.getInstance().getCookie(url) ?: "" } catch (e: Throwable) { "" }
+
     override fun fetchText(base: String, url: String, timeoutMs: Long): Pair<Int, String>? {
         val u = Uri.parse(url)
         if (!available || !allowed(u) || !allowed(Uri.parse(base)) || url.contains('\'') || url.contains('\\') || amazon(u)) return null

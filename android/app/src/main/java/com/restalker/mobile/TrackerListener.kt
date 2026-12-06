@@ -13,6 +13,15 @@ import com.restalker.mobile.core.TrackerMatch
 /** 1.1.8: hears the notifications of the tracker apps the user chose (Android asks the user once: Settings, Notification access).
  *  Everything it does is in Trackers.heard. */
 class TrackerListener : NotificationListenerService() {
+    // 1.1.15 (owner, 2026-12-05: "I don't understand why we are all of a sudden having tracker notification issues"): Android decides
+    // when this listening is connected, and can drop it (after an update, when memory is short) without telling anyone. Every
+    // connect and every drop is written down now, a drop is asked to be mended at once, and the watching service checks every
+    // minute that the connection is there (Trackers.check).
+    override fun onListenerConnected() { try { Trackers.linkState(applicationContext, true) } catch (e: Throwable) { } }
+    override fun onListenerDisconnected() {
+        try { Trackers.linkState(applicationContext, false) } catch (e: Throwable) { }
+        try { requestRebind(ComponentName(applicationContext, TrackerListener::class.java)) } catch (e: Throwable) { }
+    }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         try {
             val s = sbn ?: return
@@ -50,6 +59,68 @@ object Trackers {
 
     fun allowed(ctx: Context): Boolean = try { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) } catch (e: Exception) { false }
     fun askRebind(ctx: Context) { try { NotificationListenerService.requestRebind(ComponentName(ctx, TrackerListener::class.java)) } catch (e: Exception) { } }
+
+    // ---- 1.1.15: is the listening really CONNECTED (allowed is only Android's switch), and its own short record
+    @Volatile var connected = false; private set
+    @Volatile var connectedAt = 0L; private set
+    @Volatile private var droppedAt = 0L
+    @Volatile private var connects = 0
+    @Volatile private var drops = 0
+    @Volatile private var asks = 0
+    @Volatile private var kicks = 0
+    @Volatile private var lastAsk = 0L
+    @Volatile private var toldDeaf = 0L
+    @Volatile var unmatchedN = 0; private set
+    private const val JOURNAL = "tracker_log.txt"
+    private const val JOURNAL_MAX = 60
+    private val journal = java.util.ArrayDeque<String>()
+    private var journalRead = false
+    private fun stamp(t: Long) = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
+    /** One line of the listening's own record (connects, drops, alerts - never an alert's words). Kept on the phone, newest 60. */
+    private fun note(line: String, now: Long = System.currentTimeMillis()) = synchronized(journal) {
+        try {
+            if (!journalRead) { journalRead = true; RkApp.store().readFile(JOURNAL)?.lines()?.filter { it.isNotBlank() }?.takeLast(JOURNAL_MAX)?.forEach { journal.addLast(it) } }
+            journal.addLast(stamp(now) + "  " + line.take(160)); while (journal.size > JOURNAL_MAX) journal.removeFirst()
+            RkApp.store().writeFile(JOURNAL, journal.joinToString("\n"))
+        } catch (e: Exception) { }
+    }
+    fun journalText(): String = synchronized(journal) {
+        try { if (!journalRead) { journalRead = true; RkApp.store().readFile(JOURNAL)?.lines()?.filter { it.isNotBlank() }?.takeLast(JOURNAL_MAX)?.forEach { journal.addLast(it) } } } catch (e: Exception) { }
+        if (journal.isEmpty()) "  (nothing yet)" else journal.toList().takeLast(30).joinToString("\n") { "  $it" }
+    }
+    fun linkState(ctx: Context, on: Boolean) {
+        val now = System.currentTimeMillis()
+        if (on) { connected = true; connectedAt = now; connects++; note("CONNECTED - Android started the listening" + (if (droppedAt > 0) " (it had been off for ${(now - droppedAt) / 1000} s)" else ""), now)
+            if (toldDeaf > 0) { toldDeaf = 0L; try { RkApp.store().log("Tracker alerts are heard again on this phone (the listening is connected).") } catch (e: Exception) { } } }
+        else { connected = false; droppedAt = now; drops++; note("DROPPED - Android ended the listening; asked to start it again", now) }
+        try { RkApp.changed() } catch (e: Exception) { }
+    }
+    /** Every minute while watching, and when the app opens: allowed but not connected -> Android is asked to start it again; still
+     *  not connected two minutes later -> the listening part is switched off and on (the known way to make Android start it); not
+     *  connected for [DEAF_TELL_MS] -> you are told once, and told again when it is back. */
+    fun check(ctx: Context, now: Long = System.currentTimeMillis()) {
+        if (!allowed(ctx)) return
+        if (connected) return
+        if (droppedAt == 0L) droppedAt = now
+        if (now - lastAsk >= 60_000L) {
+            lastAsk = now; asks++
+            askRebind(ctx)
+            if (asks % 2 == 0) try {
+                val pm = ctx.packageManager; val cn = ComponentName(ctx, TrackerListener::class.java)
+                pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+                pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+                kicks++
+                note("not connected for ${(now - droppedAt) / 1000} s - the listening part was switched off and on so that Android starts it", now)
+            } catch (e: Exception) { }
+            else note("not connected for ${(now - droppedAt) / 1000} s - Android was asked to start it again", now)
+        }
+        if (toldDeaf == 0L && now - droppedAt >= DEAF_TELL_MS) {
+            toldDeaf = now
+            try { RkApp.store().log("! Tracker alerts are NOT being heard on this phone right now: Android has not connected the listening for ${(now - droppedAt) / 60_000} min (it is allowed). Restalker keeps asking for it; if it stays, switch \"Restalker\" off and on in Android's Notification access (Settings, Trackers on this phone).") } catch (e: Exception) { }
+            try { Notifier(ctx).needYou("Tracker alerts are not being heard", "Android has not connected Restalker's listening for ${(now - droppedAt) / 60_000} min. Restalker keeps asking for it. If this stays: Settings, Trackers on this phone - switch Restalker off and on in Android's list.", null) } catch (e: Exception) { }
+        }
+    }
+    const val DEAF_TELL_MS = 5 * 60_000L
     /** Getting started: the step is done (allowed) or was put off by you. */
     fun skipped(): Boolean = try { RkApp.store().readFile(SKIP_FILE) != null } catch (e: Exception) { false }
     fun skip() { try { RkApp.store().writeFile(SKIP_FILE, System.currentTimeMillis().toString()) } catch (e: Exception) { }; try { RkApp.changed() } catch (e: Exception) { } }
@@ -90,9 +161,11 @@ object Trackers {
         val isNew = synchronized(lock) { val n = pkg !in seenApps; if (seenApps.size < 80) seenApps[pkg] = label.take(60); n }
         if (isNew) try { RkApp.changed() } catch (e: Exception) { }
         heardN++
+        if (!connected) linkState(ctx, true)                         // (an alert arrived: the listening IS connected)
         val store = RkApp.store()
         val hits = TrackerMatch.match(text, store.products().filter { it.watch || it.buy })
-        if (hits.isEmpty()) return emptyList()
+        // (1.1.15: every alert is written down - which app, and whether it was about a watched product. Never its words.)
+        if (hits.isEmpty()) { unmatchedN++; note("alert from ${TrackerMatch.cleanName(label).take(30)}: about no product you watch", now); return emptyList() }
         val name = TrackerMatch.cleanName(label)
         val price = com.restalker.mobile.core.ListLook.priceIn(text)
         val out = ArrayList<String>()
@@ -103,6 +176,7 @@ object Trackers {
             matchedN++; out += p.asin
             last = "${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(now))} $name: ${p.label}"
             store.log("Tracker alert ($name): ${p.label} (told by ${h.how}) - looking now.")
+            note("alert from ${name.take(30)}: ${p.label.take(60)}" + (price?.let { " at $" + String.format(java.util.Locale.US, "%.2f", it) } ?: "") + " - handed to the watcher", now)
             // 1.1.9: its own command - the phone looks whatever "Who buys" says (until 1.1.8 it went the PC's way and was dropped
             // unless the product was set to Buy on this phone)
             try { WatchService.instance?.engine?.send(Engine.Cmd.Tracker(p.asin, name.ifBlank { "A tracker" }, price, at = now)) ?: store.log("Watching is off - switch it on so a tracker's alert is looked at.", quiet = true) } catch (e: Exception) { }
@@ -118,7 +192,10 @@ object Trackers {
     }
 
     fun status(ctx: Context): String = "Trackers on this phone (1.1.9): hearing other apps' alerts " + (if (allowed(ctx)) "allowed" else "NOT allowed (Getting started, or Settings, Trackers on this phone)") +
+        (if (!allowed(ctx)) "" else if (connected) " and CONNECTED since ${stamp(connectedAt)}" else " but NOT CONNECTED right now" + (if (droppedAt > 0) " (since ${stamp(droppedAt)})" else "")) +
+        " (1.1.15: connected $connects time(s), dropped $drops, asked again $asks, switched off and on $kicks)" +
         "; every app's restock alerts are heard" + (offApps().values.joinToString(", ").ifBlank { null }?.let { " except: $it" } ?: "") +
         (chosenApps().values.joinToString(", ").ifBlank { null }?.let { "; named as your trackers: $it" } ?: "") +
-        "; restock alerts heard $heardN, about a watched product $matchedN" + (if (last.isNotEmpty()) "; last: $last" else "")
+        "; restock alerts heard $heardN, about a watched product $matchedN, about none $unmatchedN" + (if (last.isNotEmpty()) "; last: $last" else "") +
+        "\n The listening's own record (newest last; never an alert's words):\n" + journalText()
 }

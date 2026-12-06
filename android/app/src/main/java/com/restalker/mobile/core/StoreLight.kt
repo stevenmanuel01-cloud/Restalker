@@ -30,6 +30,8 @@ object StoreLight {
     //      for a product that does not exist any more. Target answers for a PLACE (a real store and its zip): the one this
     //      browser's own Target pages use, read from Target's own cookies - exactly what Target's page sends itself.
     const val TARGET_KEY = "9f36aeafbe60771e321a7cc95a78140772ab3e96"
+    /** A real Target store (Minneapolis) for a browser that has no place of its own yet - the ONLINE stock is the same from any. */
+    val TARGET_ANY_PLACE = mapOf("store_id" to "1375", "zip" to "55403", "state" to "MN", "latitude" to "44.9690", "longitude" to "-93.2730", "visitor_id" to "0123456789ABCDEF0123456789ABCDEF")
     /** Target's cookies (as one "a=b; c=d" line) -> the place: store_id, zip, state, latitude, longitude, visitor_id. null = none yet. */
     fun targetPlace(cookies: String?): Map<String, String>? {
         val ck = HashMap<String, String>()

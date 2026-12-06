@@ -70,6 +70,7 @@ object Diag {
         val hp = try { com.restalker.mobile.core.Health.check(HealthRunner.input(ctx)) } catch (e: Exception) { listOf("?" to "self-check failed: ${e.message}") }
         sb.append("\nSelf-check: ${if (hp.isEmpty()) "nothing wrong found" else hp.joinToString("\n  ", "\n  ") { "${it.first}: ${it.second}" }}\n")
         sb.append(try { NtfyOut.status() } catch (e: Exception) { "ntfy alerts: ?" }).append("\n")
+        sb.append(try { com.restalker.mobile.core.ReportBox.text(RkApp.store(), System.currentTimeMillis()) } catch (e: Exception) { "Reports waiting: ?" }).append("\n")
         sb.append(try { Relay.status() + " · race to checkout: " + (if (DeskLink.get().raceReady()) "on (every linked device knows the shared lock)" else "off (a linked device does not know the shared lock yet)") +
             " · reports go: " + (if (Reporter.direct()) "directly (the owner's device)" else "to the Restalker team") } catch (e: Exception) { "relay: ?" }).append("\n")
         sb.append(try { Quota.status() } catch (e: Exception) { "message service: ?" }).append("\n")
@@ -112,24 +113,66 @@ object Reporter {
      *  are the same for everyone - "Send problem reports automatically", "Send a report now", "Report sent". */
     fun direct(): Boolean = BuildConfig.DEBUG || DeskLink.master()
 
-    /** In the background; [done] gets true/false on the main thread. [note]: what you wrote (if anything). */
+    /** In the background; [done] gets true/false on the main thread. [note]: what you wrote (if anything).
+     *  1.1.15 (owner, 2026-12-05: a report must ARRIVE - "we cannot continue to try things"): the report is written down on the phone
+     *  first (core/ReportBox.kt), then handed to Restalker's relay, which keeps it and answers with a receipt. true = the receipt is
+     *  here. false = it is still on this phone and is sent again by itself until the receipt comes (30 s, 2 min, 10 min, then every
+     *  30 min for two days) - nothing has to be done by you. The stores' order numbers are never in it. */
     fun send(ctx: android.content.Context, why: String, note: String = "", done: ((Boolean) -> Unit)? = null) {
         val store = RkApp.store()
+        val app = ctx.applicationContext
         Thread {
-            val ok = if (direct())
-                // 1.6: what you wrote comes first in the report (owner 2026-11-16: "App issues sent" - the report had the log but not the issues)
-                (com.restalker.mobile.core.Report.send(store, "Restalker Mobile report", "REPORT: $why\n\n" + Diag.text(ctx), why, put = ::put) ||
-                    // 1.1.12 (the owner's phone, 2026-12-03: "Report could not be sent (no internet?)" twice - the free message service has
-                    // one daily allowance per internet address, shared by every device at home): a report the message service does not
-                    // take goes through Restalker's own relay, where the owner's side reads it (without the stores' order numbers)
-                    // 1.1.14: ... and the relay hands it on to this device's own report channel (the place a direct report goes to), so
-                    // it arrives where it is read - without you sending anything by hand
-                    Relay.report("[owner] $why", note, com.restalker.mobile.core.Report.noOrders("REPORT: $why\n\n" + Diag.text(ctx)), to = com.restalker.mobile.core.Report.code(store)).also { ok2 ->
-                        store.log(if (ok2) "Report handed on by the Restalker relay to your report channel (code ${com.restalker.mobile.core.Report.code(store)})."
-                                  else "! Report not handed on by the relay either (" + (Relay.lastFwd?.let { "the message service answered $it there" } ?: "the relay was not reached") + ") - it is tried again with the next report.") })
-            else Relay.report(why, note, com.restalker.mobile.core.Report.noOrders(Diag.text(ctx))).also { ok -> store.log(if (ok) "Report sent to the Restalker team (looked at once a day)." else "! The report could not be sent (no internet?) - try again.", quiet = ok) }
+            val ok = try {
+                val text = com.restalker.mobile.core.Report.noOrders("REPORT: $why\n\n" + Diag.text(app))
+                val item = com.restalker.mobile.core.ReportBox.add(store, (if (direct()) "[owner] " else "") + why, note, text, System.currentTimeMillis())
+                deliver(item)
+            } catch (e: Exception) { store.log("! The report could not be written (${e.javaClass.simpleName})."); false }
+            if (!ok) retrySoon(app)
             if (done != null) android.os.Handler(android.os.Looper.getMainLooper()).post { done(ok) }
         }.start()
+    }
+
+    @Volatile var lastReceipt: String = ""
+    private val sending = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** One try for one report. -> true when the relay's receipt is here (or, after three tries the relay did not take, when the
+     *  reserve route - this device's own private channel at the free message service - took it). */
+    private fun deliver(item: com.restalker.mobile.core.ReportBox.Item): Boolean {
+        val store = RkApp.store()
+        val receipt = try { Relay.reportKept(item.title, item.note, item.text) } catch (e: Exception) { null }
+        if (receipt != null) {
+            com.restalker.mobile.core.ReportBox.done(store, item.id)
+            lastReceipt = receipt
+            store.log("Report delivered - the relay keeps it (receipt $receipt): " + item.title.removePrefix("[owner] ").take(120))
+            return true
+        }
+        val why = Relay.lastErr.ifBlank { "the relay was not reached" }
+        val now = com.restalker.mobile.core.ReportBox.tried(store, item.id, System.currentTimeMillis(), why) ?: item
+        if (now.tries >= com.restalker.mobile.core.ReportBox.RESERVE_AFTER && now.tries % com.restalker.mobile.core.ReportBox.RESERVE_AFTER == 0) {
+            val viaReserve = try { com.restalker.mobile.core.Report.send(store, "Restalker Mobile report", item.text, item.title, retryMs = 2_000, put = ::put) } catch (e: Exception) { false }
+            if (viaReserve) { com.restalker.mobile.core.ReportBox.done(store, item.id); lastReceipt = "reserve route"; return true }
+        }
+        store.log("! Report not delivered yet ($why) - it is kept on this phone and sent again by itself (try ${now.tries}; the next " +
+            (if (now.dueAt() <= System.currentTimeMillis()) "now" else "in ${(now.dueAt() - System.currentTimeMillis()) / 1000} s") + ").")
+        return false
+    }
+    /** Sends what is still waiting and due (the watching service every minute, the app when it opens, and the timers below). */
+    fun retry(ctx: android.content.Context) {
+        val store = RkApp.store()
+        if (com.restalker.mobile.core.ReportBox.waiting(store) == 0 || !sending.compareAndSet(false, true)) return
+        val app = ctx.applicationContext
+        Thread {
+            try { for (it in com.restalker.mobile.core.ReportBox.due(store, System.currentTimeMillis())) { if (!deliver(it)) break } }
+            catch (e: Exception) { } finally { sending.set(false) }
+            if (com.restalker.mobile.core.ReportBox.waiting(store) > 0) retrySoon(app)
+            RkApp.changed()
+        }.start()
+    }
+    private val timer = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun retrySoon(app: android.content.Context) {
+        val store = RkApp.store()
+        val next = com.restalker.mobile.core.ReportBox.list(store).minOfOrNull { it.dueAt() } ?: return
+        timer.removeCallbacksAndMessages(null)
+        timer.postDelayed({ retry(app) }, (next - System.currentTimeMillis()).coerceIn(5_000L, 30 * 60_000L))
     }
 
     /** -> true when a report is being sent (automatic reports: switched on, at most one every 2 hours).
@@ -139,7 +182,7 @@ object Reporter {
         val s = RkApp.store().settings()
         if (BuildConfig.PLAY && !s.reportAsked) return false          // (1.0.7, Google Play edition: not before you said yes - the Watch page asks once)
         if (!com.restalker.mobile.core.Report.autoDue(s, System.currentTimeMillis())) return false
-        if (direct() && !com.restalker.mobile.core.NtfyQuota.may(Quota.q, System.currentTimeMillis(), com.restalker.mobile.core.NtfyQuota.KEEP_FOR_NORMAL)) return false
+        // (1.1.15: a report goes to Restalker's relay - not to the free message service - so its daily allowance is not in the way)
         RkApp.store().setSettings { it.copy(reportAt = System.currentTimeMillis()) }     // (one at a time)
         send(ctx, "automatic: $why")
         return true

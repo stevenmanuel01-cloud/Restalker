@@ -138,6 +138,18 @@ class BrowserActivity : Activity() {
         // (1.1.11: a store you opened here - to sign in, or to pass its check yourself - is looked at again; 1.1.14: and what its
         //  check stopped is gone back for at once)
         com.restalker.mobile.core.Stores.ofUrl(url)?.let { st -> try { WatchService.instance?.engine?.send(com.restalker.mobile.core.Engine.Cmd.StoreOpened(st.key)) } catch (e: Exception) { } }
+        // 1.1.15: Amazon was open here (its robot check, a sign-in) and is closed: the quick look and Amazon's pages are tried again now
+        if (site == "amazon") try { WatchService.instance?.engine?.send(com.restalker.mobile.core.Engine.Cmd.StoreOpened("amazon")) } catch (e: Exception) { }
+        // 1.1.15 (owner, 2026-12-04: "I am still unable to complete the sign in at target for some reason" - and the report could not
+        // say where it stopped): a store's sign-in that was closed while still on a sign-in page leaves ONE line for the report - the
+        // page's address without what follows "?" and its title. Nothing you typed, no name, no e-mail.
+        try {
+            val st = com.restalker.mobile.core.Stores.ofUrl(url)
+            val end = own?.url
+            if (st != null && url == st.signin && end != null && (st.isSignin(end) || com.restalker.mobile.core.Stores.ofUrl(end)?.key != st.key))
+                RkApp.store().log("${st.name}: its sign-in was closed while not signed in - the page was " + end.substringBefore("?").take(90) + ", title \"" + (own?.title ?: "").take(60) + "\" (shown as " +
+                    ((try { WatchService.instance?.engine?.faceFor(st.key) } catch (e: Exception) { null }) ?: "tablet") + ").", quiet = true)
+        } catch (e: Exception) { }
         super.onStop()
     }
 

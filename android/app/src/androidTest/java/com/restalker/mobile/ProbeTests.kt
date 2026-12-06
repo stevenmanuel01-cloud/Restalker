@@ -215,6 +215,110 @@ class ProbeTests {
             }
             try { az.destroy() } catch (e: Throwable) { }
         }
+        // ---- 4) round 3 (asked for by name): the REAL checkout steps (core/StoreRun.kt) against the real stores as a guest - nothing
+        //      can be ordered (no account, no card; the last step is refused by the probe itself); a report through the live relay
+        if (named("r3gs")) {
+            try {
+                val gs = com.restalker.mobile.core.Stores.byKey("gamestop")!!
+                drawn.face("desktop"); drawn.images(true)
+                val tile = "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=446252%2C20033176&useTileImage=false"
+                val t = try { drawn.fetchText("https://www.gamestop.com/robots.txt", tile, 20_000) } catch (e: Throwable) { null }
+                val alts = (com.restalker.mobile.core.StoreLight.alts("gamestop", t?.second)["446252"] ?: emptySet()).toList()
+                val known = com.restalker.mobile.core.StoreLight.read("gamestop", t?.second)["446252"]?.price
+                say("R3 GameStop: the quick check says numbers $alts, price $known")
+                fun runGs(label: String, cap: Double, left: List<Map<String, String>>): com.restalker.mobile.core.StoreRun.Result {
+                    val run = com.restalker.mobile.core.StoreRun(drawn, com.restalker.mobile.core.RealClock, gs) { st -> say("   step: $st") }
+                    val res = run.run(com.restalker.mobile.core.StoreRun.Job(gsShort, cap, "Magic: The Gathering The Hobbit Collector Booster Box", { _, _ -> "" }, alts, known, left),
+                        stillWanted = { true }, beforePlace = { "the probe never orders" })
+                    say("R3 GameStop RUN $label -> ${res.kind}: ${res.reason} | Place order pressed=${res.submitted} | left in the cart=${res.left} | old leftovers taken out=${res.cleared} | cart read=${res.cartRead}")
+                    return res
+                }
+                runGs("A (cap \$100, the price is \$749.99: must stop BEFORE adding)", 100.0, emptyList())
+                val b1 = runGs("B (cap \$2000: adds once, goes on, never orders)", 2000.0, emptyList())
+                val b2 = runGs("C (again, with what B left written down)", 2000.0, b1.left)
+                drawn.open("https://www.gamestop.com/cart/", 30_000)
+                var c = try { drawn.ask(mapOf("bb" to "cart", "want" to mapOf("sku" to "446252", "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 20_000) } catch (e: Exception) { null }
+                say("R3 GameStop: the cart after the runs -> " + (c?.let { MiniJson.write(it).take(900) } ?: "(no answer)"))
+                for (i in 0 until 3) {
+                    val items = (c?.get("items") as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+                    if (items.isEmpty()) break
+                    val l = items[0]; val lsku = l["sku"]?.toString()?.takeIf { x -> x.isNotBlank() && x != "null" }
+                    val r = try { drawn.askOnce(mapOf("bb" to "remove", "want" to mapOf("sku" to lsku, "skuAlt" to emptyList<String>(), "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 15_000) } catch (e: Exception) { null }
+                    say("R3 GameStop: tidying up - line no. $lsku qty ${l["qty"]} taken out -> " + (r?.let { x -> MiniJson.write(x).take(200) } ?: "(no answer)"))
+                    Thread.sleep(1_500)
+                    c = try { drawn.ask(mapOf("bb" to "cart", "want" to mapOf("sku" to "446252", "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 15_000) } catch (e: Exception) { null }
+                }
+                say("R3 GameStop: the cart at the end -> " + (c?.let { MiniJson.write(it).take(400) } ?: "(no answer)") + " | C left=${b2.left}")
+            } catch (e: Throwable) { say("R3 GameStop FAILED: $e") }
+        }
+        if (named("r3bb")) {
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                drawn.goto("https://www.bestbuy.com/", 30_000); Thread.sleep(5_000)
+                val found = drawn.eval("(function(){var m=document.documentElement.innerHTML.match(/\"skuId\"\\s*:\\s*\"?(\\d{7})/g)||[];var o={};m.forEach(function(x){o[x.replace(/\\D/g,'')]=1});return Object.keys(o).slice(0,40).join(',')})()", 8_000)?.trim('"') ?: ""
+                say("R3 Best Buy: product numbers on its home page: ${found.take(400)}")
+                val skus = found.split(",").map { it.trim() }.filter { Regex("\\d{7}").matches(it) }
+                val pb = if (skus.isEmpty()) null else try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }
+                val read = com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)
+                say("R3 Best Buy: quick check of them -> HTTP ${pb?.first}, " + read.map { (k, v) -> "$k=${v.state}@${v.price}" }.take(40))
+                val pick = read.entries.filter { it.value.state == "in" && (it.value.price ?: 9999.0) < 400.0 }.minByOrNull { it.value.price ?: 9999.0 }
+                if (pick == null) say("R3 Best Buy: none of them is in stock by the quick check - the add-to-cart request is not tried")
+                else {
+                    val r = try { drawn.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"${pick.key}\"}]}") } catch (e: Throwable) { null }
+                    say("R3 Best Buy: its own add-to-cart request for ${pick.key} (\$${pick.value.price}) -> " + (if (r == null) "no answer" else "HTTP ${r.first}: " + r.second.replace(Regex("\\s+"), " ").take(500)))
+                    drawn.images(true)
+                    val okc = drawn.open("https://www.bestbuy.com/cart", 30_000)
+                    val want = mapOf("sku" to pick.key, "skuAlt" to emptyList<String>(), "tokens" to emptyList<String>(), "forbid" to emptyList<String>())
+                    var c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 25_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: cart open=$okc -> " + (c?.let { MiniJson.write(it).take(1200) } ?: "(no answer)") + "\n  FACTS: " + (drawn.eval(FACTS, 6_000) ?: "(none)").take(700))
+                    val rm = try { drawn.askOnce(mapOf("bb" to "remove", "want" to want), 20_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: taking it out again -> " + (rm?.let { MiniJson.write(it).take(300) } ?: "(no answer)"))
+                    Thread.sleep(2_500)
+                    c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 20_000) } catch (e: Exception) { null }
+                    say("R3 Best Buy: the cart at the end -> " + (c?.let { MiniJson.write(it).take(500) } ?: "(no answer)"))
+                }
+            } catch (e: Throwable) { say("R3 Best Buy FAILED: $e") }
+        }
+        if (named("r3tg")) {
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                drawn.goto("https://www.target.com/p/-/A-1012055683", 30_000); Thread.sleep(6_000)
+                val ck = try { drawn.cookies("https://www.target.com") } catch (e: Throwable) { "" }
+                val place = com.restalker.mobile.core.StoreLight.targetPlace(ck)
+                say("R3 Target: this browser's own place: " + (place?.let { "store ${it["store_id"]}, zip ${it["zip"]}, ${it["state"]}" } ?: "none (cookies: ${ck.length} letters)"))
+                val tg = com.restalker.mobile.core.Stores.byKey("target")!!
+                val ids = listOf("1012944771", "1012055683", "1008962948", "1001978056")
+                for ((nm, pl) in listOf("its own place" to place, "the fixed store" to com.restalker.mobile.core.StoreLight.TARGET_ANY_PLACE)) {
+                    val u = com.restalker.mobile.core.StoreLight.url(tg, ids, pl)
+                    val r = if (u == null) null else try { drawn.fetchText(com.restalker.mobile.core.StoreLight.base(tg), u, 20_000) } catch (e: Throwable) { null }
+                    say("R3 Target quick check with $nm -> HTTP ${r?.first}: " + com.restalker.mobile.core.StoreLight.read("target", r?.second).map { (k, v) -> "$k=${v.state}@${v.price} \"${v.name.take(40)}\"" })
+                }
+            } catch (e: Throwable) { say("R3 Target FAILED: $e") }
+        }
+        if (named("r3kami")) {
+            try {
+                val az = AmazonWeb(ctx); az.create()
+                az.goto("https://www.amazon.com/dp/B09M8WPGK1", 35_000); Thread.sleep(2_000)
+                val pr = com.restalker.mobile.core.Product(id = "probeK", asin = "B09M8WPGK1", cap = 350.0, kind = "box", watch = true, buy = false, name = "Kamigawa: Neon Dynasty Collector Booster Box")
+                val r1 = try { az.ask(mapOf("bb" to "eligible", "product" to pr.forPage()), 12_000) } catch (e: Throwable) { null }
+                say("R3 Amazon B09M8WPGK1: asked under the link's number -> " + (r1?.let { MiniJson.write(it).take(400) } ?: "(no answer)"))
+                val pa = r1?.get("pageAsin") as? String
+                if (pa != null && pa != "B09M8WPGK1") {
+                    val r2 = try { az.ask(mapOf("bb" to "eligible", "product" to pr.copy(asin = pa).forPage()), 12_000) } catch (e: Throwable) { null }
+                    say("R3 Amazon B09M8WPGK1: asked under the page's own number $pa -> " + (r2?.let { MiniJson.write(it).take(500) } ?: "(no answer)"))
+                }
+                try { az.destroy() } catch (e: Throwable) { }
+            } catch (e: Throwable) { say("R3 Amazon FAILED: $e") }
+        }
+        if (named("r3rep")) {
+            try {
+                Relay.testOn = true
+                val stamp = System.currentTimeMillis()
+                val id = Relay.reportKept("[probe] delivery check $stamp", "sent from a test phone on GitHub's machines", "REPORT: delivery check $stamp\n\nThis is the probe's own report - it proves the way from the app to the relay and on to the reader.\n" + "line\n".repeat(200))
+                say("R3 REPORT through the live relay: stamp $stamp -> receipt " + (id ?: "NONE (${Relay.lastErr})"))
+                Relay.testOn = false
+            } catch (e: Throwable) { say("R3 REPORT FAILED: $e") }
+        }
         say("PROBE DONE")
         try { plain.destroy(); drawn.destroy() } catch (e: Throwable) { }
         main { PageHost.stop() }

@@ -402,6 +402,16 @@ object Relay {
         return to == null || (lastFwd ?: 0) in 200..299
     }
     @Volatile var lastFwd: Int? = null
+    /** 1.1.15: the report is handed to the relay, which KEEPS it and answers with a receipt -> the receipt (null = not taken; why
+     *  is in [lastError]). The relay's answer is the proof of delivery: nothing else counts as "delivered". */
+    fun reportKept(title: String, note: String, text: String): String? {
+        val m = LinkedHashMap<String, Any?>(mapOf("c" to device(), "app" to "phone", "ver" to BuildConfig.VERSION_NAME, "title" to title.take(200),
+            "note" to note.take(1000), "text" to text.take(250_000)))
+        val r = call("POST", "/v1/report", m, timeoutMs = 30_000) ?: run { if (lastError.isBlank()) lastError = "the relay did not answer"; return null }
+        if (r["ok"] != true) { lastError = "the relay answered: " + (r["error"]?.toString()?.take(60) ?: "not taken"); return null }
+        return (r["id"] as? String)?.takeIf { it.isNotBlank() && r["kept"] == true } ?: run { lastError = "the relay took it without a receipt"; null }
+    }
+    val lastErr: String get() = lastError
 
     fun suggest(asin: String, name: String): Boolean =
         call("POST", "/v1/suggest", mapOf("c" to device(), "a" to asin, "name" to name.take(150)))?.get("ok") == true

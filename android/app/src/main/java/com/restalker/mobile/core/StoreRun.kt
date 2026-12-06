@@ -122,33 +122,67 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             // 1) the product page
             step("opening the product page")
             if (!page.open(job.url, 25_000)) throw Stop("page", "the product page did not open")
-            val info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
-            check(info)
-            if (info["ok"] != true) throw Stop("page", "product page: " + (info["error"].asStr() ?: "unreadable"))
-            val title = (info["title"].asStr() ?: "").trim()
-            if (title.isNotEmpty()) pageTitle = title
-            if (title.isEmpty() && !truthy(info["inStock"])) throw Stop("page", "the product page was not drawn yet")
-            val price = info["price"].asDouble()
-            step("product page read (${title.take(60)} - " + (price?.let { "\$${money(it)}" } ?: "its price is not shown; the cart and the checkout must show it at or under the cap, or nothing is ordered") + ")")
-            val pageSku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
-            job.identity(title, pageSku).takeIf { it.isNotEmpty() }?.let { throw Stop("identity", it) }
-            if (pageSku != null) want["sku"] = pageSku
-            info["skuAlt"].asList().takeIf { it.isNotEmpty() }?.let { want["skuAlt"] = it }
-            // (the desktop's rule for a link that is trusted: the cart and the checkout are matched by the page's own number, and by
-            //  the first words of the page's own product name where a line shows no number)
-            want["tokens"] = Regex("[a-z0-9]{3,}").findAll(title.lowercase().replace(Regex("[™®©]"), "")).map { it.value }
-                .filter { it !in NOISE }.distinct().take(4).toList()
-            if (truthy(info["soldOut"])) throw Stop("soldout", "the store shows " + (info["button"].asStr() ?: "sold out"))
-            if (price != null && price > cap + 0.001) throw Stop("overcap", "price \$${money(price)} is over the cap \$${money(cap)}")
-            // 1.1.15 (owner, 2026-12-04: "gamestop was adding items to the cart that exceeded the cap"): a page that shows no price
-            // is held to the price the store's own quick check gave - over the cap, nothing is added
-            if (price == null && job.knownPrice != null && job.knownPrice > cap + 0.001)
-                throw Stop("overcap", "the store's price \$${money(job.knownPrice)} is over the cap \$${money(cap)} (the page shows none; nothing was added)")
-            if (!truthy(info["inStock"]) && !truthy(info["inCart"])) throw Stop("soldout", "no Add to cart button (" + (info["button"].asStr() ?: "none") + ")")
+            var info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
+            // 1.1.15: a page the browser could not LOAD ("Webpage not available" - Best Buy cuts about every second connection) is not
+            // the store's answer: it is opened again at once, twice at most (the PC's driver does the same)
+            for (i in 0 until 2) {
+                if (info["ok"] == true || truthy(info["check"])) break
+                if (!Regex("Webpage not available|chrome-error", RegexOption.IGNORE_CASE).containsMatchIn(try { page.facts() } catch (e: Exception) { "" })) break
+                step("the page did not load (the connection was cut) - opening it again")
+                if (!page.open(job.url, 25_000)) break
+                info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
+            }
+            // 1.1.15 (read on a test phone against the real store, 2026-12-06: Best Buy cuts the connection of its PRODUCT pages
+            // ("Webpage not available" - on this phone about every second one, and on the PC's browsers too) while its cart page
+            // and its own small requests answer). When the product page cannot be loaded at all, the product is put into the
+            // cart with Best Buy's own add-to-cart request - what its Add to Cart button sends - once; only for the link's own
+            // number, and only when Best Buy's quick check gave a price at or under the cap. Everything after it is the same
+            // checkout: the cart must show this product (its number AND its name), once, at or under the cap.
+            var byRequest = false
+            if (info["ok"] != true && !truthy(info["check"]) && s.key == "bestbuy") {
+                val num = (listOfNotNull(want["sku"]?.toString()) + job.skuAlt).firstOrNull { Regex("[0-9]{5,9}").matches(it) }
+                val kp = job.knownPrice
+                if (num != null && kp != null && kp <= cap + 0.001) {
+                    step("the product page does not load (the connection is cut) - adding it with Best Buy's own add-to-cart request")
+                    val r = try { page.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"$num\"}]}") } catch (e: Exception) { null }
+                        ?: throw Stop("page", "the product page did not load, and Best Buy's add-to-cart request got no answer")
+                    if (r.first !in 200..299) {
+                        val msg = Regex("\"message\"\\s*:\\s*\"([^\"]{0,140})").find(r.second)?.groupValues?.get(1) ?: "it answered ${r.first}"
+                        throw Stop(if (Regex("unavailable|not sellable|sold out|out of stock", RegexOption.IGNORE_CASE).containsMatchIn(r.second)) "soldout" else "page", "Best Buy did not add it: $msg")
+                    }
+                    byRequest = true; addPressed = true
+                    want["sku"] = num
+                    want["tokens"] = Regex("[a-z0-9]{3,}").findAll(job.name.lowercase().replace(Regex("[\u2122\u00ae\u00a9]"), "")).map { it.value }.filter { it !in NOISE }.distinct().take(4).toList()
+                }
+            }
+            if (!byRequest) {
+                check(info)
+                if (info["ok"] != true) throw Stop("page", "product page: " + (info["error"].asStr() ?: "unreadable"))
+                val title = (info["title"].asStr() ?: "").trim()
+                if (title.isNotEmpty()) pageTitle = title
+                if (title.isEmpty() && !truthy(info["inStock"])) throw Stop("page", "the product page was not drawn yet")
+                val price = info["price"].asDouble()
+                step("product page read (${title.take(60)} - " + (price?.let { "\$${money(it)}" } ?: "its price is not shown; the cart and the checkout must show it at or under the cap, or nothing is ordered") + ")")
+                val pageSku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+                job.identity(title, pageSku).takeIf { it.isNotEmpty() }?.let { throw Stop("identity", it) }
+                if (pageSku != null) want["sku"] = pageSku
+                info["skuAlt"].asList().takeIf { it.isNotEmpty() }?.let { want["skuAlt"] = it }
+                // (the desktop's rule for a link that is trusted: the cart and the checkout are matched by the page's own number, and by
+                //  the first words of the page's own product name where a line shows no number)
+                want["tokens"] = Regex("[a-z0-9]{3,}").findAll(title.lowercase().replace(Regex("[™®©]"), "")).map { it.value }
+                    .filter { it !in NOISE }.distinct().take(4).toList()
+                if (truthy(info["soldOut"])) throw Stop("soldout", "the store shows " + (info["button"].asStr() ?: "sold out"))
+                if (price != null && price > cap + 0.001) throw Stop("overcap", "price \$${money(price)} is over the cap \$${money(cap)}")
+                // 1.1.15 (owner, 2026-12-04: "gamestop was adding items to the cart that exceeded the cap"): a page that shows no price
+                // is held to the price the store's own quick check gave - over the cap, nothing is added
+                if (price == null && job.knownPrice != null && job.knownPrice > cap + 0.001)
+                    throw Stop("overcap", "the store's price \$${money(job.knownPrice)} is over the cap \$${money(cap)} (the page shows none; nothing was added)")
+                if (!truthy(info["inStock"]) && !truthy(info["inCart"])) throw Stop("soldout", "no Add to cart button (" + (info["button"].asStr() ?: "none") + ")")
+            }
             // 2) the cart
             cartMine = true
             var viaBuyNow = false
-            if (truthy(info["buyNow"]) && s.key != "target") {            // (Target's Buy now is a pop-up, not a way to the checkout)
+            if (!byRequest && truthy(info["buyNow"]) && s.key != "target") {            // (Target's Buy now is a pop-up, not a way to the checkout)
                 step("pressing Buy now (straight to the checkout)")
                 val bn = press(mapOf("bb" to "buynow"), 8)
                 check(bn)
@@ -158,10 +192,10 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 else if (u == null || !s.onCart(u)) step("Buy now did not open the checkout - using Add to cart")
             }
             if (!viaBuyNow) {
-                val inCartNow = truthy(info["inCart"]) && !truthy(info["inStock"])
+                val inCartNow = !byRequest && truthy(info["inCart"]) && !truthy(info["inStock"])
                 if (inCartNow) wasThere = true
-                if (!s.onCart(url())) {
-                    if (!inCartNow) {
+                if (byRequest || !s.onCart(url())) {
+                    if (!inCartNow && !byRequest) {
                         addPressed = true
                         step("pressing Add to Cart")
                         // 1.1.14 (the owner's phone, 2026-12-03: GameStop's Add to Cart was waited for 90 s, twice): the long wait is for
@@ -227,6 +261,8 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                     throw Stop("page", "the product is not in the cart ($count item(s) there" + (if (there.isBlank()) "" else ": $there") +
                         "; looked for no. ${want["sku"] ?: "?"}, words ${(want["tokens"] as? List<*>)?.joinToString("/") ?: ""})")
                 }
+                // (added by request, without its page: the cart line's own NAME must be this product's too)
+                if (byRequest) job.identity((tgt["title"].asStr() ?: "").trim(), null).takeIf { it.isNotEmpty() }?.let { throw Stop("identity", "the cart shows \"${(tgt["title"].asStr() ?: "").take(60)}\" - $it") }
                 if (count != 1L) {
                     // d) your own items: nothing is ordered, nothing of yours is touched (this product's line is taken out again)
                     val other = lines(c).filter { it["mine"] != true }
@@ -299,6 +335,13 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             if (!truthy(k["qtyOne"])) throw Stop("cart", "the checkout does not show exactly one item")
             val b = base ?: throw Stop("page", "the item price is not readable on the checkout page")
             if (b > cap + 0.001) throw Stop("overcap", "checkout item price \$${money(b)} is over the cap \$${money(cap)}")
+            // 1.1.15 (the review of 2026-12-04, APP-05): an amount the page does not show is NOT zero. What is paid is the order's
+            // TOTAL: it must fit the item price plus the most shipping, tax and fees that are allowed - and when the page shows
+            // no total, tax and shipping must both be there to be checked one by one. Otherwise you are asked.
+            if (total != null && total > (b + SHIP_MAX) * (1 + TAX_SHARE) + FEES_MAX + 0.01)
+                throw Stop("needyou", "the order total \$${money(total)} is more than the item (\$${money(b)}) with the most shipping, tax and fees allowed")
+            if (total == null && (tax == null || ship == null))
+                throw Stop("needyou", "the checkout shows no order total and no " + (if (tax == null) "tax" else "shipping") + " amount - what would be paid cannot be checked")
             if (tax != null && tax > (b + (ship ?: 0.0)) * TAX_SHARE + 0.01) throw Stop("needyou", "tax \$${money(tax)} is more than ${(TAX_SHARE * 100).toInt()} % of item + shipping")
             if (extra != null && extra > FEES_MAX) throw Stop("needyou", "extra fees (\$${money(extra)})")
             if ((ship ?: 0.0) > SHIP_MAX) throw Stop("needyou", "shipping \$${money(ship ?: 0.0)} is over \$${SHIP_MAX.toInt()}")
@@ -363,10 +406,14 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
     }
 
     /** A LOOK at the product's page at this store (no button is pressed, nothing is added): what it shows. */
-    class Look(val state: String,            // "in" | "over" | "out" | "check" | "signin" | "wrong" | "unread"
-               val price: Double?, val text: String, val title: String = "")
+    class Look(val state: String,            // "in" | "over" | "out" | "check" | "signin" | "wrong" | "unread" | "gone" (1.1.15: the store says the page does not exist)
+               val price: Double?, val text: String, val title: String = "",
+               /** 1.1.15: the store's own number for the product as its page gives it (Best Buy's newer links carry none). */
+               val sku: String? = null)
 
-    fun look(url: String, cap: Double, identity: (title: String, sku: String?) -> String): Look {
+    /** [knownPrice] (1.1.15): the price the store's quick check gave - used when the page shows none (GameStop draws its price late:
+     *  a page "in stock" without a price started checkouts of products that were over the cap). */
+    fun look(url: String, cap: Double, identity: (title: String, sku: String?) -> String, knownPrice: Double? = null): Look {
         // 1.1.12 (the owner's phone, 2026-12-03: Best Buy "not read" on 14 of 19 looks and Target on 10 of 17 - "the page did not
         // answer in time" - while Walmart and GameStop were read; a phone with the screen off and the battery saver on needs 10-20 s
         // for a page, and each page that is given up costs its 1-2 MB for nothing): the page gets up to 20 s to exist and the part up
@@ -375,18 +422,25 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
         // (no "ship": choosing Shipping is a press - a look only reads)
         val info = ask(mapOf("bb" to "pdp", "want" to mapOf("sku" to Stores.sku(s, url), "tokens" to emptyList<String>(), "forbid" to emptyList<String>()), "wait" to 14_000, "settle" to 2_500), 20)
         info["check"].asStr()?.takeIf { it.isNotBlank() }?.let { return Look(kindOf(it), null, it) }
+        // 1.1.15 (the owner's phone, 2026-12-04/05: 111 looks at two Target links read "the page did not answer in time" - Target's own
+        // page for them says "Product not found"): the STORE's own word that the page does not exist is its own reading - not a
+        // failed look (the dead-link rule: only when the store itself says so)
+        if (truthy(info["gone"]) || ((info["ok"] != true || (info["title"].asStr() ?: "").isBlank() || !truthy(info["button"])) && goneTitle(try { page.facts() } catch (e: Exception) { "" }))) return Look("gone", null, "${s.name} says this product page does not exist (\"Product not found\")")
         if (info["ok"] != true) return Look("unread", null, "product page: " + (info["error"].asStr() ?: "unreadable"))
         val title = (info["title"].asStr() ?: "").trim()
         if (title.isEmpty()) return Look("unread", null, "the product page was not drawn yet")
         val sku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
-        identity(title, sku).takeIf { it.isNotEmpty() }?.let { return Look("wrong", null, it, title) }
-        val price = info["price"].asDouble()
+        identity(title, sku).takeIf { it.isNotEmpty() }?.let { return Look("wrong", null, it, title, sku) }
+        val price = info["price"].asDouble() ?: knownPrice
         val words = info["button"].asStr() ?: ""
-        if (truthy(info["storeOnly"]) && !truthy(info["ships"])) return Look("out", price, "in store only - it cannot be shipped (never bought for pickup)", title)
-        if (truthy(info["soldOut"]) || !truthy(info["inStock"])) return Look("out", price, if (words.isBlank()) "no Add to cart button" else "the store shows \"$words\"", title)
-        if (price != null && cap > 0 && price > cap + 0.001) return Look("over", price, "for sale at \$${money(price)} - over your cap (\$${money(cap)})", title)
-        return Look("in", price, "in stock" + (price?.let { " at \$${money(it)}" } ?: " (the price is not shown)"), title)
+        if (truthy(info["storeOnly"]) && !truthy(info["ships"])) return Look("out", price, "in store only - it cannot be shipped (never bought for pickup)", title, sku)
+        if (truthy(info["soldOut"]) || !truthy(info["inStock"])) return Look("out", price, if (words.isBlank()) "no Add to cart button" else "the store shows \"$words\"", title, sku)
+        if (price != null && cap > 0 && price > cap + 0.001) return Look("over", price, "for sale at \$${money(price)} - over your cap (\$${money(cap)})", title, sku)
+        return Look("in", price, "in stock" + (price?.let { " at \$${money(it)}" } ?: " (the price is not shown)"), title, sku)
     }
+
+    /** The page's own title is the store's "this product does not exist" (Target: "Product not found") - from the page facts line. */
+    private fun goneTitle(facts: String): Boolean = s.key == "target" && Regex("title \"Product not found\"", RegexOption.IGNORE_CASE).containsMatchIn(facts)
 
     companion object {
         const val TAX_SHARE = 0.12

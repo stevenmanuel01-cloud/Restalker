@@ -85,14 +85,29 @@
     return [...document.querySelectorAll('[itemprop="name"], h2.product-name, .product-name, [class*="product-name" i], [data-test="product-title"], [class*="product-title" i]')].find(e => shown(e) && norm(e.innerText).length > 5) || h || null;
   }
   // v69 (real gamestop.com): the product page says item 20035029, the cart says 446237 (the same item) - both are known
+  // v170 (real gamestop.com, read by a test phone 2026-12-06): the FIRST element with such data on the page is the "GameStop Pro"
+  // membership offer (sku 300002 / 10092899) - its numbers were taken as this product's. Only data that carries THIS product's own
+  // name (the page's heading), or the link's own number, counts.
   function pdpSkuAlt() {
     const out = [];
-    const b = document.querySelector('.js-add-to-cart[data-gtmdata], [data-gtmdata*="productInfo"]');
-    try { const g = JSON.parse(b.getAttribute('data-gtmdata')); if (g && g.productInfo) { if (g.productInfo.sku) out.push(String(g.productInfo.sku)); if (g.productInfo.productID) out.push(String(g.productInfo.productID)); } } catch {}
-    const pid = document.querySelector('.js-add-to-cart[data-pid]');
-    if (pid) out.push(String(pid.getAttribute('data-pid')));
-    return [...new Set(out)];
+    const h1 = heading(), name = low(norm(h1 && h1.innerText)).replace(/[^a-z0-9]+/g, ' ').trim();
+    const own = pdpSku();
+    for (const b of document.querySelectorAll('[data-gtmdata]')) {
+      try {
+        const g = JSON.parse(b.getAttribute('data-gtmdata')), pi = g && g.productInfo;
+        if (!pi) continue;
+        const n = low(String(pi.name || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+        const mine = (name && n && n === name) || (own && (String(pi.sku) === String(own) || String(pi.productID) === String(own)));
+        if (!mine) continue;
+        if (pi.sku) out.push(String(pi.sku));
+        if (pi.productID) out.push(String(pi.productID));
+        const pid = b.getAttribute('data-pid'); if (pid) out.push(String(pid));
+      } catch {}
+    }
+    return [...new Set(out)].filter(x => /^\d{4,12}$/.test(x));
   }
+  // v170: the store's OWN word that this product page does not exist (Target: the page's title is "Product not found")
+  function goneWords() { return STORE === 'Target' && /^product not found$/i.test(norm(document.title || '')); }
   function pdpSku() {
     // the store's own product number: Target TCIN (/A-12345678), Walmart item id (/ip/name/12345), GameStop (/12345.html)
     const u = location.pathname;
@@ -170,6 +185,7 @@
             inStock: !!b && BTN_IN.test(words) && !disabled(b), queue: !!b && BTN_WAIT.test(words), soldOut: !!b && BTN_OUT.test(words),
             inCart: !b && becameStepper(h1),       // v67: Walmart shows "- 1 +" instead of Add to cart when it is already in the cart
             vis: document.visibilityState,        // v68: is the page drawn (a page that is not drawn may not answer its buttons)
+            gone: goneWords(),                    // v170: the store says the page does not exist
             check: challenge(), ...shipInfo()};
   }
   // v59b: can it be SHIPPED? ("In store only" / "Shipping: Unavailable" items show an Add to Cart button too - for pickup)
@@ -598,7 +614,10 @@
         if (m.bb === 'ping') return respond({ok: true, url: location.href, ready: document.readyState, check: m.check ? challenge() : undefined});
         if (m.bb === 'pdp') {
           const pdpT0 = Date.now();
-          await until(() => { const h = heading(); return h && (pdpButton(h) || becameStepper(h)) || challenge(); }, m.wait || 20000);
+          await until(() => { const h = heading(); return h && (pdpButton(h) || becameStepper(h)) || challenge() || goneWords(); }, m.wait || 20000);
+          // v170 (real gamestop.com, 2026-12-06): the Add to cart button is there about a second before the price is drawn - a page
+          // answered in that second went on "without a price". The price is waited for (it ends the moment it is there; 3 s at most).
+          if (!challenge() && !goneWords()) { const h0 = heading(); if (h0 && pdpButton(h0) && pdpPrice(h0) == null) await until(() => pdpPrice(heading()) != null || !!challenge(), Math.min(3000, m.priceWait != null ? m.priceWait : 3000)); }
           let shipTile = null;
           if (m.ship && !challenge()) {            // (v75: Shipping chosen first - a Buy now may show up then)
             const h1 = heading(), b = pdpButton(h1);

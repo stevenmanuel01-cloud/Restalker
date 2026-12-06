@@ -57,6 +57,11 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
         }
         onChange?.invoke(); return out
     }
+    /** 1.1.15: the product as the FILE holds it now fits [pred] - read back from storage (a lock that only lives in memory is no lock). */
+    fun savedAs(id: String, pred: (Product) -> Boolean): Boolean = synchronized(lock) {
+        if (frozen) return@synchronized false
+        try { (list("products.json") ?: emptyList<Any?>()).mapNotNull { it.asMap()?.let(Product::fromMap) }.firstOrNull { it.id == id }?.let(pred) == true } catch (e: Exception) { false }
+    }
     fun add(p: Product): Boolean {
         synchronized(lock) { if (products.any { it.asin == p.asin }) return false; products = products + p; saveProducts() }
         onChange?.invoke(); return true

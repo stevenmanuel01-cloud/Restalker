@@ -54,7 +54,10 @@
       if (m.bb === 'eligible') {
         const r = await content({type: 'REVALIDATE_QUEUED', product: m.product});
         let kind = null; try { kind = (globalThis.__rkAmzEntry && globalThis.__rkAmzEntry()) || null; } catch {}
-        return respond({...(r || {}), kind, ready: document.readyState, title: (document.querySelector('#productTitle') || {}).innerText || document.title});   // (v155 ready: how far the page has been read - every answer says it)
+        // 1.1.15: the product number the PAGE itself carries (Amazon moves a listing to a new number now and then - the old link
+        // then opens the new one; the page's address does not always say so, its own number field does)
+        let pageAsin = null; try { const e = document.querySelector('#ASIN, input[name="ASIN"], input[name="asin"]'); const v = String((e && (e.value || e.getAttribute('value'))) || '').trim().toUpperCase(); if (/^[A-Z0-9]{10}$/.test(v)) pageAsin = v; } catch {}
+        return respond({...(r || {}), kind, pageAsin, ready: document.readyState, title: (document.querySelector('#productTitle') || {}).innerText || document.title});   // (v155 ready: how far the page has been read - every answer says it)
       }
       if (m.bb === 'begin') return respond(await content({type: 'BEGIN_PURCHASE', product: m.product, listingPrice: m.price, hitDetectedAt: m.hit}));
       // v164: Amazon's checkout was opened for ONE offer straight from the offers list (Amazon's own Buy Now address): the same checkout

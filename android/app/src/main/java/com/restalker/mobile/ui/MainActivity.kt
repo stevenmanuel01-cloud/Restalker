@@ -102,11 +102,12 @@ class MainActivity : ComponentActivity() {
         reportResult.value = "Sending..."
         val n = note.replace(Regex("\\s+"), " ").trim().take(1500)
         Reporter.send(this, if (n.isEmpty()) "sent by you" else "sent by you - your note: $n", n) { ok ->
-            reportResult.value = if (!ok) "Could not send it (no internet?). Try again."
-                // 1.0.4 (owner: "it should be a generic message to allow automatic reporting, and sending a manual report"): the same plain words for everyone;
-                // the owner's devices also show their report code (it is how their reports are found)
-                else if (Reporter.direct()) "Report sent.\nYour report code:\n${com.restalker.mobile.core.Report.code(RkApp.store())}"
-                else "Report sent to the Restalker team. Problems are looked at once a day - for help sooner, ask in the Restalker Discord (Settings, Community)."
+            // 1.1.15 (owner, 2026-12-05: a report must ARRIVE): "delivered" is said only with the relay's receipt in hand. Without it
+            // the report is NOT lost - it is kept on this phone and sent again by itself until the receipt comes.
+            reportResult.value = if (!ok) "Not delivered yet - the report is kept on this phone and is sent again by itself until it arrives (" +
+                    (Relay.lastErr.ifBlank { "the relay was not reached" }).take(80) + "). You do not need to send it again."
+                else if (Reporter.direct()) "Report delivered.\nReceipt: ${Reporter.lastReceipt}"
+                else "Report delivered to the Restalker team (receipt ${Reporter.lastReceipt}). Problems are looked at once a day - for help sooner, ask in the Restalker Discord (Settings, Community)."
         }
     }
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
@@ -136,6 +137,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         RkApp.listeners.add(bump)
         sharedText(intent)
+        goPlace(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         if (RkApp.store().settings().watching && WatchService.instance == null) try { WatchService.start(this) } catch (e: Exception) { }
@@ -159,7 +161,10 @@ class MainActivity : ComponentActivity() {
         try { WatchService.cmd(this, "baseline") } catch (e: Exception) { }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); sharedText(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); sharedText(intent); goPlace(intent) }
+    /** 1.1.15: a message was tapped - the app opens AT its place (Notifier.go). */
+    private var goTo = mutableStateOf<String?>(null)
+    private fun goPlace(i: Intent?) { try { i?.getStringExtra(Notifier.EXTRA_GO)?.let { goTo.value = it; i.removeExtra(Notifier.EXTRA_GO) } } catch (e: Exception) { } }
     override fun onResume() {
         super.onResume(); shown = true; bump(); ticker.post(tick)
         // (back from "allow installs": go on at once - 2.4: only then, NOT after Android's install question closes, which also brings
@@ -168,6 +173,8 @@ class MainActivity : ComponentActivity() {
         if (DeskLink.get().linked()) DeskLink.cycleAsync { bump() }          // (opening the app: the desktop's latest at once)
         Relay.heartbeat()                                                     // 2.15: the live "active now" count
         com.restalker.mobile.HealthRunner.tick(this)                          // 1.7: the self-check (a report by itself when something is wrong)
+        try { Reporter.retry(this) } catch (e: Exception) { }                 // 1.1.15: a report without its receipt is sent again when the app opens
+        try { Trackers.check(this) } catch (e: Exception) { }                 // 1.1.15: the tracker listening is connected - or asked for again
         try { CrowdNet.tick(force = true) } catch (e: Exception) { }          // 2.8: the contributor count and the central list's pictures, also when not watching
     }
     override fun onPause() { shown = false; ticker.removeCallbacks(tick); super.onPause() }
@@ -229,6 +236,20 @@ class MainActivity : ComponentActivity() {
         // 1.1.9 (the owner's report, 2026-11-28: one tap on "Stop watching" on a Wednesday - and nothing was watched or bought on this
         // phone for 57 hours, with nothing to say so): stopping is asked once more; while it is off a notice says so (Notifier.watchingOff)
         if (shared.value != null && !adding) adding = true
+        // 1.1.15: the place a tapped message names
+        val place = goTo.value
+        LaunchedEffect(place) {
+            if (place != null) {
+                try {
+                    when {
+                        place.startsWith("product:") -> { val id = place.removePrefix("product:"); if (products.any { it.id == id }) openId = id else { openId = null; pager.scrollToPage(0) } }
+                        place.startsWith("tab:") -> { openId = null; pager.scrollToPage((place.removePrefix("tab:").toIntOrNull() ?: 0).coerceIn(0, 3)) }
+                        place.startsWith("settings:") -> { openId = null; openSecs.clear(); openSecs.add(place.removePrefix("settings:")); pager.scrollToPage(3) }
+                    }
+                } catch (e: Exception) { }
+                goTo.value = null
+            }
+        }
         val open = openId?.let { id -> products.firstOrNull { it.id == id } }
         BackHandler(enabled = open != null) { openId = null }
 
@@ -279,7 +300,10 @@ class MainActivity : ComponentActivity() {
         }
         reportResult.value?.let { msg ->
             AlertDialog(onDismissRequest = { reportResult.value = null }, title = { Text("Report problem") },
-                text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(msg, modifier = Modifier.testTag("report-msg")) } },
+                text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    // (1.1.15, owner: "there should be an animated circle when the user is waiting to send the manual report")
+                    if (msg == "Sending...") { CircularProgressIndicator(modifier = Modifier.size(22.dp).testTag("report-wait"), strokeWidth = 2.5.dp); Spacer(Modifier.width(12.dp)) }
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(msg, modifier = Modifier.testTag("report-msg")) } } },
                 confirmButton = {
                     Row {
                         if (msg.contains("rkr-")) TextButton(onClick = {
