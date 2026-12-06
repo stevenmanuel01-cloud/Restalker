@@ -1,0 +1,31 @@
+name: PC on Windows (Stop, then Start again)
+# v170: the PC program's "Start again" is proven on a REAL Windows machine - a new user's copy is unpacked, started with start_app.bat,
+# stopped and started again four times (all three starters together, then each one alone). Started by hand; nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      zip:
+        description: "the update zip to test (in releases/)"
+        required: true
+        default: "restalker_v170_update.zip"
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: What a new user installs (setup_first_time.bat does the same)
+        shell: cmd
+        run: |
+          where py || (echo @python %%* > "%SystemRoot%\py.cmd")
+          py -V
+          py -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
+          py -m playwright install chromium
+      - name: Stop and Start again, four times
+        shell: cmd
+        run: py tools\pc_win_test.py "%RUNNER_TEMP%\rk" "releases\${{ github.event.inputs.zip }}"
