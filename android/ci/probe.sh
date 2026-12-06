@@ -1,5 +1,5 @@
 #!/bin/bash
-# 1.1.15: the look at the REAL stores from the virtual phone (ProbeTests, asked for by name). Nothing is signed in to, added or ordered.
+# 1.1.15: the look at the REAL stores from the virtual phone (ProbeTests, asked for by name). Nothing is signed in to or ordered; round 2 puts one item into a guest cart and takes it out again.
 P=com.restalker.mobile
 adb install -r -g apk/outputs/apk/debug/app-debug.apk
 adb install -r -g apk/outputs/apk/androidTest/debug/app-debug-androidTest.apk

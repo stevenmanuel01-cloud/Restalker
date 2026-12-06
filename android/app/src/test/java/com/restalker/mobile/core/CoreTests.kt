@@ -2757,7 +2757,7 @@ object CoreTests {
                 if (!ok) bad += "$name [places=${sh.places} status='$status' cart=${sh.cart.size} needYou=${w.said.needYou.take(1)}]"
             }
             stops("the cart shows a higher price than the page", "the cart price \$120.00 is over the cap") { it.cartPrice = 120.0 }
-            stops("another item is in the cart already", "the cart has 2 different items") { it.cart.add(mutableMapOf("title" to "Something else of yours", "sku" to "777", "qty" to 1, "price" to 5.0)) }
+            stops("another item of yours is in the cart already", "your Target cart holds 1 other item(s) (\"Something else of yours\" no. 777)", needYou = true) { it.cart.add(mutableMapOf("title" to "Something else of yours", "sku" to "777", "qty" to 1, "price" to 5.0)) }
             stops("the checkout stays on store pickup", "store pickup (never allowed)") { it.pickup = true; it.pickupStuck = true }
             stops("tax of more than 12 %", "is more than 12 % of item + shipping", needYou = true) { it.taxRate = 0.2 }
             stops("extra fees over \$6", "extra fees", needYou = true) { it.fees = 9.0 }
@@ -3341,10 +3341,11 @@ object CoreTests {
                 StoreLight.read("walmart", bb).isEmpty()
             val bbS = Stores.byKey("bestbuy")!!; val gsS = Stores.byKey("gamestop")!!
             val urls = StoreLight.url(bbS, listOf("6612345", "6612346", "6612345")) == "https://www.bestbuy.com/api/3.0/priceBlocks?skus=6612345,6612346" &&
-                StoreLight.url(gsS, listOf("20012345"))?.let { it.startsWith("https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=%5B%2220012345%22%5D") && it.endsWith("&useTileImage=false") } == true &&
+                // (1.1.15: GameStop's request is the PC's own, letter for letter - the numbers joined by an encoded comma)
+                StoreLight.url(gsS, listOf("20012345", "446252")) == "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=20012345%2C446252&useTileImage=false" &&
                 StoreLight.url(bbS, listOf("x'y", "<s>")) == null && StoreLight.url(Stores.byKey("walmart")!!, listOf("123456")) == null &&
                 StoreLight.id(bbS, "https://www.bestbuy.com/site/x/6612345.p?skuId=6612345") == "6612345" && StoreLight.id(gsS, "https://www.gamestop.com/toys-games/trading-cards/products/x/20012345.html") == "20012345" &&
-                StoreLight.supports("bestbuy") && StoreLight.supports("gamestop") && !StoreLight.supports("target") && !StoreLight.supports("walmart")
+                StoreLight.supports("bestbuy") && StoreLight.supports("gamestop") && StoreLight.supports("target") && !StoreLight.supports("walmart")
             println("    279: $bbOk $gsOk $verdicts $junk $urls | $r | $g")
             bbOk && gsOk && verdicts && junk && urls
         }

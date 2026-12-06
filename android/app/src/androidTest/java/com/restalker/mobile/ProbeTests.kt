@@ -134,6 +134,87 @@ class ProbeTests {
             say("AMAZON offers list (quick check): " + (r?.let { MiniJson.write(it).take(1500) } ?: "no answer"))
             page(drawn, "Amazon offers list opened as a page", ListLook.listUrl("B0GXC89N66"), "desktop", ask = false)
         }
+        // ---- 3) round 2 (asked for by name): the cart at a real store, Target's and Best Buy's small requests, one Amazon page
+        fun named(k: String) = only.split(",").contains(k)
+        fun js(w: AmazonWeb, label: String, code: String, ms: Long = 8_000) = say("JS $label: " + (try { w.eval(code, ms) } catch (e: Throwable) { "ERR $e" } ?: "(none)").take(5000))
+        fun cartRound(label: String, face: String, url: String, cartUrl: String, sku: String?, alts: List<String>) {
+            try {
+                drawn.face(face); drawn.images(true)
+                val ok = drawn.open(url, 35_000)
+                val want = mapOf("sku" to sku, "skuAlt" to alts, "tokens" to emptyList<String>(), "forbid" to emptyList<String>(), "name" to "")
+                val p1 = try { drawn.ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25_000) } catch (e: Exception) { null }
+                say("CART $label: page open=$ok, product page: " + (p1?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+                val a = try { drawn.askOnce(mapOf("bb" to "add", "maxQueueMs" to 0), 25_000) } catch (e: Exception) { null }
+                say("CART $label: Add to cart pressed once -> " + (a?.let { MiniJson.write(it).take(500) } ?: "(no answer - the page moved on)"))
+                Thread.sleep(1_500)
+                val okc = drawn.open(cartUrl, 30_000)
+                var c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 20_000) } catch (e: Exception) { null }
+                say("CART $label: cart open=$okc -> " + (c?.let { MiniJson.write(it).take(1500) } ?: "(no answer)") + "\n  FACTS: " + (drawn.eval(FACTS, 6_000) ?: "(none)").take(900))
+                val items = (c?.get("items") as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+                for (it in items.take(3)) {
+                    val lsku = it["sku"]?.toString()?.takeIf { x -> x.isNotBlank() && x != "null" }
+                    val words = Regex("[a-z0-9]{3,}").findAll((it["title"]?.toString() ?: "").lowercase()).map { m -> m.value }.distinct().take(8).toList()
+                    val w1 = mapOf("sku" to lsku, "skuAlt" to emptyList<String>(), "tokens" to (if (lsku != null) emptyList() else words), "forbid" to emptyList<String>())
+                    val r = try { drawn.askOnce(mapOf("bb" to "remove", "want" to w1), 15_000) } catch (e: Exception) { null }
+                    say("CART $label: taking out line \"${it["title"].toString().take(50)}\" no. $lsku (known as this product: ${it["mine"]}) -> " + (r?.let { x -> MiniJson.write(x).take(300) } ?: "(no answer)"))
+                    Thread.sleep(1_500)
+                }
+                c = try { drawn.ask(mapOf("bb" to "cart", "want" to want), 15_000) } catch (e: Exception) { null }
+                say("CART $label: afterwards -> " + (c?.let { MiniJson.write(it).take(600) } ?: "(no answer)"))
+            } catch (e: Throwable) { say("CART $label FAILED: $e") }
+        }
+        if (named("r2gs")) {
+            drawn.face("desktop")
+            val tile = "https://www.gamestop.com/on/demandware.store/Sites-gamestop-us-Site/default/Tile-GetProductsJSON?data=20033176%2C446252&useTileImage=false"
+            val t = try { drawn.fetchText("https://www.gamestop.com/robots.txt", tile, 20_000) } catch (e: Throwable) { null }
+            val alts = com.restalker.mobile.core.StoreLight.alts("gamestop", t?.second)
+            say("GAMESTOP numbers from the quick check: $alts ; readings: " + com.restalker.mobile.core.StoreLight.read("gamestop", t?.second).map { (k, v) -> "$k=${v.state}@${v.price}" })
+            page(drawn, "GameStop product (short number), its buttons", gsShort, "desktop")
+            js(drawn, "GameStop add-to-cart elements", "JSON.stringify([].slice.call(document.querySelectorAll('.js-add-to-cart,[data-gtmdata]')).slice(0,16).map(function(e){return {tag:e.tagName,id:e.id,cls:String(e.className).slice(0,70),pid:e.getAttribute('data-pid'),gtm:(e.getAttribute('data-gtmdata')||'').replace(/&quot;/g,'\"').slice(0,230),shown:e.getClientRects().length}}))")
+            js(drawn, "GameStop header cart", "String((document.querySelector('.minicart,[class*=\"minicart\"]')||{}).outerHTML||'').replace(/\\s+/g,' ').slice(0,700)")
+            cartRound("GameStop (the link's number 20033176, the cart's is another)", "desktop", gsLong, "https://www.gamestop.com/cart/", "20033176", (alts["20033176"] ?: emptySet()).toList())
+        }
+        if (named("r2wm")) cartRound("Walmart", "tablet", "https://www.walmart.com/ip/MTG-THE-HOBBIT-GIFT-BUNDLE/20455667791", "https://www.walmart.com/cart", "20455667791", emptyList())
+        if (named("r2tg")) {
+            page(drawn, "Target product (live link), 20 s", "https://www.target.com/p/magic-the-gathering-star-trek-beam-me-up-bundle/-/A-1012944771", "tablet", settle = 14_000)
+            js(drawn, "Target page words around the product", "(function(){var t=(document.body.innerText||'').replace(/\\s+/g,' ');var i=t.indexOf('Beam Me Up');return t.slice(Math.max(0,i-100),i+2600)})()")
+            js(drawn, "Target buttons", "JSON.stringify([].slice.call(document.querySelectorAll('button,[role=button]')).map(function(e){return (e.getAttribute('aria-label')||e.innerText||'').replace(/\\s+/g,' ').trim().slice(0,40)}).filter(Boolean).slice(0,60))")
+            val ck = try { android.webkit.CookieManager.getInstance().getCookie("https://www.target.com") } catch (e: Throwable) { null } ?: ""
+            say("TARGET cookies: " + ck.split(";").map { it.trim().substringBefore("=") }.joinToString(",").take(600))
+            fun cv(n: String) = ck.split(";").map { it.trim() }.firstOrNull { it.startsWith("$n=") }?.substringAfter("=") ?: ""
+            say("TARGET place: GuestLocation=${cv("GuestLocation")} fiatsCookie=${cv("fiatsCookie").take(80)} visitorId=${cv("visitorId")}")
+            val gl = java.net.URLDecoder.decode(cv("GuestLocation"), "UTF-8").split("|")
+            val storeId = Regex("DSI_(\\d+)").find(java.net.URLDecoder.decode(cv("fiatsCookie"), "UTF-8"))?.groupValues?.get(1)
+            val base = "https://redsky.target.com/redsky_aggregations/v1/web/product_summary_with_fulfillment_v1?key=9f36aeafbe60771e321a7cc95a78140772ab3e96&tcins=1012944771%2C1012055683%2C1008962948%2C1001978056"
+            fun u(st: String, zip: String, state: String, lat: String, lon: String, vid: String) = "$base&store_id=$st&zip=$zip&state=$state&latitude=$lat&longitude=$lon&scheduled_delivery_store_id=$st&required_store_id=$st&has_required_store_id=true&channel=WEB&visitor_id=$vid"
+            if (gl.size >= 4 && storeId != null) fetch(drawn, "Target quick check with this browser's own place (store $storeId, zip ${gl[0]})", "https://www.target.com/robots.txt", u(storeId, gl[0], gl[3], gl[1], gl[2], cv("visitorId").ifBlank { "0123456789ABCDEF0123456789ABCDEF" }))
+            else say("TARGET: this browser has no place of its own yet (GuestLocation / fiatsCookie)")
+            fetch(drawn, "Target quick check with a fixed real store (1375 Minneapolis)", "https://www.target.com/robots.txt", u("1375", "55403", "MN", "44.9690", "-93.2730", "0123456789ABCDEF0123456789ABCDEF"))
+            page(drawn, "Target product (second live link)", "https://www.target.com/p/-/A-1012055683", "tablet", settle = 8_000)
+        }
+        if (named("r2bb")) {
+            page(drawn, "Best Buy home page", "https://www.bestbuy.com/", "tablet", ask = false, settle = 6_000)
+            page(drawn, "Best Buy product after the home page", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", "tablet")
+            page(drawn, "Best Buy cart", "https://www.bestbuy.com/cart", "tablet", ask = false, settle = 4_000)
+            val h = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", 25_000) } catch (e: Throwable) { null }
+            say("BESTBUY product page asked for as a small request: " + (if (h == null) "no answer" else "HTTP ${h.first}, ${h.second.length} letters, its number: ${com.restalker.mobile.core.StoreLight.bestbuySku(h.second)}, begins: " + h.second.replace(Regex("\\s+"), " ").take(300)))
+            drawn.goto("https://www.bestbuy.com/robots.txt", 20_000)
+            js(drawn, "Best Buy add-to-cart request (a sold-out product: only its answer is wanted)", "(function(){window.__bb='';fetch('https://www.bestbuy.com/cart/api/v1/addToCart',{method:'POST',credentials:'include',headers:{'content-type':'application/json; charset=UTF-8','accept':'application/json'},body:JSON.stringify({items:[{skuId:'6620416'}]})}).then(function(r){return r.text().then(function(t){window.__bb=r.status+' '+t.slice(0,700)})}).catch(function(e){window.__bb='ERR '+e});return 'sent'})()")
+            Thread.sleep(6_000)
+            js(drawn, "Best Buy add-to-cart answer", "String(window.__bb)")
+        }
+        if (named("r2kami")) {
+            val az = AmazonWeb(ctx); az.create()
+            for ((asin, nm) in listOf("B09M8WPGK1" to "Kamigawa Neon Dynasty Collector Booster Box", "B0GXC89N66" to "The Hobbit Collector Booster Box")) {
+                val okA = az.goto("https://www.amazon.com/dp/$asin", 35_000)
+                Thread.sleep(2_500)
+                js(az, "Amazon $asin page (open=$okA)", "JSON.stringify({href:location.href.slice(0,120),inputs:[].slice.call(document.querySelectorAll('#ASIN,input[name=\"ASIN\"],input[name=\"asin\"]')).slice(0,6).map(function(e){return e.id+'|'+e.name+'|'+e.value}),canon:((document.querySelector('link[rel=canonical]')||{}).href||'').slice(0,120),title:((document.getElementById('productTitle')||{}).innerText||'').trim().slice(0,90),parent:((document.documentElement.innerHTML.match(/\"parentAsin\"\\s*:\\s*\"([A-Z0-9]{10})\"/)||[])[1]||''),twister:!!document.getElementById('twister')})")
+                val pr = com.restalker.mobile.core.Product(id = "probe$asin", asin = asin, cap = 350.0, kind = "other", watch = true, buy = false, name = nm)
+                val r = try { az.ask(mapOf("bb" to "eligible", "product" to pr.forPage()), 12_000) } catch (e: Throwable) { null }
+                say("AMAZON $asin the page part says: " + (r?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+            }
+            try { az.destroy() } catch (e: Throwable) { }
+        }
         say("PROBE DONE")
         try { plain.destroy(); drawn.destroy() } catch (e: Throwable) { }
         main { PageHost.stop() }

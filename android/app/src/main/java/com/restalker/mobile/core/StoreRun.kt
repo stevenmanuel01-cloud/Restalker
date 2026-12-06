@@ -16,12 +16,21 @@ package com.restalker.mobile.core
 class StoreRun(private val page: Page, private val clock: Clock, private val s: Stores.S, private val step: (String) -> Unit = {}) {
     class Job(val url: String, val cap: Double, val name: String,
               /** Why the page's product name is not this product ("" = it is) - the engine's check (Stores / the product's kind and set). */
-              val identity: (title: String, sku: String?) -> String)
+              val identity: (title: String, sku: String?) -> String,
+              /** 1.1.15: other numbers this store knows the product by (GameStop: its cart shows another number than its link). */
+              val skuAlt: List<String> = emptyList(),
+              /** 1.1.15: the price the store's quick check gave (a page that shows none is then still checked BEFORE adding). */
+              val knownPrice: Double? = null,
+              /** 1.1.15: cart lines ("sku" / "title") an earlier checkout of THIS app added and could not take out again. */
+              val left: List<Map<String, String>> = emptyList())
 
     /** kind: bought | unclear | failed (the store said the order was not placed) | check | signin | needyou | soldout | overcap |
      *  identity | cart | page | other | cancelled. submitted = Place order was pressed (or may have been). */
     class Result(val kind: String, val reason: String, val order: String? = null, val paid: Double? = null, val submitted: Boolean = false,
-                 val fees: Map<String, Any?>? = null) {
+                 val fees: Map<String, Any?>? = null,
+                 /** 1.1.15: lines this checkout added and could NOT take out again (the next checkout at this store does), and the
+                  *  earlier leftovers it did take out; [cartRead] = the cart was read at all (the leftover list may be trusted). */
+                 val left: List<Map<String, String>> = emptyList(), val cleared: List<String> = emptyList(), val cartRead: Boolean = false) {
         val bought: Boolean get() = kind == "bought"
     }
 
@@ -40,6 +49,33 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
     private fun kindOf(check: String) = if (check.contains("sign in", true)) "signin" else "check"
     private fun check(m: Map<String, Any?>) { m["check"].asStr()?.takeIf { it.isNotBlank() }?.let { throw Stop(kindOf(it), it) } }
     private fun money(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
+
+    // ---- 1.1.15: the cart's lines
+    private fun lineKey(l: Map<String, Any?>): String = (l["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let { "#$it" }
+        ?: ("t:" + (l["title"].asStr() ?: "").lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()))
+    private fun lineName(l: Map<String, Any?>): String = "\"" + (l["title"].asStr() ?: "?").take(50) + "\"" +
+        (l["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let { " no. $it" } ?: "")
+    /** What the page part needs to find exactly THIS line again (its own number; without one, the words of its own name). */
+    private fun wantOf(l: Map<String, Any?>): Map<String, Any?> {
+        val sku = l["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+        val words = Regex("[a-z0-9]{3,}").findAll((l["title"].asStr() ?: "").lowercase()).map { it.value }.distinct().take(8).toList()
+        return mapOf("sku" to sku, "skuAlt" to emptyList<String>(), "tokens" to (if (sku != null) emptyList() else words), "forbid" to emptyList<String>())
+    }
+    private fun leftOf(l: Map<String, Any?>): Map<String, String> = mapOf("sku" to (l["sku"]?.toString()?.takeIf { it != "null" } ?: ""), "title" to (l["title"].asStr() ?: "").take(120))
+    private fun isLeft(l: Map<String, Any?>, left: List<Map<String, String>>): Boolean {
+        val sku = l["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }; val t = (l["title"].asStr() ?: "").take(120)
+        fun words(x: String) = Regex("[a-z0-9]{3,}").findAll(x.lowercase().replace(Regex("[\u2122\u00ae\u00a9]"), "")).map { it.value }.filter { it !in NOISE }.distinct().take(5).toList()
+        return left.any { x ->
+            val nums = (x["sku"] ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            when {
+                sku != null && sku in nums -> true
+                // (written down without having seen the cart: the line that carries the product's own name)
+                x["maybe"] == "1" -> words(x["title"] ?: "").let { w -> w.size >= 3 && w.all { it in t.lowercase() } }
+                else -> nums.isEmpty() && sku == null && t.isNotBlank() && x["title"] == t
+            }
+        }
+    }
+    private fun lines(c: Map<String, Any?>): List<Map<String, Any?>> = c["items"].asList().mapNotNull { it.asMap() }
 
     /** Waits until the page's address fits; with startMs, gives up early when the page does not move at all. */
     private fun waitUrl(pred: (String) -> Boolean, ms: Long, startMs: Long = 0): String? {
@@ -60,9 +96,27 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
     fun run(job: Job, stillWanted: () -> Boolean, beforePlace: (Double) -> String?): Result {
         val want = LinkedHashMap<String, Any?>()
         want["sku"] = Stores.sku(s, job.url); want["tokens"] = emptyList<String>(); want["forbid"] = emptyList<String>(); want["name"] = job.name
+        if (job.skuAlt.isNotEmpty()) want["skuAlt"] = job.skuAlt.distinct()
         val cap = job.cap
         var cartMine = false; var submitted = false
         var base: Double? = null; var fees: Map<String, Any?>? = null
+        // 1.1.15 - cart safety (owner, 2026-12-04: "the gamestop checkout had 3 hobbit bundles and 5 star trek bundles in it"; each try
+        // had added one more, and none was taken out again because GameStop's cart shows another number than its link):
+        //  a) Add to cart is pressed ONCE, and only when the page does not show the product in the cart already;
+        //  b) a line an earlier checkout of this app added and could not take out again (job.left) is taken out first;
+        //  c) the product's line is known by every number the store uses for it - and a cart with ONE line that carries this
+        //     product's own name IS this product (its number is learnt);
+        //  d) another item of YOURS in the cart: nothing is ordered (the checkout would order it too) and nothing of yours is ever
+        //     touched - you are told;
+        //  e) afterwards only what THIS checkout added is taken out again. What cannot be taken out now (a sign-in, a check, a cart
+        //     that does not answer) is written down, and the next checkout at this store takes it out before it goes on.
+        var wasThere = false                                 // the product was in the cart before this checkout (not ours to take out)
+        var addPressed = false
+        var soleOther: String? = null                        // the one line that stood in the cart after our Add to cart and is another product
+        var pageTitle = job.name
+        var cartRead = false
+        val cleared = ArrayList<String>()
+        val leftNow = ArrayList<Map<String, String>>()
         try {
             if (!stillWanted()) throw Stop("cancelled", "not set to buy any more")
             // 1) the product page
@@ -72,6 +126,7 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             check(info)
             if (info["ok"] != true) throw Stop("page", "product page: " + (info["error"].asStr() ?: "unreadable"))
             val title = (info["title"].asStr() ?: "").trim()
+            if (title.isNotEmpty()) pageTitle = title
             if (title.isEmpty() && !truthy(info["inStock"])) throw Stop("page", "the product page was not drawn yet")
             val price = info["price"].asDouble()
             step("product page read (${title.take(60)} - " + (price?.let { "\$${money(it)}" } ?: "its price is not shown; the cart and the checkout must show it at or under the cap, or nothing is ordered") + ")")
@@ -85,6 +140,10 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 .filter { it !in NOISE }.distinct().take(4).toList()
             if (truthy(info["soldOut"])) throw Stop("soldout", "the store shows " + (info["button"].asStr() ?: "sold out"))
             if (price != null && price > cap + 0.001) throw Stop("overcap", "price \$${money(price)} is over the cap \$${money(cap)}")
+            // 1.1.15 (owner, 2026-12-04: "gamestop was adding items to the cart that exceeded the cap"): a page that shows no price
+            // is held to the price the store's own quick check gave - over the cap, nothing is added
+            if (price == null && job.knownPrice != null && job.knownPrice > cap + 0.001)
+                throw Stop("overcap", "the store's price \$${money(job.knownPrice)} is over the cap \$${money(cap)} (the page shows none; nothing was added)")
             if (!truthy(info["inStock"]) && !truthy(info["inCart"])) throw Stop("soldout", "no Add to cart button (" + (info["button"].asStr() ?: "none") + ")")
             // 2) the cart
             cartMine = true
@@ -99,8 +158,11 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 else if (u == null || !s.onCart(u)) step("Buy now did not open the checkout - using Add to cart")
             }
             if (!viaBuyNow) {
+                val inCartNow = truthy(info["inCart"]) && !truthy(info["inStock"])
+                if (inCartNow) wasThere = true
                 if (!s.onCart(url())) {
-                    if (!(truthy(info["inCart"]) && !truthy(info["inStock"]))) {
+                    if (!inCartNow) {
+                        addPressed = true
                         step("pressing Add to Cart")
                         // 1.1.14 (the owner's phone, 2026-12-03: GameStop's Add to Cart was waited for 90 s, twice): the long wait is for
                         // a store that puts buyers in a QUEUE (Target, Walmart); elsewhere the cart is looked at after 20 s at most
@@ -117,7 +179,33 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 }
                 var c = ask(mapOf("bb" to "cart", "want" to want), 15)
                 check(c)
+                if (c["ok"] == true) cartRead = true
                 var tgt = c["target"].asMap()
+                // b) what an earlier checkout of this app left in the cart goes first (never the product's own line)
+                val old = lines(c).filter { it["mine"] != true && isLeft(it, job.left) }.take(6)
+                for (l in old) {
+                    val r = press(mapOf("bb" to "remove", "want" to wantOf(l)), 12)
+                    if (r["ok"] == true) cleared.add(lineKey(l))
+                    clock.sleep(800)
+                }
+                if (old.isNotEmpty()) {
+                    step("took ${cleared.size} of ${old.size} line(s) out of the cart that an earlier checkout had left there")
+                    c = ask(mapOf("bb" to "cart", "want" to want), 10); check(c); tgt = c["target"].asMap()
+                    leftNow.addAll(lines(c).filter { it["mine"] != true && isLeft(it, job.left) }.map { leftOf(it) })      // (still there: kept for the next time)
+                }
+                // c) ONE line in the cart that the page part does not know as this product (the cart shows another number than the
+                // link): its own name decides. This product: it is used, and its number is learnt. Another product: after our own
+                // Add to cart it is what was added - it is taken out again (below) and nothing is ordered.
+                if (tgt == null && c["ok"] == true && lines(c).size == 1 && lines(c)[0]["mine"] != true) {
+                    val f = lines(c)[0]; val fSku = f["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+                    val fTitle = (f["title"].asStr() ?: "").trim()
+                    val why = if (fTitle.isBlank()) "its name is not shown" else job.identity(fTitle, null)
+                    if (why.isNotEmpty()) { if (addPressed) soleOther = lineKey(f); throw Stop("identity", "the cart shows ${lineName(f)} - not this product ($why)") }
+                    if (fSku != null) want["skuAlt"] = ((want["skuAlt"] as? List<*>)?.map { it.toString() } ?: emptyList()) + fSku
+                    else { want["sku"] = null; want["tokens"] = wantOf(f)["tokens"] }
+                    step("the cart shows it as ${lineName(f)}")
+                    c = ask(mapOf("bb" to "cart", "want" to want), 10); check(c); tgt = c["target"].asMap()
+                }
                 val mine = c["items"].asList().mapNotNull { it.asMap() }.count { it["mine"] == true }
                 if (tgt == null && mine > 1) {
                     // the product is in the cart once per seller (Walmart): the lines over the cap go, the cheapest within it stays - the
@@ -139,8 +227,15 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                     throw Stop("page", "the product is not in the cart ($count item(s) there" + (if (there.isBlank()) "" else ": $there") +
                         "; looked for no. ${want["sku"] ?: "?"}, words ${(want["tokens"] as? List<*>)?.joinToString("/") ?: ""})")
                 }
-                if (count != 1L) throw Stop("cart", "the cart has $count different items - only this product may be in it")
+                if (count != 1L) {
+                    // d) your own items: nothing is ordered, nothing of yours is touched (this product's line is taken out again)
+                    val other = lines(c).filter { it["mine"] != true }
+                    throw Stop("needyou", "your ${s.name} cart holds ${other.size} other item(s) (" + other.take(2).joinToString("; ") { lineName(it) } +
+                        ") - a checkout would order them too, so nothing was ordered. Take them out of the cart at ${s.name} (or buy them)")
+                }
                 var t: Map<String, Any?> = tgt
+                // (more than one of it right after ONE press: it was in the cart before - unless an earlier checkout of this app left it)
+                if (truthy(t["qty"]) && (t["qty"].asLong() ?: 1L) > 1L && !isLeft(t, job.left)) wasThere = true
                 for (i in 0 until 3) {
                     if (!truthy(t["qty"]) || t["qty"].asLong() == 1L) break
                     press(mapOf("bb" to "qty1", "want" to want), 12)
@@ -232,21 +327,38 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             }
             val cf = conf
             if (cf != null && truthy(cf["failed"])) { submitted = false; throw Stop("failed", "ORDER NOT PLACED - " + cf["failed"].toString().take(160)) }
-            if (cf != null && cf["placed"] == true) return Result("bought", "", cf["order"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }, b, true, fees)
-            return Result("unclear", cf?.get("unclear").asStr() ?: "${s.name} did not confirm the order within ${CONFIRM_WAIT_MS / 1000} s after Place order", null, b, true, fees)
+            if (cf != null && cf["placed"] == true) return Result("bought", "", cf["order"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }, b, true, fees, emptyList(), cleared, cartRead)
+            return Result("unclear", cf?.get("unclear").asStr() ?: "${s.name} did not confirm the order within ${CONFIRM_WAIT_MS / 1000} s after Place order", null, b, true, fees, emptyList(), cleared, cartRead)
         } catch (st: Stop) {
             // nothing was ordered: this item leaves the cart again (a line left there would stop every later checkout at this store:
             // "only this product may be in the cart"). Not at a sign-in or a check - the page is not the cart's then.
-            if (cartMine && !submitted && st.kind !in KEEP_CART) try {
-                if (!s.onCart(url())) page.open(s.cart, 25_000)
-                for (i in 0 until 3) {
-                    val c = ask(mapOf("bb" to "cart", "want" to want), 8)
-                    if (c["ok"] != true || c["items"].asList().mapNotNull { it.asMap() }.none { it["mine"] == true }) break
-                    press(mapOf("bb" to "remove", "want" to want), 12)
-                    clock.sleep(1_000)
+            // e) ONLY what this checkout added: the product's own line (unless it was in the cart before), and the one line that
+            // stood alone in the cart right after our own Add to cart. Nothing else is ever taken out.
+            if (cartMine && !submitted && st.kind != "unclear" && st.kind != "cancelled" && (addPressed || !wasThere)) try {
+                var mayTouch = st.kind !in KEEP_CART
+                val sole = soleOther
+                fun ours(c: Map<String, Any?>): List<Map<String, Any?>> = lines(c).filter { l -> (l["mine"] == true && !wasThere) || (sole != null && lineKey(l) == sole && lines(c).size == 1) }
+                var last: List<Map<String, Any?>>? = null
+                if (mayTouch) {
+                    if (!s.onCart(url())) page.open(s.cart, 25_000)
+                    for (i in 0 until 4) {
+                        val c = ask(mapOf("bb" to "cart", "want" to want), 8)
+                        if (c["ok"] != true || truthy(c["check"])) { last = null; break }
+                        cartRead = true
+                        val o = ours(c); last = o
+                        if (o.isEmpty()) break
+                        press(mapOf("bb" to "remove", "want" to wantOf(o[0])), 12)
+                        clock.sleep(1_000)
+                        if (i == 3) { val c2 = ask(mapOf("bb" to "cart", "want" to want), 8); last = if (c2["ok"] == true) ours(c2) else null }
+                    }
                 }
+                val still = last
+                if (still != null) leftNow.addAll(still.map { leftOf(it) })
+                // (not known - a sign-in, a check, a cart that did not answer: every number of the product, and its name, for the next time)
+                else if (addPressed) leftNow.add(mapOf("sku" to (listOfNotNull(want["sku"]?.toString()) + ((want["skuAlt"] as? List<*>)?.map { it.toString() } ?: emptyList())).filter { it.isNotBlank() && it != "null" }.distinct().joinToString(","),
+                    "title" to pageTitle.take(120), "maybe" to "1"))
             } catch (e: Exception) { }
-            return Result(st.kind, st.reason, null, base, submitted, fees)
+            return Result(st.kind, st.reason, null, base, submitted, fees, leftNow, cleared, cartRead)
         }
     }
 
