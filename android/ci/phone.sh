@@ -248,6 +248,11 @@ if [ "$EDITION" = "play" ] && [ -f apk/outputs/apk/play/app-play.apk ]; then
     adb logcat -d -v time > packed_logcat.txt 2>/dev/null || true
     if grep -A4 "FATAL EXCEPTION" packed_logcat.txt | grep -q "Process: $P" || grep -q "CRASH: $P\|ANR in $P" monkey_packed.txt; then
       echo "THE PACKED APP CRASHED"; grep -A30 "FATAL EXCEPTION" packed_logcat.txt | head -90; grep -A25 "CRASH\|ANR in" monkey_packed.txt | head -50; fail=1
+      # (1.1.16, after one "Input dispatching timed out (Application does not have a focused window)" in seven rounds: what led to
+      #  it - the last screens started, the taps the test refused to let leave the app, and the phone's own window-focus record)
+      echo "--- what led to it: the test's last switches and refusals"; grep -n "Rejecting start\|:Switch:\|NOT RESPONDING" monkey_packed.txt | tail -8 | cut -c1-220
+      echo "--- the phone's record of screens and focus before it"; grep -a "ActivityTaskManager: START\|Displayed \|Changing focus\|Input dispatching timed out\|ANR in \|Skipped [0-9]* frames\|Davey" packed_logcat.txt | tail -30 | cut -c1-220
+      echo "--- the app's own share of the processor in the report: $(grep -m1 -o '[0-9.]*% [0-9]*/'"$P" monkey_packed.txt || echo 'not among the listed')"
     elif grep -q "Monkey finished" monkey_packed.txt; then echo "packed app: 2500 random taps, no crash, no freeze"
     else echo "(the random taps on the packed app did not finish - the virtual phone dropped off; it had started and no crash of the app was seen)"; fi
     adb shell cmd connectivity airplane-mode disable 2>/dev/null || true; adb shell svc wifi enable; adb shell svc data enable
