@@ -19,6 +19,12 @@ if (hello) {
   const here = await until(() => got.find(m => m.text.includes('"t":"here"')), 8000);
   say('3 "I am here" is answered with the active count', !!here && /"active":\d+/.test(here.text), here ? `${here.at - t} ms; ${here.text.slice(0, 80)}` : 'no answer');
 }
+// 1.1.16 / v171: the one small answer a device asks for when it starts
+try {
+  const r = await fetch(process.argv[2] + '/v1/latest'); const j = await r.json();
+  say('4 the startup answer: what the network last saw, and the approved products', r.status === 200 && j.ok === true && Array.isArray(j.seen) && Array.isArray(j.add) &&
+    j.seen.every(x => Array.isArray(x) && /^[A-Z0-9]{10}$/.test(x[0]) && typeof x[2] === 'number'), `${j.seen ? j.seen.length : '?'} readings, ${j.add ? j.add.length : '?'} approved`);
+} catch (e) { say('4 the startup answer', false, String(e).slice(0, 80)); }
 // (the relay sends the active count by itself with its once-a-minute tick; a protocol-level check is in tools/pc_ws_test.py)
 try { ws.close(); } catch {}
 const bad = out.filter(x => !x).length; console.log(bad ? `SOME FAILED: ${bad} of ${out.length}` : `ALL PASS (${out.length})`); process.exit(bad ? 1 : 0);

@@ -73,7 +73,9 @@ object CrowdNet {
 
     private fun refreshCatalog() {
         try {
-            val body = get(Catalog.URL)
+            // 1.1.16: with the products the staff approved in Discord (the relay's one answer - Relay.startup)
+            try { Relay.startup(RkApp.store()) } catch (e: Exception) { }
+            val body = Catalog.withAdds(get(Catalog.URL), RkApp.store()) ?: return
             val root = MiniJson.obj(body) ?: return
             val n = Catalog.pictures(body, RkApp.store())                   // 2.8: the central list's pictures
             if (n > 0) RkApp.store().log("Pictures: $n product(s) got their picture from the central list.")

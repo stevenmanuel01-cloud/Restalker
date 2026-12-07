@@ -24,6 +24,21 @@ object Relay {
     @Volatile var lastError = ""; private set
     @Volatile private var beatAt = 0L
 
+    /** 1.1.16 (owner, 2026-12-07: "a 1 time ping of our own server to get the most current data supplied by the rest of the
+     *  network"): ONE small question when the app starts (and at most every STARTUP_GAP_MS after that) - what the network last
+     *  saw for sale at Amazon for each product, and the products the staff approved that the central list's file does not have
+     *  yet. Nothing about this device or its products is sent. What comes back is kept with the products (their "last seen")
+     *  and offered on the Watch page like every new product of the central list. -> how many products got a reading. */
+    @Volatile private var startupAt = 0L
+    const val STARTUP_GAP_MS = 10 * 60_000L
+    fun startup(store: com.restalker.mobile.core.Store, now: Long = System.currentTimeMillis(), force: Boolean = false): Int {
+        if (!force && now - startupAt < STARTUP_GAP_MS) return 0
+        startupAt = now
+        val r = call("GET", "/v1/latest", timeoutMs = 8_000) ?: return 0
+        if (r["ok"] != true) return 0
+        return com.restalker.mobile.core.Catalog.takeLatest(store, r, now)
+    }
+
     private fun device(): String = try { CrowdNet.state().myId() } catch (e: Exception) { "" }
 
     private fun call(method: String, path: String, body: Map<String, Any?>? = null, timeoutMs: Int = 6_000, raw: String? = null, list: List<Any?>? = null): Map<String, Any?>? {

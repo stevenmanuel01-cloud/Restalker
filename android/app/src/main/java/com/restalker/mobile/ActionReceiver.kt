@@ -22,6 +22,15 @@ class ActionReceiver : BroadcastReceiver() {
                 store.log("Restock messages snoozed for 3 hours (purchases and problems are still sent).")
                 NotificationManagerCompat.from(ctx).cancel(Notifier.idFor("r", id))
             }
+            MUTE -> {
+                // 1.1.16 (owner, 2026-12-06): muted from the message - no restock or price-drop message for this product until you
+                // switch Mute off on its page (it is still watched, shared and bought when set to Buy)
+                val p = store.product(id) ?: return
+                store.update(p.id) { it.copy(muted = true) }
+                store.log("${p.label}: muted by you (from the message) - no restock or price-drop message for it until you switch Mute off on its page.")
+                NotificationManagerCompat.from(ctx).cancel(Notifier.idFor("r", id))
+                try { RkApp.changed() } catch (e: Exception) { }
+            }
             WATCH_ON -> {
                 store.setSettings { it.copy(watching = true) }
                 store.log("Watching started on this phone.")
@@ -63,6 +72,7 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         const val BUY_NOW = "com.restalker.mobile.BUY_NOW"
         const val SNOOZE = "com.restalker.mobile.SNOOZE"
+        const val MUTE = "com.restalker.mobile.MUTE"
         const val STOP = "com.restalker.mobile.STOP"
         const val HIDDEN = "com.restalker.mobile.HIDDEN"
         const val PC_ACT = "com.restalker.mobile.PC_ACT"

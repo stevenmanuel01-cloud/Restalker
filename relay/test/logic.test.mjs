@@ -149,6 +149,15 @@ test("report and suggestion digests, link codes", () => {
   const sd = L.suggestionDigest([{ c: "a", a: "B0NEW00001", name: "New Box" }, { c: "b", a: "B0NEW00001" }, { c: "a", a: "B0HNTNV94J" }], new Set(["B0HNTNV94J"]));
   assert.match(sd, /New Box - B0NEW00001 - asked by 2 devices/); assert.ok(!sd.includes("B0HNTNV94J"));
   assert.equal(L.suggestionDigest([{ c: "a", a: "B0HNTNV94J" }], new Set(["B0HNTNV94J"])), null);
+  // 1.1.16 / v171: each product asked for gets its own line with Approve / Reject; the name is made safe; its kind comes from its name
+  const sl = L.suggestionList([{ c: "a", a: "B0NEW00001", name: "New **Box** @everyone `x`" }, { c: "b", a: "B0NEW00001" }, { c: "a", a: "B0NEW00002", name: "Other" }, { c: "a", a: "B0HNTNV94J" }], new Set(["B0HNTNV94J"]));
+  assert.deepEqual(sl.map(x => [x.a, x.n]), [["B0NEW00001", 2], ["B0NEW00002", 1]]);
+  assert.equal(sl[0].name, "New Box everyone x");
+  assert.match(L.suggestionAsk(sl[0]), /^Add to the central list\? \*\*New Box everyone x\*\* - B0NEW00001 - asked by 2 devices - <https:\/\/www\.amazon\.com\/dp\/B0NEW00001>$/);
+  assert.match(L.suggestionDone(true, "sam"), /Approved by sam/); assert.match(L.suggestionDone(false, "sam"), /Rejected by sam/);
+  assert.equal(L.kindOf("Magic: The Gathering Lorwyn Eclipsed Collector Booster Box"), "box");
+  assert.equal(L.kindOf("The Hobbit Gift Bundle"), "bundle"); assert.equal(L.kindOf("Play Booster Pack"), "pack"); assert.equal(L.kindOf("Commander Deck"), "other");
+  assert.equal(L.cleanName("a\u0007b\n c".repeat(60)).length, 150);
   let i = 0; const code = L.linkCode(() => (i++ % 7) / 7);
   assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
 });

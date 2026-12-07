@@ -10,6 +10,8 @@ object Warnings {
     data class W(val id: String, val asin: String, val product: String, val text: String, val at: Long, val clear: Boolean = true, val go: String = "product")
 
     const val FILE = "warnings.json"
+    /** 1.1.16: the first words of the sign on a product that is watched without a price cap. */
+    const val NO_CAP = "No cap set: no restock message for this product"
     const val MAX = 100
 
     fun kept(store: Store): List<W> = try {

@@ -15,7 +15,9 @@ import java.util.Locale
 /** The diagnostics you can send (Send diagnostics): the app's state and log. No password, card or address is ever in it - the app
  *  never has them. Order numbers and product codes are included (they are needed to find a problem). */
 object Diag {
-    fun text(ctx: Context): String {
+    /** 1.1.16: nothing of a store page's own words leaves the phone (Store.noPlace) - also not from lines kept before 1.1.16. */
+    fun text(ctx: Context): String = com.restalker.mobile.core.Store.noPlace(text0(ctx))
+    private fun text0(ctx: Context): String {
         val s = RkApp.store()
         val st = s.settings()
         val sb = StringBuilder()

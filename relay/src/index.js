@@ -49,6 +49,8 @@ export class Hub {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, c TEXT, app TEXT, ver TEXT,
       title TEXT, note TEXT, text TEXT)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS suggest(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, c TEXT, a TEXT, name TEXT)`);
+    // (1.1.16 / v171: a suggested product the staff approved (ok 1) or rejected (ok 0) with the buttons under it in Discord)
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS adds(a TEXT PRIMARY KEY, n TEXT, at INTEGER, by TEXT, ok INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS dlink(code TEXT PRIMARY KEY, c TEXT, until INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devlink(c TEXT PRIMARY KEY, user TEXT, uname TEXT, at INTEGER)`);
     // presence of one person's linked devices (logic.js): a device's group and its sealed words, kept with its heartbeat row
@@ -89,6 +91,14 @@ export class Hub {
     for (const r of this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'cnt:%' ORDER BY k DESC LIMIT 4").toArray()) { try { out[r.k.slice(4)] = JSON.parse(r.v); } catch (e) { /* skip */ } }
     if (this.cnt) out[this.cnt.day] = this.cnt.m;
     return out;
+  }
+
+  /** The approved products that are not in the central list's file yet - in that file's own shape (no cap, no MSRP: an MSRP is
+   *  never typed by a person; it comes with the published price table). */
+  async addsOpen() {
+    const known = new Set((await this.products()).map(p => p.a));
+    return this.sql.exec("SELECT a, n FROM adds WHERE ok = 1 ORDER BY at").toArray().filter(r => !known.has(r.a)).slice(0, 200)
+      .map(r => ({ a: r.a, n: r.n || ("Amazon " + r.a), k: L.kindOf(r.n), gy: "", gs: "", sx: [] }));
   }
 
   kvGet(k) { const r = this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray(); return r.length ? r[0].v : null; }
@@ -179,6 +189,26 @@ export class Hub {
       if (u.pathname === "/v1/notice") return json({ ok: true, notice: this.notice(Date.now()) });
       if (u.pathname === "/v1/stats") return json({ ok: true, ...(await this.stats(u.searchParams.has("log"))) });
       if (u.pathname === "/v1/links") return json({ ok: true, discord: CFG.invite || null });
+      // 1.1.16 / v171 (owner, 2026-12-07: "a 1 time ping of our own server to get the most current data supplied by the rest of the
+      // network"): one small answer for a device that has just started - where and when each product was last seen for sale by
+      // the network (the last 30 days), and the products the staff approved that are not in the central list's file yet.
+      // Nothing about the asking device is needed or kept.
+      if (u.pathname === "/v1/latest" && req.method === "GET") {
+        const now = Date.now();
+        const seen = this.sql.exec("SELECT a, s, MAX(last_at) AS t, p FROM events WHERE last_at > ? GROUP BY a, s", now - 30 * 86400_000).toArray().map(r => [r.a, r.s, r.t, r.p]);
+        return json({ ok: true, at: now, seen, add: await this.addsOpen() });
+      }
+      if (u.pathname === "/__suggest" && req.method === "POST") {   // (from the Approve / Reject buttons - the worker's own call, not public)
+        const b = await req.json().catch(() => ({}));
+        const a = String(b.a || "");
+        if (!/^[A-Z0-9]{10}$/.test(a)) return json({ ok: false }, 400);
+        const row = this.sql.exec("SELECT name FROM suggest WHERE a = ? AND name != '' ORDER BY id DESC LIMIT 1", a).toArray()[0];
+        const name = L.cleanName(row ? row.name : "");
+        this.sql.exec("INSERT INTO adds(a, n, at, by, ok) VALUES(?, ?, ?, ?, ?) ON CONFLICT(a) DO UPDATE SET n = excluded.n, at = excluded.at, by = excluded.by, ok = excluded.ok",
+          a, name, Date.now(), String(b.by || "").slice(0, 40), b.ok ? 1 : 0);
+        this.note(`suggestion ${a} ${b.ok ? "approved" : "rejected"}`);
+        return json({ ok: true, name });
+      }
       if (req.method === "POST" && ["/v1/h", "/v1/lock", "/v1/release", "/v1/report", "/v1/suggest", "/v1/linkcode", "/v1/tracker"].includes(u.pathname)) {
         const ip = req.headers.get("cf-connecting-ip") || "?";
         if (this.rateHit("ipw:" + ip, 300)) return json({ ok: false, error: "too many" }, 429);
@@ -765,8 +795,22 @@ export class Hub {
       catch (e) { this.note("! digest send: " + String(e).slice(0, 80)); }
     }
     const sg = this.sql.exec("SELECT c, a, name FROM suggest WHERE at > ?", now - 24 * 3600_000).toArray();
-    const sd = L.suggestionDigest(sg, new Set((await this.products()).map(p => p.a)));
+    const known0 = new Set((await this.products()).map(p => p.a));
+    const sd = L.suggestionDigest(sg, known0);
     if (sd) await this.say(ch.staff_suggestions, sd);
+    // 1.1.16 / v171 (owner, 2026-12-07: "discord is fine. This can live on an admin channel where only a select team is authorized
+    // to approve"): each product asked for gets its own line with Approve / Reject under it - whoever can see this staff channel
+    // can press them. Approved = handed to every app and PC program at its next start (/v1/latest). Asked once; again after a
+    // week only while nobody has decided.
+    if (ch.staff_suggestions) {
+      const decided = new Set(this.sql.exec("SELECT a FROM adds").toArray().map(r => r.a));
+      for (const e of L.suggestionList(sg, known0).filter(x => !decided.has(x.a)).slice(0, 10)) {
+        if (now - Number(this.kvGet("sgp:" + e.a) || 0) < 7 * 86400_000) continue;
+        this.kvSet("sgp:" + e.a, now);
+        await this.dc("POST", `/channels/${ch.staff_suggestions}/messages`, { content: L.suggestionAsk(e), allowed_mentions: { parse: [] },
+          components: [{ type: 1, components: [{ type: 2, style: 3, label: "Approve", custom_id: "sg:ok:" + e.a }, { type: 2, style: 4, label: "Reject", custom_id: "sg:no:" + e.a }] }] });
+      }
+    }
     // (a sighting of ours that came AFTER a tracker's alert: the alert's distance to it is filled in now)
     for (const h of this.sql.exec("SELECT id, at, a FROM tracker_hits WHERE lag IS NULL AND at > ?", now - 25 * 3600_000).toArray()) {
       const ev = this.sql.exec("SELECT first_at FROM events WHERE a = ? AND first_at BETWEEN ? AND ? ORDER BY ABS(first_at - ?) LIMIT 1", h.a, h.at - L.TRACKER_LAG_MS, h.at + L.TRACKER_LAG_MS, h.at).toArray()[0];
@@ -897,6 +941,15 @@ async function interactions(req, env, ctx) {
   }
   if (it.type === 3) {
     const id = (it.data || {}).custom_id || "";
+    if (id.startsWith("sg:")) {                                                  // Approve / Reject under a suggested product (staff channel)
+      const m = id.match(/^sg:(ok|no):([A-Z0-9]{10})$/);
+      if (!m) return reply("Restalker did not understand that.");
+      const who = (member.user || it.user || {}).username || "staff";
+      const r = await (await hub(env).fetch("https://hub/__suggest", { method: "POST", body: JSON.stringify({ a: m[2], ok: m[1] === "ok", by: who }) })).json().catch(() => ({}));
+      if (!r.ok) return reply("That could not be saved - try again in a minute.");
+      const was = String((it.message || {}).content || "").split("\n")[0];
+      return json({ type: 7, data: { content: (was + "\n" + L.suggestionDone(m[1] === "ok", who)).slice(0, 1990), components: [], allowed_mentions: { parse: [] } } });
+    }
     if (id === "follow:open") return reply("Choose what Restalker pings you about (pick none to stop the pings):", { components: followMenus(member.roles) });
     if (id.startsWith("roles:") && user && it.guild_id) {
       const opts = menuOptions(id);

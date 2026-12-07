@@ -26,7 +26,9 @@ object ListLook {
     /** ok false = not an offers list (nothing is concluded from it). refused = Amazon said "slow down" / showed a robot check. */
     /** [ms] = how long Amazon took to answer (measured inside the page); [baseMs] = how long getting the small page ready took before
      *  the question could be put (0 = it was open already); [wallMs] = the whole look as the app's browser part saw it. */
-    data class Read(val ok: Boolean, val offers: List<Offer>, val why: String, val ms: Long, val refused: Boolean, val bytes: Long, val baseMs: Long = 0, val wallMs: Long = 0)
+    data class Read(val ok: Boolean, val offers: List<Offer>, val why: String, val ms: Long, val refused: Boolean, val bytes: Long, val baseMs: Long = 0, val wallMs: Long = 0,
+                    /** 1.1.16: the answer was not received whole - reading stopped once what was needed had arrived. */
+                    val cut: Boolean = false)
 
     enum class Kind { AMAZON, OTHER, OVER, NONE }
     /** What the list says for a product with this cap: Amazon's own new offer at or under it; another seller's; only dearer ones; none. */
@@ -54,8 +56,30 @@ object ListLook {
         val offers = out["offers"].asList().mapNotNull { it.asMap() }.take(30).map { o ->
             Offer((o["seller"].asStr() ?: "").trim().take(60), o["price"].asDouble()?.takeIf { it > 0 && it < 100000 }, o["new"] as? Boolean, o["pinned"] == true)
         }
-        return Read(true, offers, "", ms, false, bytes, baseMs, wallMs)
+        return Read(true, offers, "", ms, false, bytes, baseMs, wallMs, m["cut"] == true)
     }
+
+    /** 1.1.16 (owner, 2026-12-06: "you are not working to optimize checks further to reduce usage ... looking for ways to make our
+     *  checks use less data"): Amazon's list comes with the featured offer first and the others from the cheapest up - so the
+     *  answer needs to be received only until an offer OVER the price that matters has arrived ([cap] > 0), or the first offer
+     *  after the featured one ([cap] <= 0: only "for sale from $X" is wanted). -> the offers such a reading ends with.
+     *  The page part (rk_peek.js) stops by the same rule; every FULL_EVERY-th look of a product still takes the whole answer, and
+     *  [earlyAgrees] checks on it that stopping early would have said the same (if not, early stopping is switched off). */
+    fun early(offers: List<Offer>, cap: Double): List<Offer> {
+        val out = ArrayList<Offer>()
+        for (o in offers) {
+            out.add(o)
+            if (o.pinned || !usable(o)) continue
+            if (cap <= 0 || o.price!! > cap + 0.001) break
+        }
+        return out
+    }
+    fun earlyAgrees(offers: List<Offer>, cap: Double): Boolean {
+        val full = verdict(Read(true, offers, "", 0, false, 0), cap); val cut = verdict(Read(true, early(offers, cap), "", 0, false, 0), cap)
+        if (full.kind != cut.kind) return false
+        return full.kind == Kind.NONE || full.kind == Kind.OVER || Math.abs((full.price ?: 0.0) - (cut.price ?: 0.0)) < 0.011
+    }
+    const val FULL_EVERY = 10
 
     private fun usable(o: Offer) = o.price != null && o.isNew != false
     fun amazonPrice(offers: List<Offer>): Double? = offers.filter { usable(it) && AMZ.matches(it.seller) }.mapNotNull { it.price }.minOrNull()

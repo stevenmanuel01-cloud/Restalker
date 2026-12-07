@@ -29,13 +29,17 @@ class Notifier(private val ctx: Context) : Alerts {
         if (!wants("restock")) return                    // (2.12: restocks switched off in Settings - neither here nor on ntfy)
         val practice = RkApp.store().settings().practice
         // 2.15: a product watched without a cap - no Buy now (a cap is needed to buy)
-        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "watching only - no cap set"
+        if (p.muted) return                              // (1.1.16: muted by you)
+        // 1.1.16: without a cap a restock is told only at or under the product's MSRP
+        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "at or under its MSRP" + (p.msrp?.let { " of \$${Engine.money(it)}" } ?: "") + " - no cap set"
         val b = base(CH_RESTOCK, "IN STOCK: ${p.label}",
             (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + " ($capWords). " +
                 (if (p.cap <= 0) "To buy it, open it in the app and set the most you'll pay." else if (practice) "Practice mode is on: Buy now runs a practice checkout (nothing is bought)." else "Tap Buy now to buy it."))
         if (p.cap > 0) b.addAction(0, "Buy now", ActionReceiver.pending(ctx, ActionReceiver.BUY_NOW, p.id))
         b.addAction(0, "Open", openBrowser(p.url, p.id.hashCode()))
-            .addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
+        // (a message shows three buttons at most: without Buy now there is room for Snooze too)
+        if (p.cap <= 0) b.addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
+        b.addAction(0, "Mute this product", ActionReceiver.pending(ctx, ActionReceiver.MUTE, p.id))
         post(idFor("r", p.id), b.setContentIntent(go(ctx, "product:${p.id}")).build())
         NtfyOut.send("restock", "IN STOCK: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + (if (p.cap > 0) " (cap \$${Engine.money(p.cap)})" else " (no cap)") + " - seen by ${DeskLink.name()}", p.url)
     }
@@ -43,8 +47,8 @@ class Notifier(private val ctx: Context) : Alerts {
     /** 1.1.11: a restock at another store (Target, Walmart, Best Buy, GameStop) - with that store's own page. The app buys there by
      *  itself only when you switched that store on (Settings, Other stores); otherwise Open takes you to the store. */
     override fun restockAt(p: Product, storeName: String, price: Double?, url: String) {
-        if (!wants("restock")) return
-        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "watching only - no cap set"
+        if (!wants("restock") || p.muted) return
+        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "at or under its MSRP" + (p.msrp?.let { " of \$${Engine.money(it)}" } ?: "") + " - no cap set"
         val b = base(CH_RESTOCK, "IN STOCK at $storeName: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + " ($capWords). Tap Open to see it at $storeName.")
         b.addAction(0, "Open", openBrowser(url, (p.id + storeName).hashCode()))
             .addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
@@ -116,12 +120,13 @@ class Notifier(private val ctx: Context) : Alerts {
      *  Buy (owner: "watched but not armed and the user might want to know there is a price drop so they can manually go in and
      *  purchase") - then with a Buy now button. */
     fun priceDrop(p: Product, was: Double, now: Double) {
+        if (p.muted) { RkApp.store().log("${p.label}: price drop to \$${Engine.money(now)} (was \$${Engine.money(was)}) - muted by you: no message."); return }
         val under = p.stock().first == "in"
         val title = "PRICE DROP: ${p.label}"
         val text = "\$${Engine.money(now)} (was \$${Engine.money(was)}) - " + when {
             !under -> "still over your cap of \$${Engine.money(p.cap)}."
             p.cap > 0 -> "under your cap of \$${Engine.money(p.cap)}. It is not set to Buy: tap Buy now to buy it."
-            else -> "watching only - no cap set."
+            else -> "no cap set."
         }
         RkApp.store().log("${p.label}: price drop to \$${Engine.money(now)} (was \$${Engine.money(was)}).")
         if (wants("drop")) {

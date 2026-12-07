@@ -144,7 +144,9 @@ class AmazonWeb(private val appCtx: Context) : Page {
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             // 1.1.8 (data): while only LOOKING (pictures off), fonts and video are not fetched either - a look reads words and prices
-            if (testSite == null) return if (lean && HEAVY.containsMatchIn(request.url.path ?: ""))
+            // 1.1.16 (data): nor are adverts, tracking and review / rich-content add-ons of other companies - never a store's own
+            // parts, and never its own robot check (blocking that would only bring more checks)
+            if (testSite == null) return if (lean && (HEAVY.containsMatchIn(request.url.path ?: "") || (!request.isForMainFrame && EXTRAS.containsMatchIn(request.url.host ?: ""))))
                 WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0))) else null
             val hook = testSite ?: return null
             val r = hook(request.url.toString(), request.method ?: "GET")
@@ -233,11 +235,17 @@ class AmazonWeb(private val appCtx: Context) : Page {
     override fun facts(): String {
         val ref = AtomicReference<String?>(null); val l = CountDownLatch(1)
         val js = "(function(){try{var t=(document.body&&document.body.innerText||'');return JSON.stringify({u:location.origin+location.pathname,t:(document.title||'').slice(0,70)," +
-            "n:t.length,r:document.readyState,v:document.visibilityState,p:(typeof window['__rk_$token']==='function'),h:(t.replace(/\\s+/g,' ').slice(0,90))})}catch(e){return ''}})()"
+            "n:t.length,r:document.readyState,v:document.visibilityState,p:(typeof window['__rk_$token']==='function')," +
+            // 1.1.16 (owner, 2026-12-06: "We don't need or want any location data to be stored or transmitted at all"): the page's first
+            // words are NOT taken any more (at Walmart and Target they carry the town and ZIP the store shows) - a plain reason instead
+            "k:(/robot or human|are you a human|verify (that )?you|captcha|access denied|unusual activity|press (&|and) hold/i.test(t.slice(0,4000))?'blocked':" +
+            "/sign.?in|log.?in/i.test(document.title||'')?'sign-in needed':" +
+            "/not found|does not exist|doesn.t exist|couldn.t find|no longer available/i.test((document.title||'')+' '+t.slice(0,300))?'not found':" +
+            "(location.protocol==='chrome-error:'||/webpage not available/i.test(document.title||'')||t.length<200)?'cut off':'not read')})}catch(e){return ''}})()"
         onMain { try { web.evaluateJavascript(js) { v -> ref.set(v); l.countDown() } } catch (e: Exception) { l.countDown() } }
         l.await(2, TimeUnit.SECONDS)
         val m = try { MiniJson.obj(org.json.JSONTokener(ref.get() ?: "").nextValue() as? String ?: "") } catch (e: Exception) { null } ?: return ""
-        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, ${if (m["v"] == "visible") "drawn" else "not drawn"}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, begins: \"${m["h"]}\""
+        return "page ${m["u"]}, title \"${m["t"]}\", ${m["n"]} letters, ${m["r"]}, ${if (m["v"] == "visible") "drawn" else "not drawn"}, page part ${if (m["p"] == true) "in" else "NOT in"}, shown as $faceNow, reason: ${m["k"]}"
     }
 
     override fun goto(url: String, timeoutMs: Long): Boolean {
@@ -337,7 +345,8 @@ class AmazonWeb(private val appCtx: Context) : Page {
     /** Asks Amazon for one small answer (its list of all offers of a product) without opening a page: from an EMPTY document that
      *  only carries Amazon's address - nothing of Amazon's is loaded for it, no picture, no script. The answer is read as text by
      *  assets/engine/rk_peek.js. -> its result (ListLook.read), null when this phone's browser cannot do it. */
-    override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? {
+    override fun peek(url: String, timeoutMs: Long): Map<String, Any?>? = peekEarly(url, timeoutMs, -1.0)
+    override fun peekEarly(url: String, timeoutMs: Long, stopCap: Double): Map<String, Any?>? {
         if (!available || !amazon(Uri.parse(url)) || url.contains('\'') || url.contains('\\')) return null
         val wall0 = System.currentTimeMillis(); var baseMs = 0L
         wake()
@@ -361,6 +370,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         val id = token.take(6) + System.nanoTime().toString(36)
         val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__REF__", "https://www.amazon.com/dp/" + (Uri.parse(url).getQueryParameter("asin") ?: "").filter { it.isLetterOrDigit() }.take(10))
             .replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString())
+            .replace("__STOP__", if (stopCap < 0 || stopCap.isNaN() || stopCap.isInfinite()) "-1" else String.format(java.util.Locale.US, "%.2f", stopCap.coerceIn(0.0, 1_000_000.0)))
         onMain { web.evaluateJavascript(js, null) }
         val ask = "(function(){var s=window['$peekKey'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
         val until = System.currentTimeMillis() + timeoutMs + 2_000
@@ -475,6 +485,12 @@ class AmazonWeb(private val appCtx: Context) : Page {
     }
 
     companion object {
+        private val EXTRAS = Regex("(^|\\.)(doubleclick\\.net|googlesyndication\\.com|google-analytics\\.com|googletagmanager\\.com|googleadservices\\.com|" +
+            "facebook\\.net|facebook\\.com|adsrvr\\.org|criteo\\.com|criteo\\.net|amazon-adsystem\\.com|scorecardresearch\\.com|demdex\\.net|omtrdc\\.net|" +
+            "everesttech\\.net|bing\\.com|pinterest\\.com|pinimg\\.com|tiktok\\.com|snapchat\\.com|sc-static\\.net|quantummetric\\.com|contentsquare\\.net|" +
+            "fullstory\\.com|hotjar\\.com|medallia\\.com|qualtrics\\.com|bazaarvoice\\.com|powerreviews\\.com|syndigo\\.com|salsify\\.com|youtube\\.com|" +
+            "ytimg\\.com|vimeo\\.com|taboola\\.com|outbrain\\.com|rubiconproject\\.com|pubmatic\\.com|adnxs\\.com|yahoo\\.com|twitter\\.com|t\\.co|" +
+            "branch\\.io|mparticle\\.com|segment\\.io|segment\\.com|newrelic\\.com|nr-data\\.net|go-mpulse\\.net|akstat\\.io)$", RegexOption.IGNORE_CASE)
         private val HEAVY = Regex("\\.(woff2?|ttf|otf|eot|mp4|webm|m3u8|mpd|m4s|m4v|mp3|aac)$", RegexOption.IGNORE_CASE)
         private val NONE = mapOf<String, Any?>("__none" to true)
         /** Tests only: a stand-in site answers every request (nothing reaches the real internet while it is set). */

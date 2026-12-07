@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
     private fun goPlace(i: Intent?) { try { i?.getStringExtra(Notifier.EXTRA_GO)?.let { goTo.value = it; i.removeExtra(Notifier.EXTRA_GO) } } catch (e: Exception) { } }
     override fun onResume() {
         super.onResume(); shown = true; bump(); ticker.post(tick)
+        Thread({ try { if (Relay.startup(RkApp.store()) > 0) RkApp.changed() } catch (e: Throwable) { } }, "restalker-startup").start()
         // (back from "allow installs": go on at once - 2.4: only then, NOT after Android's install question closes, which also brings
         // the app back to the front: that asked again in a loop)
         if (update.value != null && Updater.state.contains("allow Restalker to install") && Updater.allowed(this)) checkUpdate(explicit = true)
@@ -582,6 +583,7 @@ class MainActivity : ComponentActivity() {
                                 // 1.1.13 (owner, 2026-12-02: "a warning icon displayed somewhere in the top banner which can be clicked and
                                 // list the current warnings to be cleared"): shown only while there is one
                                 val warns = remember(r) { try { com.restalker.mobile.core.Warnings.all(store) { k -> WatchService.instance?.engine?.storeNote(k) } } catch (e: Exception) { emptyList() } }
+                                noCapSign.value = remember(warns) { warns.filter { it.text.startsWith(com.restalker.mobile.core.Warnings.NO_CAP) }.map { it.asin }.toSet() }
                                 // 1.1.14 (owner: "an optional update push to add new products as they come out"): shown only while the
                                 // central list has products this device has not been offered yet
                                 val fresh = remember(r) { try { com.restalker.mobile.core.Catalog.offered(store) } catch (e: Exception) { emptyList() } }
@@ -931,9 +933,11 @@ class MainActivity : ComponentActivity() {
         val old = p.inStock && !p.hot(System.currentTimeMillis())
         return when {
             p.purchased && p.qty <= 1 -> Triple("Bought", Look.TealSoft, Look.TealText)
-            old -> Triple((if (st == "in") "Was in stock" else "Was over cap") + money, Look.GreySoft, Look.GreyText)
+            old -> Triple((if (st == "in" || p.cap <= 0) "Was in stock" else "Was over cap") + money, Look.GreySoft, Look.GreyText)
             st == "in" -> Triple("In stock$money", Look.TealSoft, Look.TealText)
-            st == "over" -> Triple("Over cap$money", Look.OrangeSoft, Look.OrangeText)
+            // 1.1.16 (owner, 2026-12-06: "'over the cap' does not mean 'not in stock'"): for sale over your cap is IN STOCK, over the
+            // cap; without a cap it is simply in stock (no restock message - see the sign on the card)
+            st == "over" -> Triple(if (p.cap > 0) "In stock, over cap$money" else "In stock$money", Look.OrangeSoft, Look.OrangeText)
             st == "out" -> Triple("Out of stock", Look.GreySoft, Look.GreyText)
             p.lastCheck == 0L -> Triple("Not checked yet", Look.GreySoft, Look.GreyText)
             else -> Triple(p.status.take(28), Look.GreySoft, Look.GreyText)
@@ -943,7 +947,9 @@ class MainActivity : ComponentActivity() {
     private fun seenText(p: Product): String {
         val (st, _, at) = p.stock()
         if (at == 0L || st.isEmpty()) return ""
-        return if (at == p.dAt && p.dAt > p.lastCheck) "desktop saw it ${ago(at)}" else "checked ${ago(at)}"
+        // 1.1.16 (owner, 2026-12-07: "the user doesnt care who saw it, they just care about good actionable data"): ONE time - the
+        // newest good reading from anyone (this phone, your PC, the network)
+        return "last seen ${ago(at)}"
     }
     private fun qtyText(p: Product): String = if (p.qty <= 1) "" else {
         val n = RkApp.store().purchases().count { it.asin == p.asin && it.at >= p.qtySince && it.order != null }
@@ -959,8 +965,12 @@ class MainActivity : ComponentActivity() {
         !p.watch -> "Off (not watched) · " + seenText(p).ifEmpty { "not looked at yet" }
         p.buy && deskBuys -> listOf(qtyText(p).ifEmpty { "Buy on" }, DeskLink.roleWords(), seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
         p.buy -> listOf(qtyText(p).ifEmpty { "Buy on" }, seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
+        p.muted -> listOf("Muted - no alerts", seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
+        p.cap <= 0 -> listOf(if ((p.msrp ?: 0.0) > 0) "Alert only at MSRP (no cap)" else "No alerts (no cap)", seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
         else -> listOf("Alerts only", seenText(p)).filter { it.isNotEmpty() }.joinToString(" · ")
     }
+    /** 1.1.16: the products whose "no cap - no alerts" sign is still up (cleared by you = gone; a cap set = gone). */
+    private val noCapSign = mutableStateOf<Set<String>>(emptySet())
 
     @Composable
     fun Thumb(p: Product, size: Int) {
@@ -1223,11 +1233,15 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Text(p.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    // 1.1.16: a small star = muted by you (your choice - not a warning)
+                    if (p.muted) Text("✱", color = Look.Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp).testTag("muted-${p.asin}"))
                     if (attnSeenKey("product:" + p.asin)) Box(Modifier.padding(start = 6.dp)) { AttnMark("attn-${p.asin}", 18) }     // 2.15
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
                     Chip(c, bg, fg, Modifier.testTag("pstatus-${p.asin}"))
-                    Text(if (p.cap > 0) "  cap \$${Engine.money(p.cap)}" else if (p.watch) "  no cap · watch only" else "  no cap yet", color = if (p.cap > 0) Look.Muted else Look.AmberText, fontSize = 12.sp, maxLines = 1)
+                    // 1.1.16: watched without a cap - the warning sign stays until you clear it (the list of warnings) or set a cap
+                    Text(if (p.cap > 0) "  cap \$${Engine.money(p.cap)}" else if (p.watch && p.asin in noCapSign.value) "  ⚠ no cap - no alerts" else if (p.watch) "  no cap" else "  no cap yet",
+                        color = if (p.cap > 0) Look.Muted else Look.AmberText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("capline-${p.asin}"))
                 }
                 Text(buyLine(p, deskBuys), color = if (p.inProgress) Look.Teal else if (p.attempted) Look.Red else Look.Muted, fontSize = 12.sp,
                     fontWeight = if (p.inProgress) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 4.dp))
@@ -1486,9 +1500,16 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color = Look.Line)
                     // 2.15 (owner: "the CAP should not be required to watch, but is required for buying"): Watch without a cap - messages
                     // and the crowd at any price; Buy still asks for a cap first
-                    SwitchRow("Watch", if (p.cap > 0) "Looked at all day; a phone message when it comes back" else "Looked at all day; a phone message when it comes back, at any price (no cap needed to watch)",
+                    // 1.1.16 (owner, 2026-12-06): without a cap - looked at and shared with the others, no message (only at or under its MSRP)
+                    SwitchRow("Watch", if (p.cap > 0) "Looked at all day; a phone message when it comes back at or under your cap"
+                        else if ((p.msrp ?: 0.0) > 0) "Looked at all day and shared with the other Restalkers. No cap set: a phone message only when it comes back at or under its MSRP (\$${Engine.money(p.msrp ?: 0.0)})"
+                        else "Looked at all day and shared with the other Restalkers. No cap set: no phone message - set a cap to be told",
                         p.watch, "watch-${p.asin}") { v ->
-                        store.update(p.id) { it.copy(watch = v) } }
+                        store.update(p.id) { it.copy(watch = v) }; if (v) try { WatchService.instance?.engine?.noCapSigns() } catch (e: Exception) { } }
+                    HorizontalDivider(color = Look.Line)
+                    SwitchRow("Mute", "No restock or price-drop message for this product (it is still watched, shared and bought when set to Buy). A small star marks it.",
+                        p.muted, "mute-${p.asin}") { v ->
+                        store.update(p.id) { it.copy(muted = v) }; store.log("${p.label}: ${if (v) "muted by you - no restock or price-drop message for it" else "Mute off - its messages come again"}.") }
                     HorizontalDivider(color = Look.Line)
                     // 1.5 (owner: "there is no option to set the app to buy multiple instances of a product"): Buy 1 / 2 / 3 - separate
                     // orders (as on the desktop); the count starts when you choose it
@@ -1587,7 +1608,7 @@ class MainActivity : ComponentActivity() {
                                 Text(name, fontSize = 14.sp)
                                 if (at > 0) Text("seen ${ago(at)}", color = Look.Muted, fontSize = 11.sp)
                             }
-                            val (t, bg, fg) = when (st) { "in" -> Triple("In stock", Look.TealSoft, Look.TealText); "over" -> Triple("Over cap", Look.OrangeSoft, Look.OrangeText)
+                            val (t, bg, fg) = when (st) { "in" -> Triple("In stock", Look.TealSoft, Look.TealText); "over" -> Triple(if (p.cap > 0) "In stock, over cap" else "In stock", Look.OrangeSoft, Look.OrangeText)
                                 "out" -> Triple("Out of stock", Look.GreySoft, Look.GreyText)
                                 // (1.1.15: the store itself says this page does not exist - it is not "not read yet")
                                 "gone" -> Triple("Page not found there", Look.GreySoft, Look.GreyText)
@@ -2061,6 +2082,22 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     HorizontalDivider(color = Look.Line)
+                    // 1.1.16 (owner, 2026-12-06: "be realistic with mobile data and set our program limits to that ... 3 tiers"): how much
+                    // data the app may use an hour, on every kind of connection - its own looks wait while the hour's share is used up
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("data-limit")) {
+                        Text("Data limit", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf("low" to "Low · 2 MB/h", "normal" to "Normal · 5", "high" to "High · 20").forEach { (v, l) ->
+                                FilterChip(st.dataTier == v, { store.setSettings { it.copy(dataTier = v) }; store.log("Data limit: ${com.restalker.mobile.core.DataBudget.words(v)}.") }, { Text(l, fontSize = 13.sp) },
+                                    Modifier.padding(end = 6.dp).testTag("data-$v"))
+                            }
+                        }
+                        val used = remember(r) { try { WatchService.instance?.engine?.budget?.usedLastHour() } catch (e: Exception) { null } }
+                        Text((if (used != null) "Used in the last hour: ${String.format(java.util.Locale.US, "%.1f", used / 1048576.0)} MB (limit ${com.restalker.mobile.core.DataBudget.perHour(st.dataTier) / 1048576} MB). " else "") +
+                            "The app's own looks slow down to stay inside it, on Wi-Fi and mobile data alike. Never slowed: a look that a tracker, your PC or another Restalker calls for, and a checkout.",
+                            fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 4.dp).testTag("data-used"))
+                    }
+                    HorizontalDivider(color = Look.Line)
                     SwitchRow("Wi-Fi only", "Saves mobile data", st.wifiOnly, "wifionly") { on -> store.setSettings { it.copy(wifiOnly = on) }; store.log("Wi-Fi only switched ${if (on) "ON" else "OFF"}.") }
                     SubHead("Practice checkout")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("practice-any")) {
@@ -2183,7 +2220,8 @@ class MainActivity : ComponentActivity() {
                         fun go(newest: Boolean) {
                             catBusy = true; catMsg = "Getting the list..."
                             Thread {
-                                val body = fetchList()
+                                try { Relay.startup(store, force = true) } catch (e: Exception) { }
+                                val body = com.restalker.mobile.core.Catalog.withAdds(fetchList(), store)
                                 val r = try { if (newest) com.restalker.mobile.core.Catalog.importNewest(body, store) else com.restalker.mobile.core.Catalog.import(body, store) } catch (e: Exception) { null }
                                 runOnUiThread {
                                     catBusy = false
@@ -2473,14 +2511,16 @@ class MainActivity : ComponentActivity() {
     fun Glossary() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("glossary"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(
-                "Watch" to "Restalker looks at the product all day and tells you when it is in stock. No cap needed.",
+                "Watch" to "Restalker looks at the product all day, shares what it sees with the other Restalkers, and tells you when it is in stock at or under your cap. Without a cap it tells you only when the product is back at or under its MSRP.",
                 "Buy" to "Restalker orders it by itself when it is in stock at or under your cap (one order, unless you chose 2 or 3) - at Amazon, and at the other stores you switched on.",
                 "Other stores" to "Target, Walmart, Best Buy and GameStop. Restalker looks there too and tells you. It buys there only at the stores you signed in to and switched on (Settings, Other stores).",
                 "Cap" to "The most you will pay. Needed only to buy.",
                 "In stock" to "Seen for sale - by this device, your PC or another Restalker.",
                 "In stock now" to "Seen for sale in the last 6 hours. Older than that it says \"Was in stock\" in grey.",
-                "Checked / seen ... ago" to "How old that look is. A watched product is looked at all day; one that is not watched only once when the app opens, or by your linked PC.",
-                "Over cap" to "For sale, but above your cap - not bought.",
+                "Last seen ... ago" to "How old the newest reading is - from this phone, your PC or the other Restalkers, whichever is newest. A watched product is looked at all day; one that is not watched gets the network's reading when the app starts.",
+                "In stock, over cap" to "For sale, but above your cap - not bought and no message.",
+                "⚠ no cap - no alerts" to "The product is watched without a price cap: no restock message for it (only at or under its MSRP). Set a cap to be told at your price, or clear the sign in the list of warnings.",
+                "✱ (a small star)" to "You muted this product: no restock or price-drop message for it. Switch Mute off on its page.",
                 "Missed (sold out)" to "It sold out before the order went through. Nothing was bought.",
                 "Checkout (2 tries)" to "Restalker tried twice during the same restock.",
                 "Another of your devices buys it" to "Your PC or another linked phone is the one that orders; this one stands by.",

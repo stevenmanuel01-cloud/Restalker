@@ -23,7 +23,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
         products = list("products.json")?.mapNotNull { it.asMap()?.let(Product::fromMap) } ?: emptyList()
         settings = read("settings.json")?.let { t -> MiniJson.obj(t) ?: run { setAside("settings.json"); null } }.let(Settings::fromMap)
         purchases = list("purchases.json")?.mapNotNull { it.asMap()?.let(Purchase::fromMap) } ?: emptyList()
-        read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(it) }
+        read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(noPlace(it)) }
         loadActivity()
         if (damaged.isNotEmpty()) logLines.addLast("! These files were damaged and set aside (the app started without them): ${damaged.joinToString()}")
         // a checkout that was running when the app was closed: it is not running any more (the lock fields stay as they were)
@@ -101,7 +101,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     // days, ACT_MAX lines at most), added to line by line, saved with "Save my data" and brought back by "Load my data".
     private fun loadActivity() {
         actLines.clear()
-        val t = read(ACT_FILE)
+        val t = read(ACT_FILE)?.let { old -> noPlace(old).also { if (it != old) try { write(ACT_FILE, it) } catch (e: Exception) { } } }
         if (t == null) {
             // (the first start with this record: what the working log still holds is taken over)
             val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
@@ -146,7 +146,7 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
             products = (list("products.json")?.mapNotNull { it.asMap()?.let(Product::fromMap) } ?: emptyList()).map { it.copy(inProgress = false) }
             settings = Settings.fromMap(read("settings.json")?.let { MiniJson.obj(it) })
             purchases = list("purchases.json")?.mapNotNull { it.asMap()?.let(Purchase::fromMap) } ?: emptyList()
-            logLines.clear(); read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(it) }
+            logLines.clear(); read("log.txt")?.lines()?.filter { it.isNotBlank() }?.takeLast(LOG_MAX)?.forEach { logLines.addLast(noPlace(it)) }
             loadActivity()
         }
         onChange?.invoke()
@@ -158,6 +158,11 @@ class Store(private val dir: File, private val clock: () -> Long = System::curre
     companion object {
         const val LOG_MAX = 400
         const val ACT_FILE = "activity.txt"
+        // 1.1.16 (owner, 2026-12-06: "We don't need or want any location data to be stored or transmitted at all"): until 1.1.15
+        // the record of a page that could not be read carried the page's first words - at Walmart and Target the town and ZIP the
+        // store shows. Those words are taken out of everything that was kept (and are not written any more: AmazonWeb.facts).
+        private val BEGINS = Regex(", begins: \"[^\"\n]*\"?")
+        fun noPlace(text: String): String = if (text.contains("begins: \"")) BEGINS.replace(text, "") else text
         const val ACT_MAX = 6000
         const val ACT_KEEP_MS = 90L * 86_400_000L
         /** 2.13 (owner: "All of the crossed out alerts are useless and shouldn't be included"): the mark of a report-only line. */

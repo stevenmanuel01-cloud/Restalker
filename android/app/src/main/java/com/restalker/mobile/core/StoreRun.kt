@@ -165,6 +165,8 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 step("product page read (${title.take(60)} - " + (price?.let { "\$${money(it)}" } ?: "its price is not shown; the cart and the checkout must show it at or under the cap, or nothing is ordered") + ")")
                 val pageSku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
                 job.identity(title, pageSku).takeIf { it.isNotEmpty() }?.let { throw Stop("identity", it) }
+                // 1.1.16: the version selected on the page must be the product's own (new) - never a pre-owned / open-box one
+                info["version"].asStr()?.takeIf { it.isNotBlank() }?.let { throw Stop("identity", "the page has another version of the product selected ($it) - not bought") }
                 if (pageSku != null) want["sku"] = pageSku
                 info["skuAlt"].asList().takeIf { it.isNotEmpty() }?.let { want["skuAlt"] = it }
                 // (the desktop's rule for a link that is trusted: the cart and the checkout are matched by the page's own number, and by
@@ -186,10 +188,17 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 step("pressing Buy now (straight to the checkout)")
                 val bn = press(mapOf("bb" to "buynow"), 8)
                 check(bn)
-                val u = if (bn["ok"] == true || bn["lost"] == true) waitUrl({ s.isCheckout(it) || s.isSignin(it) || s.onCart(it) }, 15_000, 3_000) else null
+                // 1.1.16 (the owner's phone, 2026-12-03: 3 to 13 s went by before Buy now was given up): a Buy now that works opens
+                // the checkout within a few seconds - it gets BUY_NOW_MS, not 15 s. When it led nowhere, what stands on the page
+                // is written down (its kind and the button's label - never a pop-up's own words), so the record says why.
+                val u = if (bn["ok"] == true || bn["lost"] == true) waitUrl({ s.isCheckout(it) || s.isSignin(it) || s.onCart(it) }, BUY_NOW_MS, 3_000) else null
                 if (u != null && s.isSignin(u)) throw Stop("signin", "${s.name} wants you to sign in again before checking out")
                 if (u != null && s.isCheckout(u)) viaBuyNow = true
-                else if (u == null || !s.onCart(u)) step("Buy now did not open the checkout - using Add to cart")
+                else if (u == null || !s.onCart(u)) {
+                    val why = try { ask(mapOf("bb" to "why"), 4) } catch (e: Exception) { emptyMap<String, Any?>() }
+                    step("Buy now did not open the checkout" + (if (bn["ok"] != true && bn["lost"] != true) " (${(bn["error"].asStr() ?: "it could not be pressed").take(60)})"
+                        else if (why["ok"] == true) " (the page shows ${why["kind"].asStr() ?: "?"}; its button: \"${why["button"].asStr() ?: ""}\"${if (why["greyed"] == true) ", greyed out" else ""})" else "") + " - using Add to cart")
+                }
             }
             if (!viaBuyNow) {
                 val inCartNow = !byRequest && truthy(info["inCart"]) && !truthy(info["inStock"])
@@ -431,6 +440,8 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
         if (title.isEmpty()) return Look("unread", null, "the product page was not drawn yet")
         val sku = info["sku"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
         identity(title, sku).takeIf { it.isNotEmpty() }?.let { return Look("wrong", null, it, title, sku) }
+        // 1.1.16: what the page shows belongs to the version that is selected on it - another one (pre-owned, open-box) is not this product
+        info["version"].asStr()?.takeIf { it.isNotBlank() }?.let { return Look("wrong", null, "the page has another version of the product selected ($it)", title, sku) }
         val price = info["price"].asDouble() ?: knownPrice
         val words = info["button"].asStr() ?: ""
         if (truthy(info["storeOnly"]) && !truthy(info["ships"])) return Look("out", price, "in store only - it cannot be shipped (never bought for pickup)", title, sku)
@@ -443,6 +454,7 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
     private fun goneTitle(facts: String): Boolean = s.key == "target" && Regex("title \"Product not found\"", RegexOption.IGNORE_CASE).containsMatchIn(facts)
 
     companion object {
+        const val BUY_NOW_MS = 7_000L
         const val TAX_SHARE = 0.12
         const val FEES_MAX = 6.0
         const val SHIP_MAX = 20.0

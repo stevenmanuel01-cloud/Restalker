@@ -281,7 +281,7 @@ class ScreenTests {
                 mapOf("s" to "Target", "st" to "out", "pr" to null, "at" to 0L, "u" to "https://www.target.com/p/x/-/A-1"))))
         compose.waitForIdle()
         toList(hasTestTag("product-B0TEST0301"))
-        compose.onAllNodesWithText("Over cap · \$529.99", substring = true).onFirst().assertIsDisplayed()   // the desktop's newer look (also on top: in stock)
+        compose.onAllNodesWithText("In stock, over cap · \$529.99", substring = true).onFirst().assertIsDisplayed()   // the desktop's newer look (also on top: in stock)
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("pic-B0TEST0301", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }   // the picture is shown
         compose.onNodeWithTag("product-B0TEST0301").performClick(); compose.waitForIdle(); Thread.sleep(800)
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("bigpic-img-B0TEST0301", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
@@ -1087,10 +1087,10 @@ class ScreenTests {
         toList(hasTestTag("product-B0TEST0802"))
         assertTrue("seen 7 hours ago is not in stock NOW", compose.onAllNodesWithTag("top-B0TEST0802").fetchSemanticsNodes().isEmpty())
         assertTrue("said as the past", compose.onAllNodesWithText("Was over cap · \$72.10", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
-        assertTrue("its age", compose.onAllNodesWithText("Off (not watched) · checked 7 h ago", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("its age", compose.onAllNodesWithText("Off (not watched) · last seen 7 h ago", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         Thread.sleep(300); shot("t41_old_card")
         toList(hasTestTag("product-B0TEST0803"))
-        assertTrue("the PC's look and its age", compose.onAllNodesWithText("Off (not watched) · desktop saw it 2", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("the PC's look and its age", compose.onAllNodesWithText("Off (not watched) · last seen 2", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         toList(hasTestTag("product-B0TEST0804"))
         assertTrue("never looked at", compose.onAllNodesWithText("Off (not watched) · not looked at yet", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         // the In stock filter goes by the same rule
@@ -1226,7 +1226,8 @@ class ScreenTests {
         try {
             // (1.1.11: nothing of the tests before it is in the pictures - their purchases and their lines in a product's "Latest")
             s.restore(mapOf("products.json" to null, "purchases.json" to null, "log.txt" to null, "folded.json" to "[]"))
-            s.setSettings { com.restalker.mobile.core.Settings().copy(watching = false, buying = false, reportAsked = true, autoReport = false) }
+            // (1.1.16: the store pictures show an ordinary name for this device - not the test phone's own model name)
+            s.setSettings { com.restalker.mobile.core.Settings().copy(watching = false, buying = false, reportAsked = true, autoReport = false, deviceName = "My phone") }
             cm.setCookie("https://www.amazon.com", "x-main=storepicture"); cm.flush()
             // (1.1.11: each product is shown with what was last seen of it - the pictures do not depend on how far the first looks got)
             s.add(prod("B0GXC89N66", "The Hobbit Collector Booster Box", "2026", "The Hobbit", buyable = true, price = 455.88).copy(cap = 460.0, msrp = 455.88, practiceOkAt = now - 86_400_000L, cImg = PIC("692963"),
@@ -1709,6 +1710,73 @@ class ScreenTests {
             no.needYou("Not bought - no cap", "Tap test.", pr); tap("needs you, a product") { title(it) == "Not bought - no cap" }
             shown("product-screen", "needs you, a product")
             compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
+            // ... and every tap led into the ONE screen of the app that was open - no second copy of it on top
+            Thread.sleep(1_000); InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val copies = ArrayList<String>()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                for (stg in androidx.test.runner.lifecycle.Stage.values()) for (a in androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stg))
+                    if (stg != androidx.test.runner.lifecycle.Stage.DESTROYED) copies.add("${a.javaClass.simpleName}@${Integer.toHexString(System.identityHashCode(a))}:$stg")
+            }
+            assertTrue("one copy of the app's screen, in front: $copies", copies.size == 1 && copies[0].startsWith("MainActivity") && copies[0].endsWith("RESUMED"))
+        } finally {
+            s.restore(before)
+            try { nm.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.forEach { nm.cancel(it.id) } } catch (e: Throwable) { }
+            // (whatever else was opened is closed again, so that the test's own screen can be put away)
+            try { InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                for (stg in androidx.test.runner.lifecycle.Stage.values()) for (a in androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stg))
+                    if (a !== compose.activity && stg != androidx.test.runner.lifecycle.Stage.DESTROYED) a.finish() } } catch (e: Throwable) { }
+        }
+    }
+
+    /** 1.1.16 (owner, 2026-12-06): a muted product carries a small star; a product watched without a cap carries the "no cap - no
+     *  alerts" sign until it is cleared; for sale over the cap is shown as IN STOCK, over the cap; Mute is a switch on the product's
+     *  page; the data limit has its three choices in Settings. */
+    @Test fun t54_mute_the_no_cap_sign_over_cap_is_in_stock_and_the_data_limit() {
+        val s = RkApp.store(); val before = kept(s)
+        fun has(t: String) = compose.onAllNodesWithText(t, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        try {
+            s.products().forEach { s.remove(it.id) }
+            val now = System.currentTimeMillis()
+            s.add(com.restalker.mobile.core.Product(id = "m1", asin = "B0MUTE0001", name = "Muted Collector Booster Box", cap = 100.0, watch = true, muted = true, lastCheck = now, status = "out of stock"))
+            s.add(com.restalker.mobile.core.Product(id = "n1", asin = "B0NOCAP101", name = "No Cap Collector Booster Box", cap = 0.0, watch = true, lastCheck = now, overCap = true, price = 499.0, status = "in stock - no cap set (\$499.00)"))
+            s.add(com.restalker.mobile.core.Product(id = "o1", asin = "B0OVER0001", name = "Over Cap Collector Booster Box", cap = 100.0, watch = true, lastCheck = now, overCap = true, price = 150.0, status = "for sale over your cap (\$150.00)"))
+            com.restalker.mobile.core.Warnings.add(s, "B0NOCAP101", "No Cap Collector Booster Box", com.restalker.mobile.core.Warnings.NO_CAP + ".", now)
+            RkApp.changed(); compose.waitForIdle()
+            toList(hasTestTag("product-B0MUTE0001"))
+            compose.onNodeWithTag("muted-B0MUTE0001", useUnmergedTree = true).assertIsDisplayed()
+            assertTrue("a muted product says so", has("Muted - no alerts"))
+            toList(hasTestTag("product-B0NOCAP101"))
+            assertTrue("the no-cap sign is on the card", has("⚠ no cap - no alerts"))
+            assertTrue("without a cap: in stock, with its price", has("In stock · \$499.00"))
+            assertTrue("... and it says no alerts", has("No alerts (no cap)"))
+            toList(hasTestTag("product-B0OVER0001"))
+            assertTrue("over the cap is IN STOCK, over the cap", has("In stock, over cap · \$150.00"))
+            shot("t54_cards")
+            // the sign is cleared: gone from the card (the product is still watched without a cap)
+            com.restalker.mobile.core.Warnings.clear(s, "all"); RkApp.changed(); compose.waitForIdle()
+            toList(hasTestTag("product-B0NOCAP101"))
+            compose.waitUntil(5_000) { !has("⚠ no cap - no alerts") }
+            // Mute is a switch on the product's page
+            compose.onNodeWithTag("product-B0NOCAP101").performClick(); compose.waitForIdle()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("product-screen").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("mute-B0NOCAP101").performScrollTo().performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { s.product("n1")?.muted == true }
+            shot("t54_mute")
+            compose.onNodeWithTag("mute-B0NOCAP101").performScrollTo().performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { s.product("n1")?.muted == false }
+            compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
+            // the data limit: three choices, Normal to begin with
+            assertEquals("normal", s.settings().dataTier)
+            compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
+            sec("phone")
+            compose.onNodeWithTag("data-low").performScrollTo().performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { s.settings().dataTier == "low" }
+            compose.onNodeWithTag("data-high").performScrollTo().performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { s.settings().dataTier == "high" }
+            compose.onNodeWithTag("data-used").performScrollTo().assertIsDisplayed()
+            shot("t54_data_limit")
+            compose.onNodeWithTag("data-normal").performScrollTo().performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { s.settings().dataTier == "normal" }
         } finally { s.restore(before) }
     }
 }

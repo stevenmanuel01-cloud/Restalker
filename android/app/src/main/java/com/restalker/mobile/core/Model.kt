@@ -5,7 +5,7 @@ package com.restalker.mobile.core
  *  counting up, and updates go by the code alone (UpdatePlan), so every device still sees 1.0.0 as the newer one.
  *  THREE parts on purpose (1.0.0, 1.0.1, ...): the first versions of 2026-11-16/17 were 1.0 - 1.8 and their releases (mobile-v1.0 ...
  *  mobile-v1.8) are still on GitHub; a two-part 1.x name would meet its old release and never be published. */
-const val APP_VERSION = "1.1.15"
+const val APP_VERSION = "1.1.16"
 const val ENGINE_FROM = "v165"            // the desktop Restalker version the page scripts in assets/engine were copied from (unchanged copies)
 
 /** One product the phone watches (Amazon for now). The purchase fields are the one-per-product lock: once a Place order was pressed
@@ -64,8 +64,18 @@ data class Product(
     // own seller number, or "n:<name>", or "*" when the seller could not be read) -> {"until": ms, "name": text}. The page part does not
     // buy from a seller in this list (the desktop's content.js, sellerLimited); any other seller's offer is bought as always.
     val limits: Map<String, Map<String, Any?>> = emptyMap(),
+    // 1.1.16 (owner, 2026-12-06): muted by you - no restock or price-drop message for this product (it is still watched, shared
+    // with the others and bought when set to Buy); a small star marks it
+    val muted: Boolean = false,
+    // 1.1.16: what the NETWORK (the other Restalkers, through the relay) last saw for sale at Amazon: its price and when
+    val nPr: Double? = null,
+    val nAt: Long = 0,
 ) {
     val url: String get() = "https://www.amazon.com/dp/$asin"
+    /** 1.1.16 (owner, 2026-12-06: "No restock notifications should be given to watchers if they have no cap set ... The only
+     *  exception ... an alert sent if an item is restocked at MSRP"): the price a restock is TOLD at or under - your cap; without a
+     *  cap the published MSRP; without either nothing is told (0). Buying needs YOUR cap, always (Engine.canAutoBuy). */
+    val alertCap: Double get() = if (cap > 0) cap else (msrp?.takeIf { it > 0 } ?: 0.0)
     val label: String get() = name.ifBlank { "Amazon $asin" }
 
     /** 1.0.8 (owner, 2026-11-21: "I also have been unable to clear the 'bought' message on products. When I rearm something, it
@@ -88,9 +98,10 @@ data class Product(
 
     /** What the desktop's content.js needs to check the page and buy (a "custom" product: everything comes from here). */
     fun forPage(): Map<String, Any?> = linkedMapOf(
-        // 2.15 (owner: "the CAP should not be required to watch, but is required for buying"): no cap = watch only - the page counts it in
-        // stock at any price (nothing is ever bought without a cap: Engine.canAutoBuy needs one)
-        "id" to "rkm-$id", "customProduct" to true, "asin" to asin, "url" to url, "cap" to (if (cap > 0) cap else NO_CAP),
+        // 2.15 (owner: "the CAP should not be required to watch, but is required for buying"): no cap = watch only.
+        // 1.1.16 (owner, 2026-12-06: in stock "somewhere, at ridiculous prices" is not a restock): without a cap the page counts
+        // the product as a restock only at or under its MSRP; with neither cap nor MSRP never (it is still read: for sale at $X)
+        "id" to "rkm-$id", "customProduct" to true, "asin" to asin, "url" to url, "cap" to (if (alertCap > 0) alertCap else NEVER_CAP),
         "name" to label, "tokens" to tokens, "forbid" to emptyList<String>(),
     ).also { if (kind in SHAPES) it["rkShape"] = kind; if (limits.isNotEmpty()) it["limitSellers"] = limits }
 
@@ -102,13 +113,17 @@ data class Product(
         "lockedUntil" to lockedUntil, "practiceOkAt" to practiceOkAt, "year" to year, "set" to set,
         "image" to image, "qty" to qty, "qtySince" to qtySince, "overCap" to overCap, "dSt" to dSt, "dPr" to dPr, "dAt" to dAt,
         "msrp" to msrp, "tcg" to tcg, "tcgUrl" to tcgUrl, "others" to others, "picTriedAt" to picTriedAt, "dImg" to dImg, "cImg" to cImg,
-        "dropRef" to dropRef, "dropAt" to dropAt, "dropSt" to dropSt, "limits" to limits,
+        "dropRef" to dropRef, "dropAt" to dropAt, "dropSt" to dropSt, "limits" to limits, "muted" to muted, "nPr" to nPr, "nAt" to nAt,
     )
 
     /** What is known now - this phone's own look or the linked desktop's, whichever is newer: (state "in" / "over" / "out" / "", price, when). */
     fun stock(): Triple<String, Double?, Long> {
         val mine = when { lastCheck == 0L -> ""; buyable -> "in"; overCap -> "over"; else -> "out" }
-        return if (dAt > lastCheck && dSt.isNotEmpty()) Triple(dSt, dPr, dAt) else Triple(mine, price, lastCheck)
+        // 1.1.16 (owner, 2026-12-06: "the user doesnt care who saw it, they just care about good actionable data"): the newest good
+        // reading from anyone - this phone, your PC or the network (the network only ever says "seen for sale at $X")
+        val net = if (nAt > 0 && nPr != null) Triple(if (alertCap > 0 && nPr <= alertCap + 0.001) "in" else "over", nPr, nAt) else null
+        val own = if (dAt > lastCheck && dSt.isNotEmpty()) Triple(dSt, dPr, dAt) else Triple(mine, price, lastCheck)
+        return if (net != null && net.third > own.third) net else own
     }
     val inStock: Boolean get() = stock().first.let { it == "in" || it == "over" }
 
@@ -147,6 +162,7 @@ data class Product(
                 dropSt = (m["dropSt"].asStr() ?: "").takeIf { it == "in" || it == "over" } ?: "",
                 limits = (m["limits"].asMap() ?: emptyMap()).entries.take(20).mapNotNull { (k, v) ->
                     v.asMap()?.let { k.take(80) to mapOf<String, Any?>("until" to (it["until"].asLong() ?: 0L), "name" to (it["name"].asStr() ?: "").take(60)) } }.toMap(),
+                muted = m["muted"] == true, nPr = m["nPr"].asDouble()?.takeIf { it > 0 && it < 100_000 }, nAt = m["nAt"].asLong() ?: 0,
             )
         }
     }
@@ -242,6 +258,9 @@ data class Settings(
     val storeSigninAt: Map<String, Long> = emptyMap(),
     // 1.1.11: a thank-you code typed here (Settings, About) - a star beside the app's name, nothing else (core/Extras.kt)
     val supporterCode: String = "",
+    // 1.1.16 (owner, 2026-12-06: "be realistic with mobile data and set our program limits to that"): how much data this app may
+    // use an hour - "low" 2 MB, "normal" 5 MB, "high" 20 MB (core/Pace.kt DataBudget), on every kind of connection
+    val dataTier: String = "normal",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf("watching" to watching, "buying" to buying, "practice" to practice, "intervalSec" to intervalSec,
         "snoozeUntil" to snoozeUntil, "wifiOnly" to wifiOnly, "signinNeededAt" to signinNeededAt, "reportTopic" to reportTopic, "autoReport" to autoReport, "reportAt" to reportAt, "cooldownUntil" to cooldownUntil, "cooldownStreak" to cooldownStreak, "needYouAt" to needYouAt,
@@ -251,7 +270,7 @@ data class Settings(
         "noticeHidden" to noticeHidden, "noticeV" to 1, "modeV" to modeV, "attnDaily" to attnDaily, "attnSeen" to attnSeen,
         "hoursOn" to hoursOn, "hoursFrom" to hoursFrom, "hoursTo" to hoursTo, "reportAsked" to reportAsked, "batterySave" to batterySave,
         "setupFolded" to setupFolded, "reopenAfterUpdate" to reopenAfterUpdate,
-        "storesWatch" to storesWatch, "storesOnData" to storesOnData, "storeBuy" to storeBuy, "storeSigninAt" to storeSigninAt, "supporterCode" to supporterCode)
+        "storesWatch" to storesWatch, "storesOnData" to storesOnData, "storeBuy" to storeBuy, "storeSigninAt" to storeSigninAt, "supporterCode" to supporterCode, "dataTier" to dataTier)
     companion object {
         const val MIN_INTERVAL = 60
         val BUY_MODES = listOf("pc", "phone", "both")
@@ -275,7 +294,8 @@ data class Settings(
                 storesWatch = m["storesWatch"] != false, storesOnData = m["storesOnData"] == true,
                 storeBuy = m["storeBuy"].asList().mapNotNull { it.asStr() }.filter { Stores.byKey(it) != null }.distinct(),
                 storeSigninAt = (m["storeSigninAt"].asMap() ?: emptyMap()).mapNotNull { (k, v) -> v.asLong()?.takeIf { Stores.byKey(k) != null }?.let { k to it } }.toMap(),
-                supporterCode = (m["supporterCode"].asStr() ?: "").take(40))
+                supporterCode = (m["supporterCode"].asStr() ?: "").take(40),
+                dataTier = (m["dataTier"].asStr() ?: "normal").takeIf { it in DataBudget.TIERS } ?: "normal")
         }
     }
 }
@@ -400,3 +420,5 @@ object BestPrice {
 
 /** 2.15: the page's cap for a product watched without a cap (any price counts as in stock; never used to buy). */
 const val NO_CAP = 1_000_000.0
+/** 1.1.16: "no price is at or under this" - a product without a cap and without an MSRP is read, never told as a restock. */
+const val NEVER_CAP = 0.01

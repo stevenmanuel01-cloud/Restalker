@@ -30,6 +30,8 @@ class WatchService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifier = Notifier(this)
+        // 1.1.16: the one question to the relay at startup - what the network last saw, and newly approved products
+        Thread({ try { if (Relay.startup(RkApp.store()) > 0) RkApp.changed() } catch (e: Throwable) { } }, "restalker-startup").start()
         // (2.12: a notice you swiped away stays away - 2.0-2.11 showed it again whenever watching started)
         val n = Notifier.ongoing(this)
         ServiceCompat.startForeground(this, Notifier.ONGOING_ID, n,

@@ -1,3 +1,40 @@
+# Restalker Mobile 1.1.16 (2026-12-07)
+- When you are told about a restock (the owner's rule): a product WITH a cap - only at or under your cap. A product WITHOUT a
+  cap is still watched and still shared with the other Restalkers, but you get no restock message for it - with one exception:
+  when it comes back at or under its published MSRP. A product watched without a cap carries a warning sign ("no cap - no
+  alerts") until you clear it or set a cap. Until 1.1.15 such a product was told at any price, late (up to a quarter of an hour)
+  and again and again (the quick look and the whole-page look disagreed about it: 6 messages an hour for a product that simply
+  stayed in stock).
+- For sale over your cap is shown as what it is: "In stock, over cap".
+- Mute: a switch on every product's page, and a button on its restock message. A muted product sends no restock or price-drop
+  message; it is still watched, shared and bought when set to Buy. A small star marks it.
+- Much less data. A quick look at Amazon is received only as far as it is needed (the answer comes with the cheapest offers
+  first - the rest is not taken); a product that is in stock but not set to Buy no longer costs a whole page every look (the
+  page is needed only to buy); the whole-page check-up of a product is once an hour (it was every 15 minutes); a store's page
+  is stopped the moment it has been read; adverts and tracking add-ons of other companies are not loaded.
+- A data limit (Settings, Amazon, buying and this phone): Low 2 MB, Normal 5 MB (to begin with) or High 20 MB an hour - on Wi-Fi
+  and mobile data alike. The app counts what it really receives and its own looks wait while the hour's share is used up;
+  products set to Buy come first. Never slowed: a look that a tracker, your PC or another Restalker calls for, and a checkout.
+- Amazon's pace. The phone keeps a gap between two questions to Amazon and finds the right one by itself: it starts at 10
+  seconds; each time Amazon refuses (its robot check) the gap grows by 5 seconds; after a whole day without a refusal it tries
+  5 seconds less, and if that is refused it goes back and waits a week before trying again. While Amazon refuses, its block is
+  waited out (until 1.1.15 the phone opened whole pages instead, back to back - about 390 MB an hour on a tester's phone);
+  only products set to Buy are still looked at meanwhile.
+- No location. The record of a page that could not be read no longer carries the page's first words (at Walmart and Target
+  they hold the town and ZIP the store shows) - a plain reason instead (blocked, not found, sign-in needed, cut off). The
+  same words are taken out of everything the app kept before, and out of every report.
+- When the app starts it asks Restalker's own relay ONE small question: what the network last saw for sale for each product,
+  and which products were newly approved. A product that is not watched shows that reading and is not looked at by the phone
+  until you press Check now or switch Watch on (one small look only when the network has nothing for it). Each product shows
+  ONE time, "last seen" - the newest reading from this phone, your PC or the network.
+- Products approved by the Restalker team (in Discord) are offered on the Watch page at once, like every new product of the
+  central list: not watched, no cap, added only when you tap Add.
+- Store checkouts: "Buy now" is given 7 seconds to open the checkout (it was 15) and, when it leads nowhere, the record says
+  what stood on the page (its kind - never its words); a button that cannot be pressed is given 15 seconds, not the 60 to 90
+  seconds that are meant for a store's queue.
+- A store page that has another version of the product selected (pre-owned, open-box, refurbished) is not this product:
+  nothing is read as stock from it and nothing is bought.
+
 # Restalker Mobile 1.1.15 (2026-12-06)
 - Reports arrive. A report (the button, or an automatic one) is written down on the phone first, handed to Restalker's own relay,
   and called "delivered" only when the relay's receipt is here. Until then it stays on the phone and is sent again by itself

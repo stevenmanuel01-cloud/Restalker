@@ -186,7 +186,24 @@
             inCart: !b && becameStepper(h1),       // v67: Walmart shows "- 1 +" instead of Add to cart when it is already in the cart
             vis: document.visibilityState,        // v68: is the page drawn (a page that is not drawn may not answer its buttons)
             gone: goneWords(),                    // v170: the store says the page does not exist
+            version: otherVersion(),              // 1.1.16: another VERSION of the product is the one selected on this page
             check: challenge(), ...shipInfo()};
+  }
+  // 1.1.16 (owner, 2026-12-07: stock must belong to the right version of the product): a page can carry several versions of one
+  // product under one address (new / pre-owned / open-box / refurbished). What the page reads - its stock, its price, its Add to
+  // cart - belongs to the version that is SELECTED. When that is not the new one, the page is not this product: nothing is read
+  // as stock, nothing is bought. Only a control that is selected NOW counts (never a choice that is merely offered).
+  function otherVersion() {
+    try {
+      for (const e of document.querySelectorAll('[aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], input[type="radio"]:checked')) {
+        if (inRecs(e)) continue;
+        if (e.tagName !== 'INPUT' && !shown(e)) continue;
+        const lab = e.tagName === 'INPUT' ? ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.value || '') : (e.getAttribute('aria-label') || e.innerText || '');
+        const m = low(String(lab)).slice(0, 80).match(/pre-?owned|\bused\b|refurbished|open[- ]box|renewed/);
+        if (m) return m[0];
+      }
+    } catch (e) { }
+    return null;
   }
   // v59b: can it be SHIPPED? ("In store only" / "Shipping: Unavailable" items show an Add to Cart button too - for pickup)
   function shipInfo() {
@@ -227,8 +244,13 @@
     // (a second press would put 2 in the cart).
     const h1 = heading();
     const end = Date.now() + Math.max(15000, maxQueueMs || 0);
+    // 1.1.16 (the owner's phone, 2026-12-03: 91 s went by at Walmart with a button that could not be pressed): the long wait is for
+    // a store's QUEUE only (its button says "please wait"). A button that is greyed out or not there for another reason is given
+    // 15 s - then the cart decides, as after a press without a sign.
+    const endPlain = Date.now() + 15000;
     let pressed = 0, queued = false;
     while (Date.now() < end) {
+      if (!queued && Date.now() > endPlain) break;
       const c = challenge(); if (c) return {ok: false, check: c};
       const b0 = pdpButton(h1), b = (b0 && /^buy now$/.test(low(label(b0))) && pdpAddButton(h1)) || b0;
       const w = b ? low(label(b)) : '';
@@ -245,7 +267,7 @@
                 how: added() ? 'message' : becameStepper(h1) ? 'quantity control' : sign ? 'cart count' : 'no sign - the cart decides'};
       }
       if (pressed) return {ok: true, queued, pressed, confirmed: false, how: 'no sign - the cart decides'};
-      if (b && (BTN_WAIT.test(w) || disabled(b))) { queued = true; chrome.runtime.sendMessage({bbStatus: 'queue', words: w}).catch(() => {}); await sleep(1000); continue; }
+      if (b && BTN_WAIT.test(w)) { queued = true; chrome.runtime.sendMessage({bbStatus: 'queue', words: w}).catch(() => {}); await sleep(1000); continue; }
       await sleep(300);
     }
     return {ok: false, error: queued ? 'still in Best Buy\'s queue when the waiting time ran out' : 'the Add to Cart button did not answer', queued};
@@ -647,6 +669,18 @@
           if (!bn) return respond({ok: false, error: 'no Buy now button'});
           press(bn);
           return respond({ok: true, pressed: true});
+        }
+        // 1.1.16: what stands on the page when a press led nowhere - only its KIND (never its words: a pop-up can carry an
+        // address), and the main button's own label
+        if (m.bb === 'why') {
+          const ds = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')].filter(d => d.getClientRects().length);
+          const t = low(ds.map(d => (d.innerText || '').slice(0, 400)).join(' '));
+          const kind = !ds.length ? 'no pop-up' : /sign in|log in|create account/.test(t) ? 'a sign-in pop-up'
+            : /protection|warranty|add a plan|membership|walmart\+/.test(t) ? 'an offer pop-up (a plan or membership)'
+            : /address|zip|delivery|pickup|shipping|location/.test(t) ? 'a delivery or address pop-up'
+            : /quantity|limit|maximum/.test(t) ? 'a quantity or limit pop-up' : 'another pop-up';
+          const b = pdpButton(heading());
+          return respond({ok: true, kind, button: b ? low(label(b)).replace(/[^a-z ]/g, '').slice(0, 30) : '', greyed: !!b && disabled(b)});
         }
         if (m.bb === 'add') return respond(await addToCart(m.maxQueueMs || 0));
         if (m.bb === 'searchadd') {

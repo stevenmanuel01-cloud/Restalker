@@ -329,6 +329,29 @@ export function suggestionDigest(sugg, known) {
   return "**Products people asked to add to the central list (last 24 hours)**\n" + lines.join("\n");
 }
 
+/** 1.1.16 / v171: the products asked for that the central list does not have - one entry each, most asked first. */
+export function suggestionList(sugg, known) {
+  const by = {};
+  for (const x of sugg.filter(x => !known.has(x.a))) { const e = (by[x.a] = by[x.a] || { a: x.a, name: "", devs: new Set() }); e.devs.add(x.c); if (!e.name && x.name) e.name = cleanName(x.name); }
+  return Object.values(by).sort((x, y) => y.devs.size - x.devs.size).map(e => ({ a: e.a, name: e.name, n: e.devs.size }));
+}
+/** A product name as a device sent it: one line, no marks that Discord would act on, at most 150 letters. */
+export function cleanName(n) { return String(n || "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/[`*_~|<>@#\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 150); }
+export function suggestionAsk(e) {
+  return `Add to the central list? **${e.name || "(no name)"}** - ${e.a} - asked by ${e.n} device${e.n === 1 ? "" : "s"} - <https://www.amazon.com/dp/${e.a}>`;
+}
+export function suggestionDone(ok, who) {
+  return ok ? `✅ Approved by ${cleanName(who).slice(0, 40)} - every app and PC program is offered it at its next start (no cap, not watched).` : `❌ Rejected by ${cleanName(who).slice(0, 40)} - not added.`;
+}
+/** The central list's kind of a product, from its name (the apps group and check by it): box / bundle / pack / other. */
+export function kindOf(name) {
+  const n = String(name || "").toLowerCase();
+  if (/bundle|gift/.test(n)) return "bundle";
+  if (/booster box|booster display|display box/.test(n)) return "box";
+  if (/\bpack\b|\bbooster\b/.test(n) && !/box|display|case/.test(n)) return "pack";
+  return "other";
+}
+
 /** A short code a person types into Discord (/link CODE) to connect a device: no letters that look alike. */
 export function linkCode(rand) {
   const A = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";

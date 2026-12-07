@@ -19,6 +19,40 @@ object Catalog {
     // you add comes in as every product of the central list does - no cap, not watched, not set to Buy. "Not now" puts the offer
     // away until the list grows again. The first reading only takes note of what is there (nothing is offered for it: those are
     // under Settings, Get all products, as before).
+    // 1.1.16: the relay's one answer at startup (Relay.startup)
+    const val ADDS_FILE = "relay_adds.json"
+    /** What the network last saw for sale at Amazon is kept with each product it has a reading for (never an older one over a
+     *  newer one, never a reading from the future); the approved products the central list's file does not have yet are kept
+     *  for [withAdds]. -> how many products got a reading. */
+    fun takeLatest(store: Store, r: Map<String, Any?>, now: Long): Int {
+        var n = 0
+        val by = HashMap<String, Pair<Long, Double>>()
+        for (row in r["seen"].asList().take(5000)) {
+            val l = row.asList(); if (l.size < 4 || l[1].asStr() != "Amazon") continue
+            val a = l[0].asStr()?.takeIf { ASIN.matches(it) } ?: continue
+            val t = l[2].asLong() ?: continue; val p = l[3].asDouble()?.takeIf { it > 0 && it < 100_000 } ?: continue
+            if (t <= 0 || t > now + 300_000L) continue
+            if ((by[a]?.first ?: 0L) < t) by[a] = t to p
+        }
+        for (p in store.products()) { val x = by[p.asin] ?: continue
+            if (x.first > p.nAt) { store.update(p.id) { it.copy(nAt = x.first, nPr = x.second) }; n++ } }
+        val adds = r["add"].asList().take(200).mapNotNull { it.asMap() }.filter { m -> m["a"].asStr()?.let { ASIN.matches(it) } == true }
+            .map { m -> linkedMapOf<String, Any?>("a" to m["a"].asStr(), "n" to (m["n"].asStr() ?: "").take(160), "k" to (m["k"].asStr() ?: "other"), "gy" to "", "gs" to "", "sx" to emptyList<Any>()) }
+        try { store.writeFile(ADDS_FILE, MiniJson.write(mapOf("p" to adds))) } catch (e: Exception) { }
+        return n
+    }
+    /** The central list's file with the approved products the relay handed out added to it (the ones the file does not have). */
+    fun withAdds(json: String?, store: Store): String? {
+        val root = MiniJson.obj(json ?: return null) ?: return json
+        val adds = try { (MiniJson.obj(store.readFile(ADDS_FILE) ?: "")?.get("p").asList()).mapNotNull { it.asMap() } } catch (e: Exception) { emptyList() }
+        if (adds.isEmpty()) return json
+        val list = root["products"].asList()
+        val have = list.mapNotNull { it.asMap()?.get("a").asStr() }.toSet()
+        val more = adds.filter { it["a"].asStr() !in have }
+        if (more.isEmpty()) return json
+        return MiniJson.write(LinkedHashMap(root).also { it["products"] = list + more })
+    }
+
     const val SEEN_FILE = "catalog_seen.json"
     const val NEW_FILE = "catalog_new.json"
     const val LAST_FILE = "catalog_last.json"

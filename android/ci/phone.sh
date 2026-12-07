@@ -156,7 +156,8 @@ if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEW
     if waitvc $((v0+2)); then echo "next update by itself too: OK (now $(vc))"; else echo "SECOND SELF-UPDATE FAILED"; fail=1; fi
     # D) 1.1.16 (owed from 1.1.15): right after the app has updated itself, a tracker app's alert must still be heard - checked
     #    from outside (nothing of the test kit runs in the app): an alert is posted the way another app posts one, every 10 s
-    heardlog() { adb shell run-as $P cat files/log.txt 2>/dev/null | grep -c "Tracker alert" ; }
+    # (the app's own short record of its listening - written at once, line by line; the app's files are under files/rk)
+    heardlog() { adb shell run-as $P cat files/rk/tracker_log.txt 2>/dev/null | grep -c "handed to the watcher" ; }
     h0=$(heardlog); t0=$(date +%s); got=""
     for i in $(seq 1 18); do
       adb shell cmd notification post -S bigtext -t "Amazon restock" rk$i "Amazon restock https://www.amazon.com/dp/B0TRACK777 in stock" >/dev/null 2>&1
@@ -164,7 +165,7 @@ if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEW
       if [ "$(heardlog)" -gt "$h0" ]; then got=$(( $(date +%s) - t0 )); break; fi
     done
     echo "listening after the update: $(adb shell dumpsys notification 2>/dev/null | grep -c "$P/$P.TrackerListener") line(s) name it; app running: $(adb shell pidof $P | wc -w)"
-    adb shell run-as $P cat files/tracker_log.txt 2>/dev/null | tail -6 | sed 's/^/journal: /'
+    adb shell run-as $P cat files/rk/tracker_log.txt 2>/dev/null | tail -6 | sed 's/^/journal: /'
     if [ -n "$got" ] && [ "$got" -le 60 ]; then echo "tracker alert heard after the update: OK (within $got s)"
     elif [ -n "$got" ]; then echo "TRACKER ALERT HEARD ONLY $got s AFTER THE UPDATE"; fail=1
     else echo "TRACKER ALERT NOT HEARD AFTER THE UPDATE (3 minutes, 18 alerts)"; fail=1; fi
