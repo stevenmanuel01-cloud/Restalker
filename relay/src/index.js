@@ -555,6 +555,8 @@ export class Hub {
   async ingest(list, now, src) {
     const prods = await this.products();
     const known = prods.length ? new Set(prods.map(p => p.a)) : null;
+    // (1.1.16 / v171: a product the staff approved is a product of the list from that moment - its sightings count at once)
+    if (known) for (const r of this.sql.exec("SELECT a FROM adds WHERE ok = 1").toArray()) known.add(r.a);
     let took = 0, dropped = 0, posted = 0, dear = 0;
     const msrp = new Map(prods.filter(p => p.ms).map(p => [p.a, p.ms]));
     for (const m of list) {

@@ -112,6 +112,10 @@ Nothing is sold. Nothing is shared for advertising. All of it travels over encry
 
 The app does not use your location, contacts, microphone, photos, files, messages or call log.
 
+**No place is kept or sent.** A store's own page shows the place the store uses for you (a town, a ZIP code, your store). Restalker
+(the app and the PC program) does not keep that in its records and does not put it into any report: the words of a page that could
+not be read are not recorded at all - only a plain reason (blocked, not found, sign-in needed, cut off).
+
 ## Keeping and deleting
 
 Everything the relay holds expires by itself, at the times given above for each kind of data. You can stop sending at any time:

@@ -177,7 +177,10 @@ for i in range(30):
 time.sleep(3)
 kids = {k.pid for k in me.children(recursive=True)}
 c = cpu_monitor.census(psutil, me)
-print("CENSUS " + json.dumps({"found": pid is not None, "is_child": pid in kids, "part_mb": round(c["parts"].get("memtest", 0)), "strays": c["strays"], "browsers": c["browsers"].get("memtest", 0)}))
+print("CENSUS " + json.dumps({"found": pid is not None, "is_child": pid in kids, "part_mb": round(c["parts"].get("memtest", 0)), "strays": c["strays"], "browsers": c["browsers"].get("memtest", 0),
+                           "open_s": round(time.time() - float((c.get("born") or {}).get("memtest") or 0)) if (c.get("born") or {}).get("memtest") else None,
+                           "age_rule": (memguard.decide(time.time(), 64.0, 30.0, {"memtest": 0.5}, 0.2, {}, False, {"memtest": 7 * 3600.0}) or [None, None])[:2],
+                           "size_rule": [(memguard.decide(1e6 + dt, 64.0, 30.0, {"memtest": 3.5}, 0.2, st_) or [None, None])[0] for st_ in [{}] for dt in (0, 301)]}))
 # the working set is handed back to Windows (what the housekeeping does every 5 minutes): "in use" drops, "taken" stays
 try:
     import hygiene
@@ -217,6 +220,8 @@ print("ACT " + json.dumps({"decision": list(d) if d else None, "closed": n, "sti
     out.append(("Windows gives the figure the guard goes by (what a process has taken)", bool(f.get("private"))))
     out.append(("a marked browser that is NOT the program's child is found and what it took is counted (300 MB taken -> counted %s MB)" % c.get("part_mb"),
                 bool(c.get("found")) and c.get("is_child") is False and (c.get("part_mb") or 0) >= 290 and (c.get("strays") or 0) >= 1))
+    out.append(("v171: the guard knows how long that window has been open (%s s), starts a window fresh after 6 hours open, and one over 3 GB after 5 minutes" % c.get("open_s"),
+                c.get("open_s") is not None and 0 <= c["open_s"] < 900 and c.get("age_rule") == ["restart", "memtest"] and c.get("size_rule") == [None, "restart"]))
     out.append(("after its pages were handed back to Windows, 'in use' fell to %s MB while 'taken' still shows %s MB (the leak the old limits could not see)" % (t.get("in_use_after_mb"), t.get("taken_after_mb")),
                 (t.get("in_use_after_mb") is not None) and t.get("in_use_after_mb") < 150 and (t.get("taken_after_mb") or 0) >= 290))
     out.append(("with the PC short of memory the guard picks that part, and starting it fresh closes it", bool(a.get("decision")) and a["decision"][0] == "restart" and a["decision"][1] == "memtest"

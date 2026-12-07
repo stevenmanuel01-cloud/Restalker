@@ -15,8 +15,9 @@ def src(name):
 import app, lifeline, phonelink, report, amazon_buy, updater, relay, matrix, notify, multibuy, cpu_monitor, memguard, hygiene
 app.log = lambda *a, **k: None
 mods = (app, lifeline, phonelink, report, amazon_buy, updater, relay, notify, multibuy, cpu_monitor, memguard, hygiene)
-check("0 every file says v170", app.KIT_VERSION == "v170" and all(getattr(m, "VERSION", "v170") == "v170" for m in mods),
-      [(m.__name__, getattr(m, "VERSION", None)) for m in mods if getattr(m, "VERSION", "v170") != "v170"])
+NOW = app.KIT_VERSION            # (v171: these checks run against every later release too)
+check("0 every file says the release's version", re.fullmatch(r"v\d{3}", NOW) is not None and int(NOW[1:]) >= 170 and all(getattr(m, "VERSION", NOW) == NOW for m in mods),
+      [(m.__name__, getattr(m, "VERSION", None)) for m in mods if getattr(m, "VERSION", NOW) != NOW])
 check("0b no word of the helper that wrote it is anywhere in the program", not re.search(r"claude|anthropic", "".join(
     open(os.path.join(dp, fn), encoding="utf-8", errors="replace").read() for dp, _, fns in os.walk(P) for fn in fns if fn.endswith((".py", ".js", ".json", ".bat", ".txt", ".html")) and "__pycache__" not in dp), re.I))
 
@@ -183,16 +184,16 @@ check("E9 never while something is being bought", D(T0, GB, 0.5, {"buyer": 30.0}
 stt = fresh()
 b1 = D(T0, GB, 30.0, {"amazon": 20.0}, 0.9, stt); b2 = D(T0 + memguard.OVER_FOR + 1, GB, 30.0, {"amazon": 20.0}, 0.9, stt)
 check("E10 a single part over its ceiling (19 GB on this PC) for 5 minutes is started fresh although the PC has plenty free: a leak is cut off early",
-      b1 is None and b2 and b2[0] == "restart" and b2[1] == "amazon" and "limit 19 GB" in b2[2], (b1, b2))
+      b1 is None and b2 and b2[0] == "restart" and b2[1] == "amazon" and "limit" in b2[2], (b1, b2))
 stt = fresh(); seq = []
-parts8 = {"amazon": 4.0, "walmart": 5.0, "buyer": 6.0, "gamestop": 3.0, "alerts": 2.0}
+parts8 = {"amazon": 2.4, "walmart": 2.6, "buyer": 2.8, "gamestop": 2.0, "alerts": 1.6}      # (v171: all under a window's own 3 GB limit - this is the "PC is short" rule alone)
 for i in range(8):                                    # (the PC stays short although parts are started fresh: something else holds the memory)
     tnow = T0 + i * memguard.ACT_EVERY
     a_ = D(tnow, GB, 0.8, parts8, 0.9, stt)
     if a_ and a_[0] == "restart":
         seq.append(a_[1]); stt["last_act"] = tnow; stt.setdefault("part_at", {})[a_[1]] = tnow
 later = D(T0 + memguard.LOW_SPAN + 8 * memguard.ACT_EVERY, GB, 0.8, parts8, 0.9, stt)
-c1 = D(T0, GB, 30.0, {"amazon": 10.0, "walmart": 11.0, "buyer": 10.0, "gamestop": 9.0}, 0.9, fresh())
+c1 = D(T0, GB, 30.0, {"amazon": 2.5, "walmart": 2.8, "buyer": 2.9, "gamestop": 2.2}, 0.9, fresh())
 check("E11 the PC stays short although three parts were started fresh: it stops there (the memory is somebody else's - no endless restarts); half an hour later it looks again. A big but healthy program alone is no reason to act",
       seq == ["buyer", "walmart", "amazon"] and later and later[0] == "restart" and c1 is None, (seq, later, c1))
 stt = fresh()
@@ -320,7 +321,7 @@ pc_part = src(os.path.join("buyer_engine", "store_content.js"))
 check("H1 the store page part knows a page its store says does not exist, waits for a price that is drawn late, and reads a cart line's name from more than its link",
       "goneWords" in pc_part and "priceWait" in pc_part and "pdpSkuAlt" in pc_part)
 man = json.load(open(os.path.join(P, "buyer_engine", "manifest.json")))
-check("H2 the buying engine's version went up with it", str(man.get("version", "")).startswith("3.23.") and int(str(man["version"]).split(".")[-1]) >= 94 and 'CODE = "v170"' in src(os.path.join("buyer_engine", "bb_engine.js")) or "v170" in src(os.path.join("buyer_engine", "bb_engine.js")), man.get("version"))
+check("H2 the buying engine's version went up with it", str(man.get("version", "")).startswith("3.23.") and int(str(man["version"]).split(".")[-1]) >= 94 and NOW in src(os.path.join("buyer_engine", "bb_engine.js")), man.get("version"))
 
 # (found while preparing this release: the buying browser tells the program which code it runs - the bridge's mark, the Best Buy
 #  engine's and the stores' engine's - and the program takes anything that is not exactly its own version for an OLD engine: it

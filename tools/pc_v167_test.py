@@ -50,7 +50,7 @@ def targets(): return app.load(app.TARGETS_PATH, "targets")["targets"]
 setT([MINE, NOCAP, WM])
 key = matrix.key_of(MINE)
 w0 = c.get("/api/warnings").get_json()["items"]
-check("B1 a product without a cap is a standing warning that cannot be cleared", len(w0) == 1 and w0[0]["kind"] == "nocap" and w0[0]["clear"] is False and w0[0]["product"].startswith("Zendikar Rising"), w0)
+check("B1 a product without a cap carries a warning sign (v171: one you can clear)", len(w0) == 1 and w0[0]["kind"] == "nocap" and w0[0]["clear"] is True and w0[0]["product"].startswith("Zendikar Rising"), w0)
 wid = matrix.warn_add("merged", key, "its price cap is now $455.00, the lower of the two")
 wid2 = matrix.warn_add("merged", key, "its price cap is now $455.00, the lower of the two")
 w1 = c.get("/api/warnings").get_json()["items"]
@@ -59,11 +59,14 @@ m = c.get("/api/matrix").get_json()
 ph = next(p for p in m["products"] if p["key"] == key)
 check("B3 the product's line carries its warning", [w["id"] for w in ph.get("warn") or []] == [wid])
 check("B4 the page draws the icon on the line and in the banner", "mxwarn" in open(os.path.join(P, "matrix_ui.py"), encoding="utf-8").read() and 'id="warnBtn"' in src_app and "function warnGo(" in src_app)
-c.post("/api/warnings", json={"op": "clear", "id": "cap:" + matrix.key_of(NOCAP)})
 c.post("/api/warnings", json={"op": "clear", "id": "nonsense"})
-check("B5 clearing a standing warning or a wrong id changes nothing", len(c.get("/api/warnings").get_json()["items"]) == 2)
+check("B5 clearing a wrong id changes nothing", len(c.get("/api/warnings").get_json()["items"]) == 2)
 w2 = c.post("/api/warnings", json={"op": "clear", "id": wid}).get_json()["items"]
 check("B6 Clear takes the kept warning away for good", [w["kind"] for w in w2] == ["nocap"] and json.load(open(matrix.WARN_FILE))["items"] == [])
+w3 = c.post("/api/warnings", json={"op": "clear", "id": "cap:" + matrix.key_of(NOCAP)}).get_json()["items"]
+check("B6b v171: the no-cap sign can be cleared too - and it is back once a cap was typed and removed", w3 == [] and matrix.key_of(NOCAP) in matrix.UI["nocap_ok"])
+with matrix.LOCK:
+    matrix.UI["nocap_ok"].discard(matrix.key_of(NOCAP))
 matrix._warn["d"] = None
 matrix.warn_add("x", key, "one"); matrix._warn["d"] = None
 check("B7 warnings survive a restart", [w["text"] for w in matrix.warn_list([])] == ["one"])
@@ -189,7 +192,8 @@ setT([MINE]); matrix.warn_clear("all")
 app._adopt_new_link = lambda t: (False, False); app.thumbs.request = lambda k: None
 okn = app._link_apply("B0NOCAP001", {"a": "B0NOCAP001", "n": "Zendikar Rising Collector Booster Box", "c": 0.0, "b": False, "w": True, "k": "box"}, None)
 tn = [t for t in targets() if "B0NOCAP001" in t["url"]]
-check("E15 the phone's product without a cap is in the table, waiting for a cap - not watched, not bought", okn and len(tn) == 1 and tn[0].get("needs_cap") and "max_price" not in tn[0] and matrix.is_off(tn[0]), tn)
+check("E15 the phone's product without a cap is in the table without a cap - watched as on the phone (v171), never bought", okn and len(tn) == 1 and tn[0].get("needs_cap") and "max_price" not in tn[0]
+      and not matrix.is_off(tn[0]) and app.amazon_buy._row_cap(tn[0]) is None, tn)
 check("E16 it shows in the warnings until a cap is typed", any(w["kind"] == "nocap" for w in matrix.warn_list(targets())))
 check("E17 your own product was not touched by that", next(t for t in targets() if t["id"] == "amazon_hobbit") == MINE)
 app.amazon_buy.wanted = lambda a: False
@@ -206,7 +210,7 @@ lp = app._link_read()
 check("E20 an older app on the link: products without a cap are not sent to it (as before)", "B0NOCAP001" not in lp and "B0GXC89N66" in lp, list(lp))
 phonelink.apps_at_least = lambda code, s=None, now=None: True
 lp = app._link_read()
-check("E21 every linked app knows them: they are sent, switched off, marked as without a cap", lp.get("B0NOCAP001", {}).get("nc") is True and lp["B0NOCAP001"]["c"] == 0.0 and lp["B0NOCAP001"]["b"] is False and lp["B0NOCAP001"]["w"] is False, lp.get("B0NOCAP001"))
+check("E21 every linked app knows them: they are sent, marked as without a cap, never to buy; Watch as it is here (v171)", lp.get("B0NOCAP001", {}).get("nc") is True and lp["B0NOCAP001"]["c"] == 0.0 and lp["B0NOCAP001"]["b"] is False and lp["B0NOCAP001"]["w"] is True, lp.get("B0NOCAP001"))
 phonelink.apps_at_least = _real_apps
 
 # ---------------------------------------------------------------- F: linked devices (P20, P21, P22, P11)

@@ -7,7 +7,7 @@ on:
       zip:
         description: "the update zip to test (in releases/)"
         required: true
-        default: "restalker_v170_update.zip"
+        default: "restalker_v171_update.zip"
   # (a work branch: the test runs when the test itself or the copy under test changes there - never on main, where nothing is tested again)
   push:
     branches-ignore: [main]

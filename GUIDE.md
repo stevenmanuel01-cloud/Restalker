@@ -61,8 +61,9 @@ At the very top, next to the version: **Check for updates**, and **Phone**, **Co
 
 **Products** is where you decide what to buy. Each product has three choices:
 
-- **Off**: not watched.
-- **Searching**: watched, never bought.
+- **Off**: not looked at by this device. It shows what the Restalker network last saw (*check now* reads it once).
+- **Searching** (app: Watch): watched and shared with the other Restalkers, never bought. You get a restock message when it is in stock at or under your price cap. Without a price cap you get none - with one exception: when it is back at or under its MSRP - and the product carries a warning sign until you set a cap or clear the sign.
+- **Mute** (a link on the product's line; in the app a switch on its page): no restock or price-drop message for that product. It is still watched, shared and bought. A small star marks it.
 - **Buy**: bought by itself at the next restock at or under its price cap. Once bought it stops; tap *Buy one more* for another.
 - **Show checkout**: while a checkout runs, this button (top banner, or the product's square) puts the live checkout page on your screen. Nothing is pressed for you. Use **Hide** to put it away (it also goes away by itself 5 minutes after the checkout ends). Closing that window stops that checkout.
 
@@ -167,10 +168,10 @@ With both on one phone, ntfy shows the PC's messages and the app does not repeat
 
 | Word | What it means |
 | --- | --- |
-| Off / Searching / Buy (app: Watch / Buy) | Not watched / watched and you are told / bought by itself at or under your cap |
-| Price cap | The most it ever pays for the product. Needed only to buy |
+| Off / Searching / Buy (app: Watch / Buy) | Not looked at / watched, shared, and you are told at or under your cap / bought by itself at or under your cap |
+| Price cap | The most it ever pays for the product. Needed to buy and to be told about a restock (without one: told only at or under MSRP) |
 | In stock | For sale at or under your cap. In the app, "In stock now" = seen for sale in the last 6 hours |
-| Over cap | For sale, but above your cap - not bought |
+| Over cap | In stock, but above your cap (or no cap is set) - no message, not bought |
 | MSRP / TCG | The published price / the TCGplayer market price, for comparing |
 | Trackers | Restock trackers only make Restalker look sooner; it buys only what it reads at the store itself |
 | The Restalker crowd | Every Restalker that shares tells the others when it sees a listed product in stock (product, store, price, time - nothing personal) |
