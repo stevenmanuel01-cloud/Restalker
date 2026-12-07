@@ -286,6 +286,30 @@ samples.DIR = os.path.join(work, "samples_t"); samples._seen.clear()
 samples.save("target_x", "out_of_stock", '<html>{"zip":"75001","storeId":"1375"} Deliver to Plano 75024 <b>Sold out</b></html>', "t", force=True)
 kept = "".join(open(os.path.join(samples.DIR, f), encoding="utf-8").read() for f in os.listdir(samples.DIR))
 ok("P5 a kept page copy holds no place", "75001" not in kept and "1375" not in kept and "Plano" not in kept and "Sold out" in kept, kept[:300])
+# the right version of the product
+import stock_detect as sd, multibuy
+from bs4 import BeautifulSoup
+
+
+def vpage(sel):
+    return ('<html><body><h1>Magic Box</h1><div role="radiogroup"><button role="radio" aria-checked="%s">New $299.99</button>'
+            '<button role="radio" aria-checked="%s">Pre-Owned $249.99</button></div><button>Add to Cart</button></body></html>') % ("true" if sel == "new" else "false", "true" if sel == "pre" else "false")
+
+
+sn, sp = BeautifulSoup(vpage("new"), "html.parser"), BeautifulSoup(vpage("pre"), "html.parser")
+ok("W1 GameStop, the new version selected: in stock as before", sd.other_version(sn) is None and sd._gamestop_status(sn) == "IN_STOCK")
+ok("W2 GameStop, pre-owned selected: its Add to Cart is NOT this product's stock", sd.other_version(sp) == "pre-owned" and sd._gamestop_status(sp) is None, (sd.other_version(sp), sd._gamestop_status(sp)))
+sr = BeautifulSoup('<html><body><h1>X</h1><input type="radio" id="a" name="c" checked><label for="a">Refurbished</label><input type="radio" id="b" name="c"><label for="b">New</label><button>Add to Cart</button></body></html>', "html.parser")
+ok("W3 a ticked choice 'Refurbished' counts the same way", sd.other_version(sr) == "refurbished" and sd._gamestop_status(sr) is None)
+so = BeautifulSoup('<html><body><h1>X</h1><a>Shop pre-owned games</a><button aria-pressed="false">Pre-Owned</button><button>Add to Cart</button></body></html>', "html.parser")
+ok("W4 a version that is only OFFERED (not selected) changes nothing", sd.other_version(so) is None and sd._gamestop_status(so) == "IN_STOCK")
+ok("W5 odd pages do no harm (adversarial)", sd.other_version(BeautifulSoup("", "html.parser")) is None and sd.other_version(BeautifulSoup('<input type="radio" checked>', "html.parser")) is None)
+part = open(os.path.join(PC, "buyer_engine", "store_content.js"), encoding="utf-8").read()
+src_mb = open(os.path.join(PC, "multibuy.py"), encoding="utf-8").read()
+ok("W6 the store buyer: the page part reports the selected version, and a checkout stops on it before anything is pressed",
+   "version: otherVersion()" in part and "function otherVersion()" in part and 'if info.get("version"):' in src_mb
+   and src_mb.index('if info.get("version"):') < src_mb.index('if info.get("soldOut"):'))
+ok("W7 store checkouts: a button that cannot be pressed for another reason than a queue is given 15 seconds, not the queue's long wait", "endPlain = Date.now() + 15000" in part and "if (!queued && Date.now() > endPlain) break;" in part)
 # versions
 bad = []
 for f in os.listdir(PC):
