@@ -264,8 +264,13 @@ class MainActivity : ComponentActivity() {
                         place.startsWith("tab:") -> { openId = null; pager.scrollToPage((place.removePrefix("tab:").toIntOrNull() ?: 0).coerceIn(0, 3)) }
                         place.startsWith("settings:") -> { openId = null; openSecs.clear(); openSecs.add(place.removePrefix("settings:")); goSec.value = place.removePrefix("settings:"); pager.scrollToPage(3) }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // 1.1.16 (found by the tapped-message test, once in 30 phone runs): a SECOND message tapped while the first one's
+                    // page was still being opened. This first one is stopped - and must leave the second one's place alone (until
+                    // 1.1.15 it put it away, and the second tap opened the app without going anywhere).
+                    throw e
                 } catch (e: Exception) { }
-                goTo.value = null
+                if (goTo.value == place) goTo.value = null
             }
         }
         val open = openId?.let { id -> products.firstOrNull { it.id == id } }
@@ -2497,7 +2502,7 @@ class MainActivity : ComponentActivity() {
                     val sc = setScroll
                     if (sc != null) sc.scrollTo((sc.value + (topAt[0] - setTop) - 8f).toInt().coerceIn(0, sc.maxValue))
                 }
-            } catch (e: Exception) { }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
             // (only its own request is put away: when another part is opened meanwhile, this one is stopped in its wait - it must not
             //  take the newer request with it. Round 2 of the phone tests: the part opened next stayed below the screen's edge.)
             if (goSec.value == key) goSec.value = null
