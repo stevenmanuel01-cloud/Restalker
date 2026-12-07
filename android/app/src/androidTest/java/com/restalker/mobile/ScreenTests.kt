@@ -1657,4 +1657,58 @@ class ScreenTests {
             assertEquals("the caps are kept", 64.5, s.product("idB0TEST4902")!!.cap, 0.001)
         } finally { s.restore(before) }
     }
+
+    /** 1.1.16 (owed from 1.1.15, owner 2026-12-04: "phone alerts are still not sending the user directly to the needed area of the
+     *  app"): each kind of message is really shown, its OWN tap target is fired (what a finger on the message does), and the app must
+     *  then be showing that message's place - the product, Bought, Activity, Linked devices, the trackers' part of Settings. */
+    @Test fun t53_a_tapped_message_opens_its_place() {
+        val s = RkApp.store(); val before = kept(s)
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) try { InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(ctx.packageName, android.Manifest.permission.POST_NOTIFICATIONS) } catch (e: Throwable) { }
+            s.products().forEach { s.remove(it.id) }
+            s.setSettings { it.copy(nBuy = true, nNeed = true, nRestock = true) }
+            s.add(com.restalker.mobile.core.Product(id = "tap1", asin = "B0TAPTEST1", name = "Tap Test Collector Booster Box", cap = 100.0, watch = true, buy = false))
+            val pr = s.product("tap1")!!
+            fun tap(what: String, find: (android.service.notification.StatusBarNotification) -> Boolean) {
+                var n: android.service.notification.StatusBarNotification? = null
+                val end = System.currentTimeMillis() + 10_000
+                while (n == null && System.currentTimeMillis() < end) { n = nm.activeNotifications.firstOrNull(find); if (n == null) Thread.sleep(200) }
+                assertTrue("the message is shown: $what (shown now: ${nm.activeNotifications.map { it.notification?.extras?.getCharSequence("android.title") }})", n != null)
+                val pi = n!!.notification.contentIntent
+                assertTrue("the message has a tap target: $what", pi != null)
+                val o = android.app.ActivityOptions.makeBasic()
+                if (android.os.Build.VERSION.SDK_INT >= 34) o.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                pi.send(ctx, 0, null, null, null, null, o.toBundle())
+                nm.cancel(n.id)
+                compose.waitForIdle()
+            }
+            fun title(n: android.service.notification.StatusBarNotification) = n.notification?.extras?.getCharSequence("android.title")?.toString() ?: ""
+            fun shown(tagName: String, what: String) {
+                try { compose.waitUntil(10_000) { try { compose.onNodeWithTag(tagName).assertIsDisplayed(); true } catch (e: AssertionError) { false } } }
+                catch (e: Throwable) { shot("fail_t53_$tagName"); throw AssertionError("after the tap on \"$what\" the app is not showing its place ($tagName)", e) }
+            }
+            val no = Notifier(ctx)
+            // a restock: the product's own page
+            no.restock(pr, 99.0); tap("restock") { it.id == Notifier.idFor("r", pr.id) }
+            shown("product-screen", "restock"); shot("t53_product")
+            compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
+            // a purchase: Bought
+            no.bought(pr, 99.0, "111-0000000-0000001", true); tap("bought") { it.id == Notifier.idFor("b", pr.id) }
+            shown("bought", "bought")
+            // a notice from Restalker: Activity
+            Notifier.notice(ctx, 777L, "Tap test", "A notice."); tap("notice") { it.id == Notifier.idFor("n", "777") }
+            shown("log", "notice")
+            // "your PC went silent": Linked devices, opened
+            Notifier.pcSilent(ctx, "Your PC went silent", "Tap test."); tap("pc silent") { it.id == Notifier.idFor("pc", "silent") }
+            shown("secb-desk", "pc silent"); shot("t53_devices")
+            // the trackers: their part of Settings, opened
+            no.needYou("Tracker alerts are not being heard", "Tap test.", null); tap("trackers") { title(it) == "Tracker alerts are not being heard" }
+            shown("secb-about", "trackers")
+            // a product that needs you (no page of its own): the product
+            no.needYou("Not bought - no cap", "Tap test.", pr); tap("needs you, a product") { title(it) == "Not bought - no cap" }
+            shown("product-screen", "needs you, a product")
+            compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
+        } finally { s.restore(before) }
+    }
 }

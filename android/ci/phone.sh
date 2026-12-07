@@ -137,6 +137,10 @@ waitvc() { for i in $(seq 1 30); do [ "$(vc)" = "$1" ] && return 0; sleep 2; don
 if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEWER TEST COPIES BUILT"; fail=1; else
   v0=$(vc); [ -n "$v0" ] || { echo "VERSION NOT READABLE"; fail=1; }; s1=$(sha256sum apk/next/next1.apk | cut -d' ' -f1); s2=$(sha256sum apk/next/next2.apk | cut -d' ' -f1)
   adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+  # (for D below: Android's "hear notifications" switch on for Restalker, one watched product in the app, watching on)
+  adb shell cmd notification allow_listener $P/$P.TrackerListener >/dev/null 2>&1
+  adb shell am instrument -w -r -e debug false -e class $P.PrepTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_prep.txt 2>&1 || true
+  grep -q "OK (1 test)" instrument_prep.txt || { echo "(the tracker product could not be put in)"; tail -5 instrument_prep.txt; }
   # A) a file that is not the released one: refused
   put apk/next/next1.apk; trig 0000000000000000000000000000000000000000000000000000000000000000 9.9; sleep 12
   if [ -n "$v0" ] && [ "$(vc)" = "$v0" ]; then echo "wrong file refused: OK"; else echo "WRONG FILE WAS INSTALLED"; fail=1; fi
@@ -150,6 +154,20 @@ if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEW
     sleep 65; adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
     put apk/next/next2.apk; trig $s2 1.7.2
     if waitvc $((v0+2)); then echo "next update by itself too: OK (now $(vc))"; else echo "SECOND SELF-UPDATE FAILED"; fail=1; fi
+    # D) 1.1.16 (owed from 1.1.15): right after the app has updated itself, a tracker app's alert must still be heard - checked
+    #    from outside (nothing of the test kit runs in the app): an alert is posted the way another app posts one, every 10 s
+    heardlog() { adb shell run-as $P cat files/log.txt 2>/dev/null | grep -c "Tracker alert" ; }
+    h0=$(heardlog); t0=$(date +%s); got=""
+    for i in $(seq 1 18); do
+      adb shell cmd notification post -S bigtext -t "Amazon restock" rk$i "Amazon restock https://www.amazon.com/dp/B0TRACK777 in stock" >/dev/null 2>&1
+      sleep 10
+      if [ "$(heardlog)" -gt "$h0" ]; then got=$(( $(date +%s) - t0 )); break; fi
+    done
+    echo "listening after the update: $(adb shell dumpsys notification 2>/dev/null | grep -c "$P/$P.TrackerListener") line(s) name it; app running: $(adb shell pidof $P | wc -w)"
+    adb shell run-as $P cat files/tracker_log.txt 2>/dev/null | tail -6 | sed 's/^/journal: /'
+    if [ -n "$got" ] && [ "$got" -le 60 ]; then echo "tracker alert heard after the update: OK (within $got s)"
+    elif [ -n "$got" ]; then echo "TRACKER ALERT HEARD ONLY $got s AFTER THE UPDATE"; fail=1
+    else echo "TRACKER ALERT NOT HEARD AFTER THE UPDATE (3 minutes, 18 alerts)"; fail=1; fi
   else
     sleep 15
     if adb shell dumpsys notification --noredact | grep -q "Restalker update"; then echo "Android $api asks you once (tap Install): OK"
