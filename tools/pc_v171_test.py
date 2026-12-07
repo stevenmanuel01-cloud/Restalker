@@ -79,16 +79,18 @@ ok("P2 a report leaves without the place", "75001" not in got.get("t", "x75001")
 
 # ---- the alert rule
 import matrix, msrp
-matrix.UI["msrp"] = {"setx|box": 100.0}
-tc = {"id": "amazon_setx", "url": "https://www.amazon.com/dp/B0TEST00001", "theme": "setx", "kind": "box", "max_price": 120.0, "active": True}
+tc = {"id": "amazon_setx", "url": "https://www.amazon.com/dp/B0TEST00001", "match_name": "Set X Collector Booster Box", "kind": "box", "max_price": 120.0, "active": True}
 key = matrix.key_of(tc)
-matrix.UI["msrp"] = {key: 100.0}
+_real_for_row = msrp.for_row
+msrp.for_row = lambda k, o=None: ({"value": 100.0, "how": "published", "note": ""} if k == key else _real_for_row(k, o))      # (the published MSRP of the test product)
 tn = dict(tc, id="amazon_setx2"); tn.pop("max_price"); tn["needs_cap"] = True
 ok("A1 with a cap: the cap decides", matrix.alert_cap(tc) == 120.0 and not matrix.no_cap(tc))
 matrix._ACAP.clear()
 ok("A2 without a cap: only at or under MSRP", matrix.no_cap(tn) and matrix.alert_cap(tn) == 100.0, matrix.alert_cap(tn))
+matrix.UI["msrp"] = {key: 55.0}; matrix._ACAP.clear()
+ok("A2b a value typed into an old version's MSRP box does not count (the MSRP is the published one only)", matrix.alert_cap(tn) == 100.0, matrix.alert_cap(tn))
 matrix.UI["msrp"] = {}; matrix._ACAP.clear()
-tu = dict(tn, theme="nomsrp_zzz", id="amazon_zzz")
+tu = dict(tn, match_name="Zzz Unknown Set Collector Booster Box", id="amazon_zzz")
 ok("A3 without a cap and without a known MSRP: nothing counts", matrix.alert_cap(tu) == matrix.NEVER_CAP, matrix.alert_cap(tu))
 ok("A4 a product without a cap is watched (it was not until v170)", matrix.is_off(tn) is False)
 w = matrix.warn_list([tn])
@@ -243,6 +245,11 @@ matrix.set_product(ka, False)
 cand = app._once_candidates()
 tid_b = next(t["id"] for t in targets() if "B0APPROVE1" in t["url"])
 ok("S6 switched off and unknown to the network: read once; known to the network: not read; watched products: not in that list", cand == [tid_b] or (tid_b in cand and tid_a not in cand and "amazon_hobbit" not in cand), cand)
+app._once_save({tid_b: time.time()})
+ok("S6b a product that had its one reading is not read again within a week - also not after the program was started again", tid_b not in app._once_candidates())
+app._once_save({tid_b: time.time() - 8 * 86400})
+ok("S6c ... after a week it is", tid_b in app._once_candidates())
+app._once_save({})
 tb = next(t for t in targets() if t["id"] == tid_b)
 matrix.once_add(tid_b)
 ok("S7 its one reading: the reader takes it, although it stays switched off for everything else", matrix.is_off(tb) and not matrix.not_read(tb))
