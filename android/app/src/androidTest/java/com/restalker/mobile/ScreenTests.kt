@@ -1664,6 +1664,7 @@ class ScreenTests {
      *  then be showing that message's place - the product, Bought, Activity, Linked devices, the trackers' part of Settings. */
     @Test fun t53_a_tapped_message_opens_its_place() {
         val s = RkApp.store(); val before = kept(s)
+        val firstIntent = compose.activity.intent
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         try {
             if (android.os.Build.VERSION.SDK_INT >= 33) try { InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(ctx.packageName, android.Manifest.permission.POST_NOTIFICATIONS) } catch (e: Throwable) { }
@@ -1721,6 +1722,11 @@ class ScreenTests {
         } finally {
             s.restore(before)
             try { nm.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.forEach { nm.cancel(it.id) } } catch (e: Throwable) { }
+            // (found by this test's first two runs: a tapped message hands the app's screen a new "intent", and the app keeps it as
+            //  Android asks - after that the test library no longer recognises the screen as the one it opened and waits in vain for
+            //  it to close ("never becomes DESTROYED, last = PAUSED"). The screen itself closes normally; the test puts the first
+            //  intent back so that the library sees it.)
+            try { InstrumentationRegistry.getInstrumentation().runOnMainSync { compose.activity.intent = firstIntent } } catch (e: Throwable) { }
             // (whatever else was opened is closed again, so that the test's own screen can be put away)
             try { InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 for (stg in androidx.test.runner.lifecycle.Stage.values()) for (a in androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stg))
@@ -1746,7 +1752,7 @@ class ScreenTests {
             compose.onNodeWithTag("muted-B0MUTE0001", useUnmergedTree = true).assertIsDisplayed()
             assertTrue("a muted product says so", has("Muted - no alerts"))
             toList(hasTestTag("product-B0NOCAP101"))
-            assertTrue("the no-cap sign is on the card", has("⚠ no cap - no alerts"))
+            assertTrue("the no-cap sign is on the card", has("⚠ no cap"))
             assertTrue("without a cap: in stock, with its price", has("In stock · \$499.00"))
             assertTrue("... and it says no alerts", has("No alerts (no cap)"))
             toList(hasTestTag("product-B0OVER0001"))
@@ -1755,7 +1761,7 @@ class ScreenTests {
             // the sign is cleared: gone from the card (the product is still watched without a cap)
             com.restalker.mobile.core.Warnings.clear(s, "all"); RkApp.changed(); compose.waitForIdle()
             toList(hasTestTag("product-B0NOCAP101"))
-            compose.waitUntil(5_000) { !has("⚠ no cap - no alerts") }
+            compose.waitUntil(5_000) { !has("⚠ no cap") }
             // Mute is a switch on the product's page
             compose.onNodeWithTag("product-B0NOCAP101").performClick(); compose.waitForIdle()
             compose.waitUntil(8_000) { compose.onAllNodesWithTag("product-screen").fetchSemanticsNodes().isNotEmpty() }
@@ -1764,7 +1770,8 @@ class ScreenTests {
             shot("t54_mute")
             compose.onNodeWithTag("mute-B0NOCAP101").performScrollTo().performClick(); compose.waitForIdle()
             compose.waitUntil(5_000) { s.product("n1")?.muted == false }
-            compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("back").performScrollTo().performClick(); compose.waitForIdle()      // (with big text the page's top is scrolled away by now)
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("tab3").fetchSemanticsNodes().isNotEmpty() }
             // the data limit: three choices, Normal to begin with
             assertEquals("normal", s.settings().dataTier)
             compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()

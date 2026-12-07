@@ -32,6 +32,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -237,6 +238,10 @@ class MainActivity : ComponentActivity() {
         val store = RkApp.store()
         val st = remember(r) { store.settings() }
         val products = remember(r) { store.products() }
+        // 1.1.16: the products whose "no cap" sign is up - read HERE, in the part of the screen that is always drawn (it was read in the
+        // top banner of the Watch page: with the banner scrolled away, a card's sign neither came nor went)
+        val signs = remember(r) { try { com.restalker.mobile.core.Warnings.kept(store).filter { it.text.startsWith(com.restalker.mobile.core.Warnings.NO_CAP) }.map { it.asin }.toSet() } catch (e: Exception) { emptySet() } }
+        if (noCapSign.value != signs) noCapSign.value = signs
         // 2.3 (owner: "swipe left and right to change between watch, bought, activity, and settings")
         val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 4 })
         val scope = rememberCoroutineScope()
@@ -256,7 +261,7 @@ class MainActivity : ComponentActivity() {
                     when {
                         place.startsWith("product:") -> { val id = place.removePrefix("product:"); if (products.any { it.id == id }) openId = id else { openId = null; pager.scrollToPage(0) } }
                         place.startsWith("tab:") -> { openId = null; pager.scrollToPage((place.removePrefix("tab:").toIntOrNull() ?: 0).coerceIn(0, 3)) }
-                        place.startsWith("settings:") -> { openId = null; openSecs.clear(); openSecs.add(place.removePrefix("settings:")); pager.scrollToPage(3) }
+                        place.startsWith("settings:") -> { openId = null; openSecs.clear(); openSecs.add(place.removePrefix("settings:")); goSec.value = place.removePrefix("settings:"); pager.scrollToPage(3) }
                     }
                 } catch (e: Exception) { }
                 goTo.value = null
@@ -583,7 +588,6 @@ class MainActivity : ComponentActivity() {
                                 // 1.1.13 (owner, 2026-12-02: "a warning icon displayed somewhere in the top banner which can be clicked and
                                 // list the current warnings to be cleared"): shown only while there is one
                                 val warns = remember(r) { try { com.restalker.mobile.core.Warnings.all(store) { k -> WatchService.instance?.engine?.storeNote(k) } } catch (e: Exception) { emptyList() } }
-                                noCapSign.value = remember(warns) { warns.filter { it.text.startsWith(com.restalker.mobile.core.Warnings.NO_CAP) }.map { it.asin }.toSet() }
                                 // 1.1.14 (owner: "an optional update push to add new products as they come out"): shown only while the
                                 // central list has products this device has not been offered yet
                                 val fresh = remember(r) { try { com.restalker.mobile.core.Catalog.offered(store) } catch (e: Exception) { emptyList() } }
@@ -1220,6 +1224,7 @@ class MainActivity : ComponentActivity() {
     private fun openStorePage(u: String) = openOutside(com.restalker.mobile.core.Extras.paidLink(u, RkApp.extras()).first)
     private fun paid(u: String): Boolean = try { com.restalker.mobile.core.Extras.paidLink(u, RkApp.extras()).second } catch (e: Exception) { false }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     fun ProductCard(p: Product, deskBuys: Boolean, tag: String = "product-${p.asin}", bought: Int = 0, onClick: () -> Unit) {
         val (c, bg, fg) = chip(p)
@@ -1237,11 +1242,12 @@ class MainActivity : ComponentActivity() {
                     if (p.muted) Text("✱", color = Look.Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp).testTag("muted-${p.asin}"))
                     if (attnSeenKey("product:" + p.asin)) Box(Modifier.padding(start = 6.dp)) { AttnMark("attn-${p.asin}", 18) }     // 2.15
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
-                    Chip(c, bg, fg, Modifier.testTag("pstatus-${p.asin}"))
+                // (1.1.16: the cap goes onto a line of its own when the status is long - "In stock, over cap · $150.00" - instead of being cut off)
+                FlowRow(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Chip(c, bg, fg, Modifier.align(Alignment.CenterVertically).testTag("pstatus-${p.asin}"), lines = 2)      // (big text: the price goes onto a second line, it is not lost)
                     // 1.1.16: watched without a cap - the warning sign stays until you clear it (the list of warnings) or set a cap
-                    Text(if (p.cap > 0) "  cap \$${Engine.money(p.cap)}" else if (p.watch && p.asin in noCapSign.value) "  ⚠ no cap - no alerts" else if (p.watch) "  no cap" else "  no cap yet",
-                        color = if (p.cap > 0) Look.Muted else Look.AmberText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("capline-${p.asin}"))
+                    Text(if (p.cap > 0) "cap \$${Engine.money(p.cap)}" else if (p.watch && p.asin in noCapSign.value) "⚠ no cap" else if (p.watch) "no cap" else "no cap yet",
+                        color = if (p.cap > 0) Look.Muted else Look.AmberText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).testTag("capline-${p.asin}"))
                 }
                 Text(buyLine(p, deskBuys), color = if (p.inProgress) Look.Teal else if (p.attempted) Look.Red else Look.Muted, fontSize = 12.sp,
                     fontWeight = if (p.inProgress) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 4.dp))
@@ -2414,6 +2420,8 @@ class MainActivity : ComponentActivity() {
     /** 2.12: the Settings part that is open (all start folded: one line each - its name and where it stands). 2.15 (owner: "only one
      *  selection should be made at a time (if i select "notifications" then previously opened selections will automatically minimize)"). */
     private val openSecs = mutableStateListOf<String>()
+    /** 1.1.16: the part of Settings a tapped message opened - the page scrolls to it (with big text it was below the screen's edge). */
+    private val goSec = mutableStateOf<String?>(null)
     private val warnOpen = mutableStateOf(false)            // 1.1.13: the warnings list (Watch, the banner)
     private val removing = mutableStateOf<Pair<String, String>?>(null)      // 1.1.14: Linked devices, Remove (asked first)
     private val newOpen = mutableStateOf(false)             // 1.1.14: the new products of the central list (Watch, the banner)
@@ -2466,13 +2474,19 @@ class MainActivity : ComponentActivity() {
     /** 2.12: one folding part of Settings - tap the line to open or close it. 2.15 (owner: "lets make all options the navy color (to look
      *  like the "desktop linked" option. Then when a selection is made, the dropdown has a clear color distinction between the header and
      *  the included options below it"): a navy header; what is inside sits in white, framed by the navy. [attn]: where its red mark is. */
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @Composable
     fun Section(key: String, title: String, summary: String, @Suppress("UNUSED_PARAMETER") navy: Boolean = true, summaryColor: Color = Look.Muted, mascot: Boolean = false,
                 titleTag: String? = null, summaryTag: String? = null, attn: String? = null, content: @Composable ColumnScope.() -> Unit) {
         val open = key in openSecs
         val warn = summaryColor == Look.Red
         val mark = attn != null && attnOn(attn)
-        Column(Modifier.fillMaxWidth().background(Look.Navy, Look.card).testTag("sec-$key")) {
+        val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        if (open && goSec.value == key) LaunchedEffect(key) {
+            try { kotlinx.coroutines.delay(300); bring.bringIntoView() } catch (e: Exception) { }
+            goSec.value = null
+        }
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(Look.Navy, Look.card).testTag("sec-$key")) {
             Row(Modifier.fillMaxWidth().clickable {
                     if (open) openSecs.remove(key) else { openSecs.clear(); openSecs.add(key); if (attn != null) attnTap(attn) }
                 }.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 44.dp).testTag("sech-$key"), verticalAlignment = Alignment.CenterVertically) {
@@ -2519,7 +2533,7 @@ class MainActivity : ComponentActivity() {
                 "In stock now" to "Seen for sale in the last 6 hours. Older than that it says \"Was in stock\" in grey.",
                 "Last seen ... ago" to "How old the newest reading is - from this phone, your PC or the other Restalkers, whichever is newest. A watched product is looked at all day; one that is not watched gets the network's reading when the app starts.",
                 "In stock, over cap" to "For sale, but above your cap - not bought and no message.",
-                "⚠ no cap - no alerts" to "The product is watched without a price cap: no restock message for it (only at or under its MSRP). Set a cap to be told at your price, or clear the sign in the list of warnings.",
+                "⚠ no cap" to "The product is watched without a price cap: no restock message for it (only at or under its MSRP). Set a cap to be told at your price, or clear the sign in the list of warnings.",
                 "✱ (a small star)" to "You muted this product: no restock or price-drop message for it. Switch Mute off on its page.",
                 "Missed (sold out)" to "It sold out before the order went through. Nothing was bought.",
                 "Checkout (2 tries)" to "Restalker tried twice during the same restock.",

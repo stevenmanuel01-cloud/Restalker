@@ -160,12 +160,15 @@ if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEW
     heardlog() { adb shell run-as $P cat files/rk/tracker_log.txt 2>/dev/null | grep -c "handed to the watcher" ; }
     h0=$(heardlog); t0=$(date +%s); got=""
     for i in $(seq 1 18); do
-      adb shell cmd notification post -S bigtext -t "Amazon restock" rk$i "Amazon restock https://www.amazon.com/dp/B0TRACK777 in stock" >/dev/null 2>&1
+      # (ONE string for the phone's own shell: handed over word by word, "Amazon restock" fell apart - the first two runs posted a
+      #  notice titled "Amazon" with the text "rk1", which is no restock alert, so nothing could be heard)
+      adb shell "cmd notification post -S bigtext -t 'Amazon restock' rk$i 'Amazon restock https://www.amazon.com/dp/B0TRACK777 in stock'" > post_out.txt 2>&1
+      [ "$i" = "1" ] && echo "the alert as the phone shows it: $(adb shell dumpsys notification --noredact 2>/dev/null | grep -m1 -o 'android.title=String (Amazon restock)' || echo 'NOT FOUND among the notices') $(head -c 120 post_out.txt | tr '\n' ' ')"
       sleep 10
       if [ "$(heardlog)" -gt "$h0" ]; then got=$(( $(date +%s) - t0 )); break; fi
     done
     echo "listening after the update: $(adb shell dumpsys notification 2>/dev/null | grep -c "$P/$P.TrackerListener") line(s) name it; app running: $(adb shell pidof $P | wc -w)"
-    adb shell run-as $P cat files/rk/tracker_log.txt 2>/dev/null | tail -6 | sed 's/^/journal: /'
+    adb shell run-as $P cat files/rk/tracker_log.txt 2>/dev/null | tail -8 | sed 's/^/journal: /'; echo
     if [ -n "$got" ] && [ "$got" -le 60 ]; then echo "tracker alert heard after the update: OK (within $got s)"
     elif [ -n "$got" ]; then echo "TRACKER ALERT HEARD ONLY $got s AFTER THE UPDATE"; fail=1
     else echo "TRACKER ALERT NOT HEARD AFTER THE UPDATE (3 minutes, 18 alerts)"; fail=1; fi
