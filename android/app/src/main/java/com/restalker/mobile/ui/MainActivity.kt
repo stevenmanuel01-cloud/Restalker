@@ -32,7 +32,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1948,7 +1949,9 @@ class MainActivity : ComponentActivity() {
         val alertCh = remember(r, st.alertTopic) { DeskLink.alertChannel() }
         // 2.12 (owner: "Settings should be organized into a hierarchy where the full options aren't displayed until they are selected. This
         // holds true for pretty much everything on that tab"): each part is one line - its name and where it stands - and opens when tapped
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("settings").padding(bottom = 24.dp)) {
+        val setSc = rememberScrollState()
+        setScroll = setSc
+        Column(Modifier.fillMaxSize().onGloballyPositioned { setTop = it.positionInRoot().y }.verticalScroll(setSc).testTag("settings").padding(bottom = 24.dp)) {
             TabHeader("Settings")
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // ---- the desktop link
@@ -2422,6 +2425,8 @@ class MainActivity : ComponentActivity() {
     private val openSecs = mutableStateListOf<String>()
     /** 1.1.16: the part of Settings a tapped message opened - the page scrolls to it (with big text it was below the screen's edge). */
     private val goSec = mutableStateOf<String?>(null)
+    private var setScroll: androidx.compose.foundation.ScrollState? = null      // (the Settings page's own scrolling, and where the page begins on the screen)
+    private var setTop = 0f
     private val warnOpen = mutableStateOf(false)            // 1.1.13: the warnings list (Watch, the banner)
     private val removing = mutableStateOf<Pair<String, String>?>(null)      // 1.1.14: Linked devices, Remove (asked first)
     private val newOpen = mutableStateOf(false)             // 1.1.14: the new products of the central list (Watch, the banner)
@@ -2474,19 +2479,29 @@ class MainActivity : ComponentActivity() {
     /** 2.12: one folding part of Settings - tap the line to open or close it. 2.15 (owner: "lets make all options the navy color (to look
      *  like the "desktop linked" option. Then when a selection is made, the dropdown has a clear color distinction between the header and
      *  the included options below it"): a navy header; what is inside sits in white, framed by the navy. [attn]: where its red mark is. */
-    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @Composable
     fun Section(key: String, title: String, summary: String, @Suppress("UNUSED_PARAMETER") navy: Boolean = true, summaryColor: Color = Look.Muted, mascot: Boolean = false,
                 titleTag: String? = null, summaryTag: String? = null, attn: String? = null, content: @Composable ColumnScope.() -> Unit) {
         val open = key in openSecs
         val warn = summaryColor == Look.Red
         val mark = attn != null && attnOn(attn)
-        val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        // 1.1.16: a part that a tapped message opened is scrolled to the top of the page (with big text it lay below the screen's
+        // edge). Where it stands on the page is measured, and the page is moved there - twice, because what is inside it is drawn
+        // a moment after its headline.
+        val topAt = remember { floatArrayOf(0f) }
         if (open && goSec.value == key) LaunchedEffect(key) {
-            try { kotlinx.coroutines.delay(300); bring.bringIntoView() } catch (e: Exception) { }
-            goSec.value = null
+            try {
+                for (pass in 0 until 2) {
+                    kotlinx.coroutines.delay(300)
+                    val sc = setScroll
+                    if (sc != null) sc.scrollTo((sc.value + (topAt[0] - setTop) - 8f).toInt().coerceIn(0, sc.maxValue))
+                }
+            } catch (e: Exception) { }
+            // (only its own request is put away: when another part is opened meanwhile, this one is stopped in its wait - it must not
+            //  take the newer request with it. Round 2 of the phone tests: the part opened next stayed below the screen's edge.)
+            if (goSec.value == key) goSec.value = null
         }
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(bring).background(Look.Navy, Look.card).testTag("sec-$key")) {
+        Column(Modifier.fillMaxWidth().onGloballyPositioned { topAt[0] = it.positionInRoot().y }.background(Look.Navy, Look.card).testTag("sec-$key")) {
             Row(Modifier.fillMaxWidth().clickable {
                     if (open) openSecs.remove(key) else { openSecs.clear(); openSecs.add(key); if (attn != null) attnTap(attn) }
                 }.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 44.dp).testTag("sech-$key"), verticalAlignment = Alignment.CenterVertically) {
