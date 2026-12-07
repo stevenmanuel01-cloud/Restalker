@@ -80,7 +80,7 @@ fun RkTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = Look.
 /** A small rounded label (the stock state of a product). */
 @Composable
 fun Chip(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, lines: Int = 1) {
-    Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = lines, lineHeight = 16.sp,
+    Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = lines,
         modifier = modifier.background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 3.dp))
 }
 

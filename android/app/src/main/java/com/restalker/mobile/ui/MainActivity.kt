@@ -2095,10 +2095,11 @@ class MainActivity : ComponentActivity() {
                     // data the app may use an hour, on every kind of connection - its own looks wait while the hour's share is used up
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("data-limit")) {
                         Text("Data limit", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            listOf("low" to "Low · 2 MB/h", "normal" to "Normal · 5", "high" to "High · 20").forEach { (v, l) ->
-                                FilterChip(st.dataTier == v, { store.setSettings { it.copy(dataTier = v) }; store.log("Data limit: ${com.restalker.mobile.core.DataBudget.words(v)}.") }, { Text(l, fontSize = 13.sp) },
-                                    Modifier.padding(end = 6.dp).testTag("data-$v"))
+                        // (the three choices go onto a second line when they do not fit - with big text the third one was squeezed into a sliver)
+                        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("low" to "Low · 2 MB/h", "normal" to "Normal · 5 MB/h", "high" to "High · 20 MB/h").forEach { (v, l) ->
+                                FilterChip(st.dataTier == v, { store.setSettings { it.copy(dataTier = v) }; store.log("Data limit: ${com.restalker.mobile.core.DataBudget.words(v)}.") }, { Text(l, fontSize = 13.sp, maxLines = 1) },
+                                    Modifier.testTag("data-$v"))
                             }
                         }
                         val used = remember(r) { try { WatchService.instance?.engine?.budget?.usedLastHour() } catch (e: Exception) { null } }
