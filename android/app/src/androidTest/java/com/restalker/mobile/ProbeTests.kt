@@ -125,6 +125,99 @@ class ProbeTests {
             fetch(drawn, "Best Buy quick check (button words)", "https://www.bestbuy.com/robots.txt",
                 "https://www.bestbuy.com/api/tcfb/model.json?paths=" + java.net.URLEncoder.encode("[[\"shop\",\"buttonstate\",\"v5\",\"item\",\"skus\",[6620416,6678107,6678101],\"conditions\",\"NONE\",\"destinationZipCode\",\"10001\",\"storeId\",\"\",\"context\",\"cyp\",\"addAll\",\"false\"]]", "UTF-8") + "&method=get")
         }
+        if (only.split(",").contains("deep")) {
+            // a page of its own (as the app's sign-in window makes it), with what the page itself complains about written down
+            val SEE2 = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
+                "var ins=[].slice.call(document.querySelectorAll('input,select')).filter(vis).slice(0,12).map(function(e){return (e.type||e.tagName)+':'+(e.name||e.id||'').slice(0,30)});" +
+                "var bt=[].slice.call(document.querySelectorAll('button,a[role=button],input[type=submit]')).filter(vis).slice(0,12).map(function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().slice(0,40)});" +
+                "return JSON.stringify({u:location.href.slice(0,120),t:document.title.slice(0,80),len:(document.body&&document.body.innerText||'').length,inputs:ins,buttons:bt," +
+                "pk:(typeof window.PublicKeyCredential),words:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,300)})}catch(e){return 'ERR '+e}})()"
+            fun raw(label: String, url: String, face: String?, webauthn: Boolean, waitMs: Long, after: String? = null) {
+                try {
+                    var w: android.webkit.WebView? = null
+                    val notes = java.util.Collections.synchronizedList(ArrayList<String>())
+                    main {
+                        val v = android.webkit.WebView(ctx); w = v
+                        v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true; v.settings.databaseEnabled = true
+                        val own = v.settings.userAgentString
+                        if (face != null) AmazonWeb.applyFace(v.settings, own, face)
+                        if (webauthn) try {
+                            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_AUTHENTICATION))
+                                androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(v.settings, androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+                            else notes.add("WEB_AUTHENTICATION not supported by this WebView")
+                        } catch (e: Throwable) { notes.add("webauthn: $e") }
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(v, true)
+                        v.webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR && notes.size < 14) notes.add("console: " + m.message().take(200) + " @" + (m.sourceId() ?: "").takeLast(50))
+                                return true
+                            }
+                        }
+                        v.webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onReceivedError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
+                                if (notes.size < 14) notes.add("load error ${e.errorCode} ${e.description} " + (if (r.isForMainFrame) "MAIN " else "") + r.url.toString().take(90))
+                            }
+                            override fun onReceivedHttpError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceResponse) {
+                                if (notes.size < 14 && (r.isForMainFrame || e.statusCode >= 403)) notes.add("http ${e.statusCode} " + (if (r.isForMainFrame) "MAIN " else "") + r.url.toString().take(90))
+                            }
+                        }
+                        v.layout(0, 0, 1080, 1920)
+                        v.loadUrl(url)
+                    }
+                    Thread.sleep(waitMs)
+                    fun ev(js: String): String {
+                        val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                        main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }
+                        l.await(20, java.util.concurrent.TimeUnit.SECONDS); return (ref.get() ?: "(none)")
+                    }
+                    say("DEEP $label [face=${face ?: "the phone's own"}, passkeys=${webauthn}] " + ev(SEE2).take(1500) + "\n  NOTES: " + notes.joinToString(" | ").take(2200))
+                    if (after != null) say("DEEP $label -> " + ev(after).take(3000))
+                    main { try { w?.destroy() } catch (e: Throwable) { } }
+                } catch (e: Throwable) { say("DEEP $label FAILED: $e") }
+            }
+            val tgLogin = "https://www.target.com/login?client_id=ecom-web-1.0.0&ui_namespace=ui-default&back_button_action=browser&keep_me_signed_in=true&kmsi_default=false&actions=create_session_signin"
+            raw("Target sign-in address", tgLogin, "tablet", false, 18_000)
+            raw("Target sign-in address", tgLogin, "desktop", false, 18_000)
+            raw("Target sign-in address", tgLogin, "tablet", true, 18_000)
+            raw("Target sign-in address", tgLogin, "desktop", true, 18_000)
+            raw("Target sign-in address", tgLogin, null, false, 18_000)
+            raw("Target sign-in address", tgLogin, null, true, 18_000)
+            val bb = "https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7"
+            raw("Best Buy product page", bb, null, false, 12_000)
+            // the product page asked for as a small request from Best Buy's own small page (the way its quick check is asked)
+            val FETCH = "(function(){window.__f='wait';fetch('$bb',{credentials:'include'}).then(function(r){return r.text().then(function(t){var m=/\"sku(?:Id)?\"\\s*:\\s*\"?(\\d{5,9})/.exec(t);var pr=/\"(?:customerPrice|currentPrice)\"\\s*:\\s*([\\d.]+)/.exec(t);" +
+                "window.__f=JSON.stringify({status:r.status,len:t.length,title:(/<title[^>]*>([^<]{0,90})/.exec(t)||[])[1]||'',sku:m&&m[1],price:pr&&pr[1],atc:/add to cart/i.test(t),soldout:/sold out|coming soon|unavailable nearby/i.test(t)})})}).catch(function(e){window.__f='ERR '+e});return 'asked'})()"
+            raw("Best Buy small page, then its product page as a small request", "https://www.bestbuy.com/robots.txt", "tablet", false, 6_000, FETCH)
+            Thread.sleep(9_000)
+            // Amazon's quick look: the same question asked from Amazon's small page (as the app does) and from a product's own page
+            fun amz(label: String, base: String, n: Int, gapMs: Long) {
+                try {
+                    var w: android.webkit.WebView? = null
+                    main { val v = android.webkit.WebView(ctx); w = v; v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                        AmazonWeb.applyFace(v.settings, v.settings.userAgentString, "desktop"); v.layout(0, 0, 1080, 1920); v.loadUrl(base) }
+                    Thread.sleep(9_000)
+                    val asins = listOf("B0GXC89N66", "B0H6H2VXJB", "B0GWS8DC8C", "B0FP44WBMF", "B0DTRPG4NC", "B09SVPC9BH")
+                    val out = StringBuilder(); var ok = 0; var refused = 0; var other = 0; var first = -1
+                    for (i in 0 until n) {
+                        val a = asins[i % asins.size]
+                        val js = "(function(){window.__q='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$a&pc=dp',{credentials:'include',cache:'no-store',referrer:'https://www.amazon.com/dp/$a'}).then(function(r){return r.text().then(function(t){" +
+                            "window.__q=r.status+':'+t.length+':'+(/id=\"aod-offer\"|aod-container|all-offers-display|aod-pinned-offer/.test(t)?'list':(/api-services-support@amazon\\.com|Type the characters you see|validateCaptcha|not a robot/i.test(t.slice(0,12000))?'robot':'other'))})}).catch(function(e){window.__q='ERR'});return 1})()"
+                        main { try { w!!.evaluateJavascript(js, null) } catch (e: Throwable) { } }
+                        Thread.sleep(gapMs)
+                        val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                        main { try { w!!.evaluateJavascript("window.__q") { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }
+                        l.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        val r = (ref.get() ?: "").trim('"')
+                        when { r.endsWith(":list") -> ok++; r.endsWith(":robot") -> { refused++; if (first < 0) first = i + 1 }; else -> other++ }
+                        if (i < 6 || r.endsWith(":robot") && refused <= 3 || !r.endsWith(":list") && other <= 3) out.append(" #${i + 1}=$r")
+                    }
+                    say("AMAZON QUICK LOOK $label: $n asked every ${gapMs / 1000} s - answered with the list $ok, refused (robot check) $refused (the first at #$first), other $other;$out")
+                    main { try { w?.destroy() } catch (e: Throwable) { } }
+                } catch (e: Throwable) { say("AMAZON QUICK LOOK $label FAILED: $e") }
+            }
+            amz("from Amazon's small page (the app's way)", "https://www.amazon.com/robots.txt", 60, 4_000)
+            amz("from a product's own page", "https://www.amazon.com/dp/B0GXC89N66", 60, 4_000)
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
