@@ -27,7 +27,7 @@ object LinkCrypto {
         return if (sec.size == 32) ("rkl-" + m.groupValues[1]) to sec else null
     }
 
-    /** (tests only: the desktop makes the codes) */
+    /** A new link code. The desktop makes its own; 1.1.17: a phone makes one too, to link phones and tablets without a PC. */
     fun make(): String {
         val ch = (1..24).map { ABC[rnd.nextInt(ABC.length)] }.joinToString("")
         val sec = ByteArray(32).also { rnd.nextBytes(it) }
@@ -164,8 +164,12 @@ class Link(private val store: Store, private val net: LinkNet,
         try { store.writeFile("link_gone.json", MiniJson.write(mapOf("d" to (goneLocal() + id).toList().takeLast(20)))) } catch (e: Exception) { return false }
         snapPhones = dev to ph.filterKeys { it != id }
         try { postGo(linkedMapOf("rmd" to id)) } catch (e: Exception) { }
+        dirtyNow()          // (1.1.17: this device's next post carries the removal - every other device leaves it out by itself, with or without a PC)
         return true
     }
+    /** 1.1.17: every device removed on this link, as far as this device knows (removed here, by the PC, or by another phone). */
+    private fun goneAll(): Set<String> = goneLocal() + ((snap?.second ?: emptyMap())["gone"].asList().mapNotNull { it as? String })
+    private fun dirtyNow() = synchronized(lock) { try { val s = load(); if (LinkCrypto.parse(s.code) != null) { s.dirty = true; save(s) } } catch (e: Exception) { } }
     private fun remember(s: St) {
         val gone = goneLocal() + s.peer["gone"].asList().mapNotNull { it as? String }
         snap = Triple(LinkCrypto.parse(s.code) != null, s.peer, clockMs()); snapPhones = s.dev to s.phones.filterKeys { it !in gone }
@@ -365,22 +369,27 @@ class Link(private val store: Store, private val net: LinkNet,
     fun linked(): Boolean = snap?.first == true
 
     /** Scanning the desktop's code. -> null when linked, or why not. */
-    fun connect(code: String): String? = synchronized(lock) {
+    fun connect(code: String, own: Boolean = false): String? = synchronized(lock) {
         LinkCrypto.parse(code) ?: return "That is not a Restalker link code. On the desktop: Link phone - then scan the code it shows."
         val s = St(code = code.trim(), dev = "p-" + java.lang.Long.toHexString(SecureRandom().nextLong()).take(12), linkedAt = nowS(), dirty = true)
         // our products as the FIRST records (t=1). Until 1.1.11: where the desktop has the same product, the desktop's values won.
         // 1.1.12: both lists are joined (see merge) - nothing of either is lost, and a product both have takes the more careful values
         for ((a, it) in localItems()) s.recs[a] = it.copy(t = FIRST_T, here = true)
         save(s); remember(s); forgetPresence()
-        store.log("Linked with the desktop. Products are shared from now on; the desktop buys while it runs.")
+        store.log(if (own) "A link was started on this device. Scan its code with your other phones and tablets (Settings, Linked devices)." else "Linked. Products are shared from now on.")
         null
     }
+    /** 1.1.17 (the owner, 2026-12-09: "a phone can link with another phone, without a PC ... actually implement a way"): this device
+     *  starts a link of its own; its code is shown as a QR picture for the other devices - and for a PC later, if you like. */
+    fun startOwn(): String? = connect(LinkCrypto.make(), own = true)
+    /** This link's code - shown as a QR picture on this device only, for your other devices to scan. Never sent anywhere. */
+    fun myCode(): String? = synchronized(lock) { load().code.takeIf { LinkCrypto.parse(it) != null } }
 
     fun unlink() = synchronized(lock) {
         val s = load()
         if (LinkCrypto.parse(s.code) != null) { try { postNow(s, bye = true) } catch (e: Exception) {} }
         store.writeFile(FILE, "{}"); snap = Triple(false, emptyMap(), clockMs()); ident = null; forgetPresence()
-        store.log("Unlinked from the desktop - this phone buys on its own again.")
+        store.log("Unlinked - this device buys on its own again.")
     }
 
     // ---- what this phone has now
@@ -483,6 +492,11 @@ class Link(private val store: Store, private val net: LinkNet,
             // to see all devices linked, with options to control the above buying selection manually/remotely"): a change of THIS device's
             // choice made on another device
             msg["set"].asMap()?.let { st -> if (st["d"].asStr() == s.dev) takeSet(st, (msg["nm"].asStr() ?: d).take(40)) }
+            // 1.1.17 (the owner, 2026-12-09: a device removed "over a week ago" still stood in the other phones' lists): what another
+            // phone removed is left out here too - by itself
+            val g = msg["gone"].asList().mapNotNull { (it as? String)?.take(40) }.filter { it.isNotBlank() && it != s.dev }.take(20)
+            if (g.isNotEmpty()) { val have = goneLocal(); if (!have.containsAll(g)) try { store.writeFile("link_gone.json", MiniJson.write(mapOf("d" to (have + g).toList().takeLast(20)))) } catch (e: Exception) { }
+                g.forEach { s.phones.remove(it) } }
             s.phones.keys.filter { (s.phones[it]?.get("at").asDouble() ?: 0.0) < now - 30 * 86400 }.forEach { s.phones.remove(it) }
         } else {
             s.peer = linkedMapOf("d" to (msg["d"].asStr() ?: "").take(20), "r" to (msg["r"].asStr() ?: "").take(10), "at" to (srvTime ?: now),
@@ -615,6 +629,7 @@ class Link(private val store: Store, private val net: LinkNet,
             "rl" to (if (relayOk) 1 else 0),     // 1.0.6: this device reads the relay right now (0: it is not reached - find it on ntfy)
             // ... and a device that reads only ntfy is on this link (heard there by this one): the others then look there with every round
             "nf" to (if (ntfyOnly(s, now)) 1 else 0))
+        goneLocal().let { g -> if (g.isNotEmpty()) o["gone"] = g.toList().takeLast(20) }      // 1.1.17 (older versions and the PC ignore it)
         val set = pendingSet
         set?.let { o["set"] = it }
         if (bye) o["bye"] = true
@@ -942,7 +957,8 @@ class Link(private val store: Store, private val net: LinkNet,
             pr.values.filter { it.r == "desktop" }.maxByOrNull { it.at }?.vn ?: "", syncAgoS = if (pcPost > 0) (t - pcPost).toLong() else -1)
         val st = store.settings()
         out += Device(dev, false, true, myName, st.buyMode, st.failover, 0, 0)
-        ph.filter { (d, v) -> d != dev && t - maxOf(v["at"].asDouble() ?: 0.0, pr[d]?.at ?: 0.0) < 30 * 86400 }.forEach { (d, v) ->
+        val gone = goneAll()
+        ph.filter { (d, v) -> d != dev && d !in gone && t - maxOf(v["at"].asDouble() ?: 0.0, pr[d]?.at ?: 0.0) < 30 * 86400 }.forEach { (d, v) ->
             val post = v["at"].asDouble() ?: 0.0
             val p2 = pr[d]
             val newest = maxOf(post, p2?.at ?: 0.0)
@@ -952,7 +968,8 @@ class Link(private val store: Store, private val net: LinkNet,
                 v["fo"] != false, v["av"].asLong() ?: 0, (t - newest).toLong(), vn, syncAgoS = (t - post).toLong())
         }
         // a phone / tablet known only by its beat (linked, but its first post has not arrived here yet): shown, without a choice to change
-        pr.values.filter { it.r != "desktop" && it.d != dev && !ph.containsKey(it.d) && t - it.at < 30 * 86400 }.sortedBy { it.d }.forEach { p2 ->
+        // (1.1.17: ... but never one that was removed - until 1.1.16 a removed device came back from here and could not be removed)
+        pr.values.filter { it.r != "desktop" && it.d != dev && it.d !in gone && !ph.containsKey(it.d) && t - it.at < 30 * 86400 }.sortedBy { it.d }.forEach { p2 ->
             out += Device(p2.d, false, false, p2.nm.ifBlank { "Phone / tablet ${p2.d.takeLast(4)}" }, "", true, 0, (t - p2.at).toLong(), p2.vn, syncAgoS = -1)
         }
         return out

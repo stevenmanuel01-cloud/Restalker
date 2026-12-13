@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
     private fun scan() {
         try {
             scanner.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
-                .setPrompt("Point at the QR code on the desktop (Link phone)").setBeepEnabled(false).setOrientationLocked(false))
+                .setPrompt("Point at the QR code: on the desktop (Link phone), or on another phone (Settings, Linked devices)").setBeepEnabled(false).setOrientationLocked(false))
         } catch (e: Exception) { linkMsg.value = "The camera could not be opened. Use \"Type the code\" instead." }
     }
     private fun linkWith(code: String) {
@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
         Thread {                                  // (never on the screen's thread: a round may be talking to the network)
             val why = DeskLink.get().connect(code)
             runOnUiThread {
-                linkMsg.value = why ?: "Linked with the desktop. Your products are shared within a minute."
+                linkMsg.value = why ?: "Linked. Your products are shared within a minute."
                 if (why == null) DeskLink.cycleAsync { bump() }
                 bump()
             }
@@ -344,7 +344,7 @@ class MainActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { docShown.value = null }, modifier = Modifier.testTag("doc-close")) { Text("Close") } })
         }
         linkMsg.value?.let { m ->
-            AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Desktop link") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
+            AlertDialog(onDismissRequest = { linkMsg.value = null }, title = { Text("Linking") }, text = { Text(m, modifier = Modifier.testTag("link-msg")) },
                 confirmButton = { TextButton(onClick = { linkMsg.value = null }) { Text("OK") } })
         }
         if (confirmStop.value) AlertDialog(onDismissRequest = { confirmStop.value = false }, title = { Text("Stop watching?") },
@@ -412,10 +412,17 @@ class MainActivity : ComponentActivity() {
 
     /** 2.3: the words for a device's buying choice (chips and lines). */
     private fun modeChip(m: String) = when (m) { "phone" -> "Instead of PC"; "both" -> "Both buy"; else -> "PC only" }
-    private fun modeLine(m: String, fo: Boolean) = when (m) {
-        "phone" -> "Buys on Amazon instead of the PC (the PC keeps watching and tells it at once)."
-        "both" -> "Buys too, alongside the PC - never two orders. While the PC is watching, this phone looks every 10 min and at once when the PC sees a restock."
-        else -> "Watches only, does not buy" + if (fo) " - unless the PC stops." else "."
+    /** 1.1.17: this link's code as a QR picture - drawn on this device only, for another phone or tablet (or a PC) to scan. */
+    @Composable
+    private fun LinkQr(code: String) {
+        val bits = remember(code) { try { com.google.zxing.qrcode.QRCodeWriter().encode(code, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 2)) } catch (e: Exception) { null } }
+        if (bits == null) { Text("The code could not be drawn - use Type the code on the other device.", fontSize = 12.sp, color = Look.AmberText); return }
+        androidx.compose.foundation.Canvas(Modifier.padding(top = 8.dp).size(240.dp).background(Color.White).testTag("link-qr")) {
+            val n = bits.width; val c = size.width / n
+            for (y in 0 until bits.height) for (x in 0 until n) if (bits.get(x, y))
+                drawRect(Color.Black, androidx.compose.ui.geometry.Offset(x * c, y * c), androidx.compose.ui.geometry.Size(c + 0.5f, c + 0.5f))
+        }
     }
     private fun agoS(sec: Long) = when {
         sec < 90 -> "just now"; sec < 3600 -> "${sec / 60} min ago"; sec < 2 * 86400 -> "${sec / 3600} h ago"; else -> "${sec / 86400} days ago" }
@@ -423,9 +430,10 @@ class MainActivity : ComponentActivity() {
     /** 2.3: Settings - the PC, this device and every other linked phone / tablet; each one's buying choice can be changed here. */
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    fun LinkedDevices(st: com.restalker.mobile.core.Settings, r: Int, inSection: Boolean = false) {
+    fun LinkedDevices(st: com.restalker.mobile.core.Settings, r: Int, inSection: Boolean = false, onUnlink: (() -> Unit)? = null) {
         val store = RkApp.store()
-        val list = remember(r, st) { try { DeskLink.get().devices(DeskLink.name()) } catch (e: Exception) { emptyList() } }
+        // (1.1.17, the owner 2026-12-09: "the current device should always appear at the top of the list")
+        val list = remember(r, st) { try { DeskLink.get().devices(DeskLink.name()).sortedBy { !it.me } } catch (e: Exception) { emptyList() } }
         var renaming by remember { mutableStateOf(false) }
         // 1.0.4 (owner, 2026-11-20: "it's showing old data for my pc and tablet. Both of these devices are currently active, so there may
         // be a communication problem"): "heard" is now the newest sign of life (a post on the link, or the device's beat on the Restalker
@@ -440,8 +448,6 @@ class MainActivity : ComponentActivity() {
         val usedUp = quota != null && quota.left <= 0 && (!viaRelay || oldOnes)
         Column(Modifier.fillMaxWidth().then(if (inSection) Modifier else Modifier.background(Color.White, Look.card)).padding(16.dp).testTag("devices")) {
             if (!inSection) Text("Linked devices", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text("Each phone or tablet has its own buying choice. Changing one here changes only that device.",
-                fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
             if (behind >= 0 || usedUp) Text(
                 (if (usedUp) "Today's free messages for this internet connection are used up (${quota!!.limit} of ${quota.limit})" +
                     (if (quota.resetAt > nowMs) " - they start again at ${hm(quota.resetAt)}" else "") +
@@ -465,6 +471,8 @@ class MainActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(d.name + if (d.me) " (this device)" else "", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                         if (d.me) TextButton(onClick = { renaming = true }, modifier = Modifier.testTag("dev-rename")) { Text("Rename") }
+                        // (1.1.17, the owner: "the 'unlink' button can go next to this devices name" - it takes THIS device out of the link)
+                        if (d.me && onUnlink != null) TextButton(onClick = onUnlink, modifier = Modifier.testTag("unlink")) { Text("Unlink", color = Look.Red) }
                         // 1.1.14: a phone / tablet that is not used any more (an old phone, an old version) is removed from the link here
                         if (!d.me && !d.pc) TextButton(onClick = { removing.value = d.id to d.name }, modifier = Modifier.testTag("dev-remove-${d.id}")) { Text("Remove", color = Look.AmberText) }
                     }
@@ -474,18 +482,9 @@ class MainActivity : ComponentActivity() {
                         d.me -> "Version ${shownVersion()}"
                         else -> listOfNotNull(d.vn.takeIf { it.isNotBlank() }?.let { "Version $it" }, (if (alive) "running · " else "") + "heard ${agoS(d.agoS)}").joinToString(" · ")
                     }, fontSize = 12.sp, color = if (d.me || alive) Look.Muted else Look.AmberText, modifier = Modifier.testTag(if (d.me) "dev-heard-me" else if (d.pc) "dev-heard-pc" else "dev-heard-${d.id}"))
-                    if (d.pc) {
-                        val handed = try { DeskLink.get().pcHanded() } catch (e: Exception) { false }
-                        Text(if (handed) "Does not buy on Amazon now: a device below is set to Instead of PC. It keeps watching every store."
-                            else "Buys on Amazon, and watches every store.", fontSize = 12.sp, color = Look.Ink, lineHeight = 16.sp,
-                            modifier = Modifier.padding(top = 2.dp).testTag("dev-pc-line"))
-                    } else if (d.mode.isEmpty()) {
-                        // (1.0.4: known by its beat only - its own first update has not come over the link yet)
-                        Text("Linked. Its buying choice shows here once its first update has arrived.", fontSize = 12.sp, color = Look.Ink, lineHeight = 16.sp,
-                            modifier = Modifier.padding(top = 2.dp).testTag("dev-line-${d.id}"))
-                    } else {
-                        Text(modeLine(d.mode, d.failover), fontSize = 12.sp, color = Look.Ink, lineHeight = 16.sp,
-                            modifier = Modifier.padding(top = 2.dp).testTag("dev-line-${if (d.me) "me" else d.id}"))
+                    // (1.1.17, the owner 2026-12-09: "Remove the narrative below each device, though we want to keep the version and status
+                    //  information" - the lines of explanation are gone; the choice itself stays)
+                    if (!d.pc && d.mode.isNotEmpty()) {
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("pc", "both", "phone").forEach { m ->
                                 FilterChip(d.mode == m, { if (d.mode != m) setMode(d, m, d.failover) }, { Text(modeChip(m)) },
@@ -496,8 +495,6 @@ class MainActivity : ComponentActivity() {
                             Text("Buy if the PC stops", fontSize = 13.sp, modifier = Modifier.weight(1f))
                             Switch(d.failover, { v -> setMode(d, d.mode, v) }, Modifier.testTag(if (d.me) "fo-me" else "fo-${d.id}"), colors = Look.sw())
                         }
-                        if (!d.me) Text("The change reaches it the next time it reads the link (a few minutes; at once if it is open).",
-                            fontSize = 11.sp, color = Look.Muted)
                     }
                 }
             }
@@ -1501,10 +1498,8 @@ class MainActivity : ComponentActivity() {
                     val boughtN = remember(r) { DeskLink.boughtOf(p) }
                     val isMaster = remember(r) { DeskLink.master() }
                     val limitHit = !com.restalker.mobile.core.Limit.mayBuy(boughtN, isMaster)
-                    SwitchRow("Buy when in stock", if (limitHit) com.restalker.mobile.core.Limit.WORDS
-                        else if (deskBuys && p.buy) DeskLink.role().let { r -> when (r) { "pc" -> "Your PC buys it; this phone takes over if the PC stops"; "other" -> "Your other phone / tablet buys it; this one stands by"
-                            else -> "Nobody buys it now: your PC is not running and this device is set not to take over (Settings, Linked devices)" } } else "One order, at or under your cap" +
-                        (if (!isMaster && boughtN > 0) " · limit: $boughtN of ${com.restalker.mobile.core.Limit.MAX} used" else ""),     // (1.1.12: worded apart from "Buy 2 / 3", this order's count)
+                    // (1.1.17, the owner 2026-12-09: "set to buy" with no description underneath - only the purchase limit, when it stops the switch, is still said)
+                    SwitchRow("Set to buy", if (limitHit) com.restalker.mobile.core.Limit.WORDS else "",
                         p.buy && !limitHit, "buy-${p.asin}") { v ->
                         if (v && limitHit) { store.log("${p.label}: ${com.restalker.mobile.core.Limit.WORDS}"); bump(); return@SwitchRow }
                         if (v && p.cap <= 0) { onEdit(p); return@SwitchRow }            // (2.2: a product without a cap gets one first)
@@ -1513,13 +1508,11 @@ class MainActivity : ComponentActivity() {
                     // 2.15 (owner: "the CAP should not be required to watch, but is required for buying"): Watch without a cap - messages
                     // and the crowd at any price; Buy still asks for a cap first
                     // 1.1.16 (owner, 2026-12-06): without a cap - looked at and shared with the others, no message (only at or under its MSRP)
-                    SwitchRow("Watch", if (p.cap > 0) "Looked at all day; a phone message when it comes back at or under your cap"
-                        else if ((p.msrp ?: 0.0) > 0) "Looked at all day and shared with the other Restalkers. No cap set: a phone message only when it comes back at or under its MSRP (\$${Engine.money(p.msrp ?: 0.0)})"
-                        else "Looked at all day and shared with the other Restalkers. No cap set: no phone message - set a cap to be told",
+                    SwitchRow("Watch this product", "",
                         p.watch, "watch-${p.asin}") { v ->
                         store.update(p.id) { it.copy(watch = v) }; if (v) try { WatchService.instance?.engine?.noCapSigns() } catch (e: Exception) { } }
                     HorizontalDivider(color = Look.Line)
-                    SwitchRow("Mute", "No restock or price-drop message for this product (it is still watched, shared and bought when set to Buy). A small star marks it.",
+                    SwitchRow("Mute this product", "",
                         p.muted, "mute-${p.asin}") { v ->
                         store.update(p.id) { it.copy(muted = v) }; store.log("${p.label}: ${if (v) "muted by you - no restock or price-drop message for it" else "Mute off - its messages come again"}.") }
                     HorizontalDivider(color = Look.Line)
@@ -1528,7 +1521,7 @@ class MainActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("How many", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text(qtyText(p).ifEmpty { "One order" } + " · separate orders", fontSize = 12.sp, color = Look.Muted)
+                            Text("(separate orders)", fontSize = 12.sp, color = Look.Muted)
                         }
                         (1..3).forEach { n ->
                             FilterChip(p.qty == n, {
@@ -1609,8 +1602,6 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Other stores", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     // (1.1.11: this device reads those stores too, and buys there at the stores you switched on)
-                    Text("What was last seen there - by this device, or by your PC. Open takes you to that store's page. Restalker buys there only at the stores you switched on (Settings, Other stores).",
-                        color = Look.Muted, fontSize = 11.sp, lineHeight = 15.sp)
                     p.others.forEach { o ->
                         val st = o["st"] as? String ?: ""; val pr = (o["pr"] as? Number)?.toDouble(); val at = (o["at"] as? Number)?.toLong() ?: 0L
                         val u = (o["u"] as? String)?.takeIf { it.startsWith("https://") }
@@ -1950,7 +1941,10 @@ class MainActivity : ComponentActivity() {
         var typing by remember { mutableStateOf(false) }
         var masterAsk by remember { mutableStateOf(false) }
         var confirmUnlink by remember { mutableStateOf(false) }
-        val devCount = remember(r, st) { if (!linked) 0 else try { DeskLink.get().devices(DeskLink.name()).size } catch (e: Exception) { 0 } }
+        // (1.1.17, the owner 2026-12-09: the line "only needs to show '4 devices: 1 desktop, 3 mobile'")
+        val devLine = remember(r, st) { if (!linked) "" else try { DeskLink.get().devices(DeskLink.name()).let { l -> val pcs = l.count { it.pc }
+            "${l.size} device${if (l.size == 1) "" else "s"}: $pcs desktop, ${l.size - pcs} mobile" } } catch (e: Exception) { "Linked" } }
+        var showQr by remember { mutableStateOf(false) }
         val alertCh = remember(r, st.alertTopic) { DeskLink.alertChannel() }
         // 2.12 (owner: "Settings should be organized into a hierarchy where the full options aren't displayed until they are selected. This
         // holds true for pretty much everything on that tab"): each part is one line - its name and where it stands - and opens when tapped
@@ -1963,19 +1957,28 @@ class MainActivity : ComponentActivity() {
                                 // ---- 1.0.2 (owner, 2026-11-19: "we have too many small categories ... condense the options under less categories ... reduce
                 // the total headings by about half"): 6 parts instead of 13 - Linked devices; Amazon, buying and this phone; Notifications;
                 // Products; Community; Help and about
-                Section("desk", "Linked devices", if (linked) "Desktop linked · $devCount devices · " + linkLine.removePrefix("Linked - ").removePrefix("Linked") else "Desktop not linked - tap to link it",
+                Section("desk", "Linked devices", if (linked) devLine else "Not linked - tap to link",
                     navy = true, titleTag = "link-title", summaryTag = "link-state") {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        if (!linked) Text("Link the desktop Restalker: your products stay the same on both, and only one of them buys each product. On the desktop click Link phone, then scan its code.",
+                        if (!linked) Text("Link your devices: your products stay the same on all of them, and only one of them buys each product. Scan the code your PC shows (Link phone) or the code another phone shows here - or start a link on this phone.",
                             color = Look.Muted, fontSize = 13.sp, lineHeight = 18.sp)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { scan() }, colors = Look.btn(),
-                                modifier = Modifier.heightIn(min = 44.dp).testTag("scan")) { Text(if (linked) "Scan again" else "Scan the desktop's QR code", fontWeight = FontWeight.SemiBold) }
+                                modifier = Modifier.heightIn(min = 44.dp).testTag("scan")) { Text(if (linked) "Scan again" else "Scan a QR code", fontWeight = FontWeight.SemiBold) }
                             TextButton(onClick = { typing = true }, modifier = Modifier.testTag("pastecode")) { Text("Type the code", color = Look.Navy) }
-                            if (linked) TextButton(onClick = { confirmUnlink = true }, modifier = Modifier.testTag("unlink")) { Text("Unlink", color = Look.Red) }
+                            // 1.1.17 (the owner, 2026-12-09: "a phone can link with another phone, without a PC ... A QR code where appropriate
+                            // (codes should be able to be minimized separately from the whole section)")
+                            if (linked) TextButton(onClick = { showQr = !showQr }, modifier = Modifier.testTag("showqr")) { Text(if (showQr) "Hide this link's QR code" else "Show this link's QR code", color = Look.Navy) }
+                            else TextButton(onClick = { Thread { val why = try { DeskLink.get().startOwn() } catch (e: Exception) { "It could not be started - try again." }
+                                runOnUiThread { if (why != null) linkMsg.value = why else showQr = true; bump() } }.start() }, modifier = Modifier.testTag("startown")) { Text("Start a link on this phone", color = Look.Navy) }
+                        }
+                        if (linked && showQr) {
+                            val code = remember(r) { try { DeskLink.get().myCode() } catch (e: Exception) { null } }
+                            if (code != null) { LinkQr(code)
+                                Text("On the other phone or tablet: Settings, Linked devices, Scan a QR code. Show it only to your own devices.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp)) }
                         }
                     }
-                    if (linked) { SubHead("Each device and its buying choice"); LinkedDevices(st, r, inSection = true) }
+                    if (linked) LinkedDevices(st, r, inSection = true, onUnlink = { confirmUnlink = true })
                     // 1.0.4 (owner, 2026-11-20: "If a user starts using the program with a mobile device, how do we get them to download and
                     // link their PC? ... Maybe a manual email with a link the program can send which the user can open on their PC?"): the
                     // steps, and "Send me the link" (the phone's own share sheet: e-mail it to yourself, open it on the PC). The link itself
@@ -1987,7 +1990,7 @@ class MainActivity : ComponentActivity() {
                             Text("Restalker for Windows watches every store (Amazon, Target, Walmart, Best Buy, GameStop) and the restock trackers all day, " +
                                 "and tells this phone at once. It is free, and each one works on its own too.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
                             listOf("Type your e-mail address below, tap E-mail me the link, and send the message your mail app shows.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
-                                "In Restalker on the PC click Phone - it shows a code.", "Here, tap Scan the desktop's QR code (above) and point the phone at it. Your products here go to the PC.")
+                                "In Restalker on the PC click Phone - it shows a code.", "Here, tap Scan a QR code (above) and point the phone at it. Your products here go to the PC.")
                                 .forEachIndexed { i, t -> Text("${i + 1}. $t", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink, modifier = Modifier.padding(top = 4.dp)) }
                             // 1.1.15 (owner, 2026-12-05: "the phone app should have a way to push a download link to users PCs ... prompt the
                             // user for an email address ... it should still require manual device linking"): the address is typed right here
@@ -2004,7 +2007,7 @@ class MainActivity : ComponentActivity() {
                                 val to = addr.trim()
                                 val subject = "Restalker for my PC"
                                 val text = "Restalker for Windows - open this on the PC:\n$PC_URL\n\nThe page has the download and the start-up steps.\n\n" +
-                                    "To link the PC with the phone afterwards: in Restalker on the PC click Phone - it shows a code. In the app: Settings, Linked devices, Scan the desktop's QR code."
+                                    "To link the PC with the phone afterwards: in Restalker on the PC click Phone - it shows a code. In the app: Settings, Linked devices, Scan a QR code."
                                 try { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(to) + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text)))) }
                                 catch (e: Exception) {
                                     // (no mail app on this phone: any app that can send a text)
@@ -2420,8 +2423,8 @@ class MainActivity : ComponentActivity() {
             }, confirmButton = { Button(colors = Look.btn(), onClick = { typing = false; linkWith(code) }, modifier = Modifier.testTag("link-save")) { Text("Link") } },
                 dismissButton = { TextButton(onClick = { typing = false }) { Text("Cancel") } })
         }
-        if (confirmUnlink) AlertDialog(onDismissRequest = { confirmUnlink = false }, title = { Text("Unlink the desktop?") },
-            text = { Text("The phone keeps its products and buys on its own again. Products are no longer shared.") },
+        if (confirmUnlink) AlertDialog(onDismissRequest = { confirmUnlink = false }, title = { Text("Unlink this device?") },
+            text = { Text("This device leaves the link. It keeps its products and buys on its own again; products are no longer shared with it. Your other devices stay linked to each other.") },
             confirmButton = { Button(colors = Look.btn(), onClick = { confirmUnlink = false; Thread { DeskLink.get().unlink(); runOnUiThread { bump() } }.start() }, modifier = Modifier.testTag("unlink-yes")) { Text("Unlink") } },
             dismissButton = { TextButton(onClick = { confirmUnlink = false }) { Text("Cancel") } })
     }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsOn
@@ -554,7 +556,7 @@ class ScreenTests {
         compose.onNodeWithTag("link-code").performTextInput(com.restalker.mobile.core.LinkCrypto.make())
         compose.onNodeWithTag("link-save").performClick()
         compose.waitUntil(10_000) { DeskLink.get().linked() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Linked with the desktop", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Your products are shared within a minute", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("OK").performClick(); compose.waitForIdle()
         // (scroll the Settings list itself - with big text the nearest scroll could be the tab swiper)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-desk"))
@@ -568,9 +570,22 @@ class ScreenTests {
         compose.waitUntil(3_000) { RkApp.store().settings().runIcon == icon0 }
         Thread.sleep(500); shot("t12_linked")
         sec("desk")                                                       // (2.15: one part open at a time - notes closed it)
+        // 1.1.17 (the owner, 2026-12-09): the line says how many devices; Unlink stands beside THIS device's name
+        compose.onNodeWithTag("link-state", useUnmergedTree = true).assertTextEquals("1 device: 0 desktop, 1 mobile")
         compose.onNodeWithTag("unlink").performScrollTo().performClick()
         compose.onNodeWithTag("unlink-yes").performClick()
         compose.waitUntil(30_000) { !DeskLink.get().linked() }
+        // 1.1.17: a phone starts a link by itself (no PC); its code is a QR picture that folds away separately
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("startown").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("startown").performScrollTo().performClick()
+        compose.waitUntil(15_000) { DeskLink.get().linked() && compose.onAllNodesWithTag("link-qr").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the link's code is a real one", com.restalker.mobile.core.LinkCrypto.parse(DeskLink.get().myCode()) != null)
+        compose.onNodeWithTag("link-qr").performScrollTo()
+        Thread.sleep(500); shot("t12_link_qr")
+        compose.onNodeWithTag("showqr").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-qr").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("dev-me").assertExists()                    // (the list stays open while the code is folded)
+        DeskLink.get().unlink()
     }
 
     /** 2.3: swiping left / right moves between Watch, Bought, Activity and Settings; pulling down refreshes; Settings, Linked devices:
@@ -605,7 +620,10 @@ class ScreenTests {
         compose.waitUntil(3_000) { RkApp.store().settings().buyMode == "pc" }
         compose.onNodeWithTag("fo-me").performScrollTo().performClick()
         compose.waitUntil(3_000) { !RkApp.store().settings().failover }
-        compose.onNodeWithText("Watches only, does not buy.", substring = true).assertExists()
+        // (1.1.17, the owner: no lines of explanation under a device - version and status stay)
+        compose.onAllNodesWithText("Watches only, does not buy", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Each phone or tablet has its own buying choice", substring = true).assertCountEquals(0)
+        compose.onNodeWithTag("dev-heard-me", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("fo-me").performClick()
         compose.waitUntil(3_000) { RkApp.store().settings().failover }
         compose.onNodeWithTag("dev-rename").performScrollTo().performClick()
@@ -1170,6 +1188,22 @@ class ScreenTests {
         Thread.sleep(300); shot("t43_devices")
         Quota.set(null); RkApp.changed(); compose.waitForIdle()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("link-health").fetchSemanticsNodes().isEmpty() }
+        // 1.1.17 (the owner, 2026-12-09): the line counts the devices; this device stands first, above the PC; a removed device
+        // is gone and STAYS gone when it is heard again (it came back and could not be removed)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-desk"))
+        compose.onNodeWithTag("link-state", useUnmergedTree = true).assertTextEquals("3 devices: 1 desktop, 2 mobile")
+        compose.onNodeWithTag("dev-pc").performScrollTo()
+        assertTrue("this device stands above the PC", compose.onNodeWithTag("dev-me").fetchSemanticsNode().positionInRoot.y < compose.onNodeWithTag("dev-pc").fetchSemanticsNode().positionInRoot.y)
+        compose.onAllNodesWithText("Buys on Amazon, and watches every store.", substring = true).assertCountEquals(0)
+        compose.onNodeWithTag("dev-remove-p-tab1").performScrollTo().performClick()
+        compose.onNodeWithTag("dev-remove-yes").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("dev-p-tab1").fetchSemanticsNodes().isEmpty() }
+        DeskLink.get().takePresence(listOf(w("p-tab1", "phone", "My tablet", "1.0.4") to System.currentTimeMillis() / 1000.0 - 5))
+        RkApp.changed(); compose.waitForIdle(); Thread.sleep(500)
+        compose.onAllNodesWithTag("dev-p-tab1").assertCountEquals(0)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-desk"))
+        compose.onNodeWithTag("link-state", useUnmergedTree = true).assertTextEquals("2 devices: 1 desktop, 1 mobile")
+        Thread.sleep(300); shot("t43_devices_after_remove")
         DeskLink.get().unlink()
         // the watching notice: its own row, with the way to switch it off for good
         sec("notes")
@@ -1768,6 +1802,11 @@ class ScreenTests {
             compose.onNodeWithTag("mute-B0NOCAP101").performScrollTo().performClick(); compose.waitForIdle()
             compose.waitUntil(5_000) { s.product("n1")?.muted == true }
             shot("t54_mute")
+            // 1.1.17 (the owner, 2026-12-09): the rows' own names, no lines of explanation under them
+            for (words in listOf("Set to buy", "Watch this product", "Mute this product", "How many", "(separate orders)"))
+                assertTrue("the product page says: $words", compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            for (words in listOf("One order, at or under your cap", "Looked at all day", "No restock or price-drop message for this product", "What was last seen there"))
+                assertTrue("no longer on the product page: $words", compose.onAllNodesWithText(words, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("mute-B0NOCAP101").performScrollTo().performClick(); compose.waitForIdle()
             compose.waitUntil(5_000) { s.product("n1")?.muted == false }
             compose.onNodeWithTag("back").performScrollTo().performClick(); compose.waitForIdle()      // (with big text the page's top is scrolled away by now)

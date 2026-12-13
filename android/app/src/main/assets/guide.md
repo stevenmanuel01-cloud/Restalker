@@ -131,7 +131,7 @@ Restalker Mobile (Android) watches Amazon on its own and buys there too. Link it
 From app version 1.1.11 it also looks at Target, Walmart, Best Buy and GameStop for the products that are sold there, and tells you. It buys at one of them only after you signed in to that store in the app and switched it on: **Settings** > **Other stores** (all four are off until you do). While a linked PC buys, the PC does these stores and the phone only tells you.
 
 1. On the PC press **Phone** (top right). It shows a code.
-2. In the app: **Settings** > **Linked devices** > **Scan the desktop's QR code**, and point the phone at the code. (No camera? **Type the code**.)
+2. In the app: **Settings** > **Linked devices** > **Scan a QR code**, and point the phone at the code. (No camera? **Type the code**.)
 3. More phones or tablets: scan the same code with each.
 
 Started with the phone first? In the app, **Settings** > **Linked devices** > **Send me the link**, open it on the PC, install Restalker there, then do the three steps above. The phone's products go to the PC at the first link.

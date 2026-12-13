@@ -2447,12 +2447,19 @@ object CoreTests {
             now += 10 * 60_000L; val back = l.on()
             repeat(5) { l.fail("x", false) }; val off2 = l.fail("x", false) && l.offUntil == now + 20 * 60_000L          // fails again: twice as long
             now += 20 * 60_000L; l.ok(); val reset = l.offN == 0 && l.on()
-            val refused = l.fail("robot check", true) && !l.on() && l.offUntil == now + 10 * 60_000L && l.refused == 1L   // Amazon says slow down: off at once
-            val kept = ListLadder({ now }, l.save()).let { !it.on() && it.offUntil == l.offUntil && it.good == 1L && it.bad == 13L }
+            // 1.1.17: Amazon refuses - off at once, for 2 HOURS (it was 10 minutes); the next refusal 4 h, 8 h ... a day at most;
+            // a good answer in between does not shorten it; two days without a refusal start anew
+            val refused = l.fail("robot check", true) && !l.on() && l.offUntil == now + 2 * 3_600_000L && l.refused == 1L && l.refN == 1
+            val kept = ListLadder({ now }, l.save()).let { !it.on() && it.offUntil == l.offUntil && it.good == 1L && it.bad == 13L && it.refN == 1 && it.refAt == now }
+            val older = ListLadder({ now }, "{\"offUntil\":0,\"offN\":0,\"good\":5,\"bad\":2,\"refused\":2,\"why\":\"robot check\",\"refusedOff\":false}").let { it.on() && it.refN == 0 && it.good == 5L }   // (a file saved by 1.1.16)
+            var n3 = 5_000_000L; val l3 = ListLadder({ n3 })
+            val grow = (1..6).map { l3.fail("robot check", true); val q = l3.offUntil - n3; n3 = l3.offUntil + 60_000L; l3.ok(); q / 3_600_000L }
+            n3 += 49 * 3_600_000L; l3.fail("robot check", true); val anew = l3.offUntil - n3 == 2 * 3_600_000L && l3.refN == 1
+            val growing = grow == listOf(2L, 4L, 8L, 16L, 24L, 24L) && anew && older
             var n2 = 0L; val l2 = ListLadder({ n2 }); repeat(60) { repeat(6) { l2.fail("x", false) }; n2 = l2.offUntil }
             val capped = run { val before = n2; repeat(6) { l2.fail("x", false) }; l2.offUntil - before == 2 * 3_600_000L }  // never longer than 2 hours
-            println("    237: $stillOn $off1 $back $off2 $reset $refused $kept $capped | ${l.text()}")
-            stillOn && off1 && back && off2 && reset && refused && kept && capped && l.text().contains("OFF for another")
+            println("    237: $stillOn $off1 $back $off2 $reset $refused $kept $capped growing=$growing $grow | ${l.text()}")
+            stillOn && off1 && back && off2 && reset && refused && kept && capped && growing && l.text().contains("OFF for another")
         }
         t("238_how_long_looks_take_is_measured") {
             val lt = LookTimes()
@@ -2554,8 +2561,9 @@ object CoreTests {
             val ended = w.engine.lightText().contains("watched closely for") && w.engine.lightText().contains("Ended: no new sign of the restock")
             val paced = w.amz.peeked.map { it.second }.filter { it > t0 + 2_000L }.zipWithNext().all { (x, y) -> y - x >= Engine.LIGHT_GAP_MS }   // (after the alert's own look)
             println("    244: $overCap $atOnce close=$closeLooks other=$other pages=${w.amz.gotoCount - g0} $ended $paced")
-            // (about one look every 6-7 s for 3 minutes; the other product keeps its own turns; the pace still holds)
-            overCap && atOnce && closeLooks in 16..31 && other >= 1 && ended && paced
+            // (1.1.17: a product this device would not buy - Buy is off - is watched every 30 s for the 3 minutes, not every 6 s;
+            //  the other product keeps its own turns; the pace still holds)
+            overCap && atOnce && closeLooks in 5..8 && other >= 1 && ended && paced
         }
         t("245_a_reported_restock_the_list_shows_is_bought_within_the_close_watch") {
             val w = World(); w.mode = "solo"; w.amz.peekOn = true
@@ -2745,7 +2753,7 @@ object CoreTests {
             val cw = World(); cw.batt = 80 to true; cw.amz.peekOn = true; cw.atStore(A, "target", 100.0, false, storeOn = false)
             cw.runFor(60_000L); val before = cw.amz.storeOpens.size
             cw.engine.send(Engine.Cmd.Tracker(A, "Trackalacker", 50.0)); cw.runFor(4 * 60_000L)
-            val closeFirst = cw.amz.storeOpens.size == before && cw.amz.peeks >= 20
+            val closeFirst = cw.amz.storeOpens.size == before && cw.amz.peeks >= 5      // (1.1.17: Buy is off - watched every 30 s)
             // many products: the next Amazon look is never 8 s away - the other stores are still read (a link nobody read for 20 minutes
             // gets its page anyway), and Amazon loses next to nothing for it; Wi-Fi only is kept for a reported restock too
             fun many(n: Int, link: Boolean): World { val w = World(); w.batt = 80 to true; w.amz.peekOn = true; w.store.setSettings { it.copy(intervalSec = 60) }
@@ -2861,11 +2869,17 @@ object CoreTests {
             val w = World(); w.batt = 80 to true
             val shop = w.atStore(A, "target", 100.0, buy = true, price = 89.99); shop.check = "Target shows a human / security check"
             w.runFor(29 * 60_000L)
-            val rested = w.amz.storeOpens.size == 1 && w.amz.pressed.isEmpty() && w.said.needYou.count { it.contains("Target wants to check it's you") } == 1 && shop.places == 0
+            // (1.1.17: nothing is asked of you for a check on a product's page - it is waited out; ONE line in the record when it
+            //  starts, the later tries in the report only; none of it fills the Activity page)
+            fun said() = w.store.log().count { it.contains("Target shows a human / security check") && it.contains("pages rest") && !it.contains(Store.QUIET) } +
+                100 * w.store.log().count { it.contains("security check") && it.contains("pages rest") && ActivityLog.important(it) }
+            val rested = w.amz.storeOpens.size == 1 && w.amz.pressed.isEmpty() && w.said.needYou.none { it.contains("Target wants to check it's you") } && shop.places == 0 && said() == 1
             w.runFor(60 * 60_000L)
-            val longer = w.amz.storeOpens.size == 2 && w.said.needYou.count { it.contains("Target wants to check it's you") } == 1      // 30 min, then 60: the second look, no second message within the hour
-            shop.check = null; w.runFor(70 * 60_000L)
-            val back = shop.places == 1 && w.p(A).purchased                                       // the check is gone (you answered it): it goes on by itself
+            val longer = w.amz.storeOpens.size == 2 && w.said.needYou.none { it.contains("Target wants to check it's you") } && said() == 1      // 30 min, then 60: the second look; still one line
+            // (1.1.17: the rest goes on doubling - up to a day, it was 2 hours: in the next 24 hours 5 more looks, not 12)
+            val o2 = w.amz.storeOpens.size; w.runFor(24 * 3_600_000L); val grows = w.amz.storeOpens.size - o2 in 3..5 && said() == 1
+            shop.check = null; w.runFor(25 * 3_600_000L)
+            val back = shop.places == 1 && w.p(A).purchased && grows                               // the check is gone: it goes on by itself
             // a check at the checkout: stopped there, nothing ordered
             val w2 = World(); w2.batt = 80 to true
             val s2 = w2.atStore(A, "target", 100.0, buy = true, price = 89.99); s2.checkAtCheckout = "Target shows a human / security check"
@@ -3474,13 +3488,39 @@ object CoreTests {
             la.cycle(); lb.cycle(); lc.cycle(); la.cycle()
             val stays = la.otherPhones() == 1 && la.devices("A").none { it.id == other }                    // it posts again: still left out here
             val notMe = !la.removeDevice(la.devices("A").first { it.me }.id) && !la.removeDevice("")
+            // 1.1.17 (the owner's phones, 2026-12-09: a device removed "over a week ago" still stood in the list and could not be
+            // removed): its beat on the relay brought it back. A removed device stays out - whatever is still heard of it
+            la.takePresence(listOf(LinkCrypto.seal(sec, MiniJson.write(mapOf("d" to other, "r" to "phone", "nm" to "Old phone", "vn" to "1.1.10", "rl" to 1))) to wa.clock.t / 1000.0))
+            val notBack = la.devices("A").none { it.id == other } && la.devices("A").size == 2
+            // ... and the THIRD device leaves it out by itself (no PC on this link): the removal travels with the remover's post
+            val third = if (lb.devices("B").first { it.me }.id == other) lc else lb
+            val byItself = third.devices("T").none { it.id == other } && third.otherPhones() == 1
+            third.takePresence(listOf(LinkCrypto.seal(sec, MiniJson.write(mapOf("d" to other, "r" to "phone", "nm" to "Old phone", "vn" to "1.1.10", "rl" to 1))) to wa.clock.t / 1000.0))
+            val notBack3 = third.devices("T").none { it.id == other }
             // the PC's own "removed" list: left out on a phone that removed nothing itself
-            val gone = lb.devices("B").first { !it.me && !it.pc }.id
+            val gone = third.devices("T").first { !it.me && !it.pc }.id
             posts.add(LinkCrypto.seal(sec, MiniJson.write(mapOf("v" to 1, "d" to "d-pc", "r" to "desktop", "at" to wb.clock.t / 1000.0, "amz" to true, "lk" to true, "gone" to listOf(gone), "items" to emptyList<Any>()))))
-            lb.cycle()
-            val pcGone = lb.devices("B").none { it.id == gone } && lb.otherPhones() == 1
-            println("    281: $three $wasBuyer $removed $told $stays $notMe $pcGone")
-            three && removed && told && stays && notMe && pcGone
+            third.cycle()
+            val pcGone = third.devices("T").none { it.id == gone } && third.otherPhones() == 0
+            // 1.1.17: a phone starts a link itself - no PC; another phone joins with its code (what the QR picture holds)
+            val posts2 = ArrayList<String>()
+            val net2 = object : LinkNet {
+                override fun post(url: String, body: String, asFile: Boolean): Int { if (!url.endsWith("-go")) posts2.add(body); return 200 }
+                override fun get(url: String): String = posts2.mapIndexed { i, b2 -> MiniJson.write(mapOf("event" to "message", "id" to "m$i", "time" to 1.8e9 + i, "message" to b2)) }.joinToString("\n")
+            }
+            val wd = World(); val we = World()
+            wd.add("B0TEST0001", 50.0, false, stock = false)
+            val ld = Link(wd.store, net2, { mapOf("amz" to true, "av" to 54L) }) { wd.clock.t }
+            val le = Link(we.store, net2, { mapOf("amz" to true, "av" to 54L) }) { we.clock.t }
+            val none0 = ld.myCode() == null
+            val started = ld.startOwn() == null && ld.linked()
+            val code2 = ld.myCode()
+            val joined = code2 != null && LinkCrypto.parse(code2) != null && le.connect(code2) == null
+            repeat(2) { ld.cycle(); le.cycle() }
+            val own = none0 && started && joined && ld.otherPhones() == 1 && le.otherPhones() == 1 && le.devices("E").none { it.pc } &&
+                we.store.products().any { it.asin == "B0TEST0001" }                                 // the first phone's product arrived on the second
+            println("    281: $three $wasBuyer $removed $told $stays $notMe notBack=$notBack byItself=$byItself notBack3=$notBack3 $pcGone own=$own")
+            three && removed && told && stays && notMe && notBack && byItself && notBack3 && pcGone && own
         }
         t("282_the_quick_check_keeps_the_store_pages_shut_until_it_shows_stock_then_the_page_decides_and_buys") {
             val A = "B0TEST0001"; val sku = "6612345"
@@ -3555,7 +3595,8 @@ object CoreTests {
             w2.engine.userAt = null; w2.runFor(15 * 60_000L)
             val resumed = w2.amz.storeOpens.isNotEmpty()
             // the message about the check opens the very page (the product's page at that store), not just the app
-            val deep = w.said.needAt.any { it.startsWith("Walmart wants to check it's you -> https://www.walmart.com/ip/") }
+            // (1.1.17: a check on a product's page is waited out - no message asks you to pass it)
+            val deep = w.said.needAt.none { it.startsWith("Walmart wants to check it's you") }
             println("    283: $stopped $atOnce $bought $paused $resumed $deep | ${w.said.needAt.takeLast(2)}")
             stopped && atOnce && bought && paused && resumed && deep
         }
@@ -4050,12 +4091,24 @@ object CoreTests {
             w.amz.lists["B0TEST0001"] = mapOf("id" to "x", "done" to true, "status" to 200L, "ms" to 300L, "len" to 6000L, "out" to mapOf("ok" to false, "why" to "robot check", "refused" to true))
             val pk0 = w.amz.peeks
             w.runFor(5 * 60_000L)
-            val told = w.said.needAt.count { it.startsWith("Amazon wants to check it's you -> https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0TEST0001") } == 1 &&
-                w.engine.listLadder.refusedNow() && w.store.log().any { it.contains("Amazon asks this phone to prove it's a person") } && w.engine.lightText().contains("AMAZON REFUSES IT")
+            // 1.1.17: nothing is asked of you; one plain line; the phone stays quiet at Amazon for 2 hours
+            fun lines() = w.store.log().count { it.contains("Amazon is not answering this phone's quick look right now") }
+            val told = w.said.needAt.isEmpty() && w.said.needYou.none { it.contains("Amazon") } && lines() == 1 && w.store.log().none { it.contains("pass it yourself") } &&
+                w.store.log().none { it.contains("Amazon is not answering") && ActivityLog.important(it) } &&          // (the Activity page stays clear of it)
+                w.engine.listLadder.refusedNow() && w.engine.listLadder.offUntil - w.clock.t > 110 * 60_000L && w.engine.lightText().contains("AMAZON REFUSES IT")
             // 1.1.16: the block is WAITED OUT - no whole page of a product that is not set to Buy (until 1.1.15: every look was the page look)
             val pagesMeanwhile = w.amz.peeks == pk0 + 1 && w.amz.gone.count { it.contains("/dp/B0TEST0001") } == 1 && w.engine.pace.gapMs == 11_000L
             w.runFor(60 * 60_000L)
-            val onceOnly = w.said.needAt.size == 1                                                    // not again and again
+            val onceOnly = w.said.needAt.isEmpty() && lines() == 1 && w.engine.listLadder.refused == 1L && w.amz.peeks == pk0 + 1    // not asked again and again (until 1.1.16: again after 10 minutes)
+            // a whole day of an Amazon that keeps refusing: asked 4 times (at the start, after 2, 6 and 14 hours) - until 1.1.16 about 20
+            val d = World(); d.mode = "solo"; d.amz.peekOn = true; d.batt = 80 to true
+            d.add("B0TEST0001", 50.0, false, stock = false); d.add("B0TEST0002", 50.0, true, stock = false); d.runFor(3 * 60_000L)
+            listOf("B0TEST0001", "B0TEST0002").forEach { d.amz.lists[it] = mapOf("id" to "x", "done" to true, "status" to 200L, "ms" to 300L, "len" to 6000L, "out" to mapOf("ok" to false, "why" to "robot check", "refused" to true)) }
+            val dp0 = d.amz.peeks; val dg0 = d.amz.gone.size; d.runFor(24 * 3_600_000L)
+            val buyPages = d.amz.gone.drop(dg0).count { it.contains("/dp/B0TEST0002") }; val watchPages = d.amz.gone.drop(dg0).count { it.contains("/dp/B0TEST0001") }
+            // (the product set to Buy keeps a look at its page every half hour; the one that is only watched gets none)
+            val day = d.amz.peeks - dp0 in 3..5 && d.engine.listLadder.refN in 3..5 && buyPages in 40..52 && watchPages == 0 && d.said.needAt.isEmpty() &&
+                d.store.log().count { it.contains("Amazon is not answering this phone's quick look right now") } == d.amz.peeks - dp0
             // you pass the check in the app's browser and close it: the quick look is asked again at once
             w.amz.lists.remove("B0TEST0001")
             val pk1 = w.amz.peeks
@@ -4071,8 +4124,8 @@ object CoreTests {
                 return x.amz.gone.count { it.contains("/dp/B0TEST0001") } }
             val alone = pages(false); val withPc = pages(true)
             val spaced = alone <= 2 && withPc <= 2                                                      // 1.1.16: with or without a PC - waited out
-            println("    290: worked=$worked told=$told pagesMeanwhile=$pagesMeanwhile onceOnly=$onceOnly back=$back spaced=$spaced (alone $alone, with the PC $withPc) | ${w.said.needAt}")
-            worked && told && pagesMeanwhile && onceOnly && back && spaced
+            println("    290: worked=$worked told=$told pagesMeanwhile=$pagesMeanwhile onceOnly=$onceOnly back=$back spaced=$spaced (alone $alone, with the PC $withPc) day=$day (asked ${d.amz.peeks - dp0}x in 24 h, Buy product's pages $buyPages, watched-only $watchPages) | ${w.said.needAt}")
+            worked && told && pagesMeanwhile && onceOnly && back && spaced && day
         }
         t("291_amazon_moved_a_listing_it_is_read_under_its_new_number_and_never_bought_from") {
             val A = "B09M8WPGK1"; val NEW = "B09NBZQ2RG"
@@ -4396,6 +4449,42 @@ object CoreTests {
             val came = imp != null && w.store.products().any { it.asin == "B0NEWADD01" && !it.watch && it.cap == 0.0 && it.kind == "box" && it.msrp == null }
             println("    303: kept=$kept ($n) shown=$shown joined=$joined ($merged) came=$came")
             kept && shown && joined && came
+        }
+        t("305_the_data_limit_never_stops_the_quick_look_orders_are_read_when_there_is_a_reason_the_close_watch_keeps_the_pace") {
+            // 1.1.17 (a tester's phone, 2026-12-08: the Normal limit used up by big things - "next look in 15 min", 79 minutes
+            // without one look). The quick look of every product comes at least every 10 minutes on Low whatever the limit says.
+            val w = World(); w.mode = "solo"; w.amz.peekOn = true; w.amz.peekBytes = 18_000L; w.amz.cutBytes = 18_000L; w.amz.amzPageBytes = 600_000L; w.engine.budgetOn = true
+            w.store.setSettings { it.copy(dataTier = "low") }
+            (1..6).forEach { w.add("B0TEST00" + it.toString().padStart(2, '0'), 50.0, false, stock = false) }
+            w.runFor(30 * 60_000L)
+            w.amz.rx += 40L * 1024 * 1024                              // something big was received (whole pages, a store, your orders): the hour's share is gone
+            val t0 = w.clock.t; val g0 = w.amz.gotoCount
+            w.runFor(2 * 3_600_000L)
+            val looks = (1..6).map { n -> w.amz.peeked.filter { it.first == "B0TEST00" + n.toString().padStart(2, '0') && it.second > t0 }.map { it.second } }
+            val worst = looks.maxOf { l -> (listOf(t0) + l + listOf(w.clock.t)).zipWithNext().maxOf { (a, b) -> b - a } }
+            val floor = looks.all { it.size >= 9 } && worst <= 12 * 60_000L
+            val bigWait = w.amz.gotoCount == g0                           // ... and no whole page meanwhile: the big things still wait for the limit
+            // your orders: read every half hour only after this device tried to buy; otherwise every 12 hours
+            fun reads(tried: Boolean): Int { val x = World(); x.mode = "solo"; x.amz.peekOn = true
+                x.add("B0TEST0001", 50.0, true, stock = false)
+                if (tried) { x.amz.items["B0TEST0001"]!!.stock = true; x.amz.items["B0TEST0001"]!!.price = 45.0; x.amz.placeFail = 99; x.runFor(5 * 60_000L); x.amz.items["B0TEST0001"]!!.stock = false }
+                var n = 0; var last = x.store.settings().ordersReadAt; val end = x.clock.t + 3 * 3_600_000L
+                while (x.clock.t < end) { x.runFor(60_000L); val a = x.store.settings().ordersReadAt; if (a != last) { n++; last = a } }
+                return n }
+            val idle = reads(false); val after = reads(true)
+            val orders = idle <= 1 && after in 4..7
+            // the close watch of a product set to Buy keeps the gap Amazon accepted (here 20 s - it was every 6 s whatever the gap)
+            val c = World(); c.store.writeFile("amz_pace.json", "{\"gap\":20000}")
+            val e = Engine(c.store, c.amz, c.said, c.clock, { "wifi" }, { false }, { false }, { "solo" }, { null }, battery = { 80 to true }, rxBytes = { c.amz.rx })
+            c.amz.peekOn = true; c.amz.items["B0TEST0001"] = FakeAmazon.Item(false, 99.99, "Magic: The Gathering Test Product B0TEST0001 Collector Booster Box")
+            c.store.add(Product(id = "idB0TEST0001", asin = "B0TEST0001", cap = 50.0, buy = true, watch = true))
+            var g = 0; var end = c.clock.t + 5 * 60_000L; while (c.clock.t < end && g++ < 100_000) e.step()
+            val c0 = c.clock.t; e.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 45.0))
+            g = 0; end = c.clock.t + Engine.CLOSE_FOR_MS; while (c.clock.t < end && g++ < 100_000) e.step()
+            val cl = c.amz.peeked.filter { it.second >= c0 }.map { it.second }
+            val closePaced = e.pace.gapMs == 20_000L && cl.size in 7..11 && cl.zipWithNext().all { (a, b) -> b - a >= 19_000L }
+            println("    305: floor=$floor (looks ${looks.map { it.size }}, longest wait ${worst / 60_000} min) bigWait=$bigWait orders=$orders (idle $idle, after a try $after) closePaced=$closePaced (${cl.size} looks, gap ${e.pace.gapMs / 1000} s)")
+            floor && bigWait && orders && closePaced
         }
         t("304_a_store_page_with_another_version_selected_is_not_this_product_nothing_read_as_stock_nothing_bought") {
             val A = "B0TEST0001"

@@ -1,3 +1,30 @@
+# Restalker Mobile 1.1.17 (2026-12-13)
+- Amazon's refusals (its "prove you are a person" check; about 20 a day on a tester's phone). Until 1.1.16 the phone waited 10
+  minutes to 2 hours and then asked again - all day. Now a refusal means a real quiet at Amazon that grows: 2 hours, then 4,
+  8 ... up to a day; only two days without any refusal start the count anew. Nothing is asked of you any more (no "tap and
+  pass it yourself" message) and the Activity page stays clear of it; the Watch page's status line says so. Meanwhile your PC, the trackers and the other Restalkers
+  still make the phone look at once, and a product set to Buy has its page looked at every half hour.
+- A reported restock was watched every 6 seconds for 3 minutes whatever pace Amazon had accepted. The close watch keeps the
+  accepted pace now, and a product this device would not buy is watched every 30 seconds.
+- The gap between two questions to Amazon grows to 30 seconds at most (it was 3 minutes): the refusals came at every gap
+  from 10 to 110 seconds alike, and a long gap only left products unlooked at.
+- The data limit no longer stops the watching. The small quick look of a product is made at least every 5 minutes (10 on
+  Low) whatever the limit says; the big things (whole pages, the stores' pages, pictures) still wait for it. On a tester's
+  phone the limit had held every look back for up to 79 minutes.
+- Your orders are read every half hour only for 3 hours after this device tried to buy; otherwise twice a day (it was every
+  half hour all day: 51 MB in 40 hours on a tester's phone).
+- A store's human check (Walmart ...): its pages rest 30 minutes, then longer each time, up to a day (it was 2 hours at
+  most). The Activity page stays clear of it; no message asks you to pass it. A sign-in is still asked of you, once a day.
+- Automatic reports: "looks could not be read" at most once a day per store.
+- Linked devices: a device you removed stays removed - on every device, by itself, with or without a PC (it came back and
+  could not be removed). The line says "4 devices: 1 desktop, 3 mobile". This device stands first, with Unlink beside its
+  name (Unlink takes THIS device out of the link). The explanations under each device are gone; version, running and heard stay.
+- Phones and tablets can be linked without a PC: Start a link on this phone, then Show this link's QR code and scan it with
+  the other device. The code folds away by itself from the rest; it is drawn on your device only.
+- A product's page: "Set to buy", "Watch this product", "Mute this product", "How many (separate orders)", "Other stores" -
+  without the lines of explanation.
+- Nothing changes for your PC or for a device on an earlier version: the link is as it was, and what they do not know they ignore.
+
 # Restalker Mobile 1.1.16 (2026-12-07)
 - When you are told about a restock (the owner's rule): a product WITH a cap - only at or under your cap. A product WITHOUT a
   cap is still watched and still shared with the other Restalkers, but you get no restock message for it - with one exception:

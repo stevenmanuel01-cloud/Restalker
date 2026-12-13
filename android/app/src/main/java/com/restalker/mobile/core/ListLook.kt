@@ -114,10 +114,18 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
     var lastWhy = ""; private set
     /** 1.1.15: the list is off because AMAZON REFUSED it (its robot check) - not because an answer was unreadable. */
     var refusedOff = false; private set
+    /** 1.1.17 (the owner, 2026-12-12: "it's brute force that triggers it ... back our speed off"; his phones: about 20 refusals a day
+     *  each). Until 1.1.16 a refusal switched the quick look off for 10 to 120 minutes and ONE good answer afterwards forgot how
+     *  often it had happened - so the phone asked a refusing Amazon again every half hour to two hours, all day. Now a refusal
+     *  means a real quiet that GROWS: REF_MS, twice that the next time, ... up to REF_MAX_MS; a good answer in between does not
+     *  shorten it. Only REF_FORGET_MS without any refusal starts the count anew. */
+    var refN = 0; private set
+    var refAt = 0L; private set
 
     init {
         MiniJson.obj(saved ?: "")?.let { m ->
             offUntil = m["offUntil"].asLong() ?: 0L; offN = (m["offN"].asLong() ?: 0L).toInt(); refusedOff = m["refusedOff"] == true
+            refN = (m["refN"].asLong() ?: 0L).toInt(); refAt = m["refAt"].asLong() ?: 0L
             good = m["good"].asLong() ?: 0L; bad = m["bad"].asLong() ?: 0L; refused = m["refused"].asLong() ?: 0L; lastWhy = m["why"].asStr() ?: ""
         }
     }
@@ -131,10 +139,16 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         badRow++
         if (!wasRefused && badRow < OFF_AFTER) return false
         badRow = 0; offN++
-        offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
+        if (wasRefused) {
+            if (refAt > 0 && now() - refAt > REF_FORGET_MS) refN = 0
+            refN++; refAt = now()
+            offUntil = now() + quietMs()
+        } else offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
         refusedOff = wasRefused
         return true
     }
+    /** How long the quiet after the newest refusal is. */
+    fun quietMs(): Long = minOf(REF_MAX_MS, REF_MS shl (refN - 1).coerceIn(0, 6))
     /** 1.1.15: you looked into it yourself (Amazon's check was open in the app's browser) - the list is asked again at once. */
     fun retryNow() { offUntil = 0L; badRow = 0; refusedOff = false }
     /** Amazon refuses the list right now (its robot check stands between this phone and its quick look). */
@@ -152,9 +166,9 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
         return true
     }
-    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy, "refusedOff" to refusedOff))
+    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy, "refusedOff" to refusedOff, "refN" to refN, "refAt" to refAt))
     fun text(): String = "Light looks (1.1.9: Amazon's list of all offers is asked first - small and quick; the product's page only when the list shows an offer you could buy): " +
-        (if (on()) "ON" else if (refusedOff) "OFF for another ${(offUntil - now()) / 60_000 + 1} min - AMAZON REFUSES IT for this phone (its robot check: $lastWhy). You were told, with a tap-through to Amazon's page; every look is the page look meanwhile, and it is asked again the moment you close that page"
+        (if (on()) "ON" else if (refusedOff) "OFF for another ${(offUntil - now()) / 60_000 + 1} min - AMAZON REFUSES IT for this phone (its robot check: $lastWhy). 1.1.17: this phone stays quiet at Amazon meanwhile (refusal $refN in a row; the quiet doubles from ${REF_MS / 3_600_000L} h up to ${REF_MAX_MS / 3_600_000L} h); only a product set to Buy gets its page looked at, every half hour"
             else "OFF for another ${(offUntil - now()) / 60_000 + 1} min (its answers could not be read: $lastWhy) - every look is the page look meanwhile") +
         "; answers read $good, not readable $bad" + (if (refused > 0) ", refused by Amazon $refused" else "") +
         (if (wrong > 0) ", the page showed an offer the list did not $wrong time(s)" else "") + (if (offN > 0) "; switched off ${offN}x in a row" else "")
@@ -164,6 +178,9 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         const val WRONG_AFTER = 3
         const val OFF_MS = 10 * 60_000L
         const val OFF_MAX_MS = 2 * 3_600_000L
+        const val REF_MS = 2 * 3_600_000L          // 1.1.17: the quiet after Amazon's first refusal; doubling ...
+        const val REF_MAX_MS = 24 * 3_600_000L     // ... up to a day
+        const val REF_FORGET_MS = 48 * 3_600_000L  // no refusal for this long: the count starts anew
     }
 }
 

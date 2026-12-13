@@ -181,7 +181,9 @@ object Reporter {
     /** -> true when a report is being sent (automatic reports: switched on, at most one every 2 hours).
      *  1.0.4: a direct report is one of the day's 250 free messages - it waits while no more than 100 of them are left (the link, the
      *  alerts and what you send yourself come first). */
-    fun auto(ctx: android.content.Context, why: String): Boolean {
+    // (1.1.17: one at a time - two problems in the same second, on two threads, each found "none sent lately" and both sent:
+    //  the "missed restock" reports that arrived two and three at once)
+    @Synchronized fun auto(ctx: android.content.Context, why: String): Boolean {
         val s = RkApp.store().settings()
         if (BuildConfig.PLAY && !s.reportAsked) return false          // (1.0.7, Google Play edition: not before you said yes - the Watch page asks once)
         if (!com.restalker.mobile.core.Report.autoDue(s, System.currentTimeMillis())) return false
