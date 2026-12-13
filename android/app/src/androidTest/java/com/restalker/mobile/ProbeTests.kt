@@ -125,6 +125,29 @@ class ProbeTests {
             fetch(drawn, "Best Buy quick check (button words)", "https://www.bestbuy.com/robots.txt",
                 "https://www.bestbuy.com/api/tcfb/model.json?paths=" + java.net.URLEncoder.encode("[[\"shop\",\"buttonstate\",\"v5\",\"item\",\"skus\",[6620416,6678107,6678101],\"conditions\",\"NONE\",\"destinationZipCode\",\"10001\",\"storeId\",\"\",\"context\",\"cyp\",\"addAll\",\"false\"]]", "UTF-8") + "&method=get")
         }
+        if (only.split(",").contains("signin")) {
+            // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
+            val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
+                "var ins=[].slice.call(document.querySelectorAll('input,select')).filter(vis).slice(0,12).map(function(e){return (e.type||e.tagName)+':'+(e.name||e.id||'').slice(0,30)});" +
+                "var bt=[].slice.call(document.querySelectorAll('button,a[role=button],input[type=submit]')).filter(vis).slice(0,14).map(function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().slice(0,40)});" +
+                "var fr=[].slice.call(document.querySelectorAll('iframe')).slice(0,6).map(function(e){return String(e.src||'').slice(0,90)});" +
+                "return JSON.stringify({u:location.href.slice(0,160),t:document.title.slice(0,80),rs:document.readyState,len:(document.body&&document.body.innerText||'').length,inputs:ins,buttons:bt,frames:fr," +
+                "pk:(typeof window.PublicKeyCredential),words:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,500)})}catch(e){return 'ERR '+e}})()"
+            for (st in com.restalker.mobile.core.Stores.ALL) for (face in listOf("tablet", "desktop")) {
+                try {
+                    drawn.face(face); val t0 = System.currentTimeMillis(); val ok = drawn.open(st.signin, 35_000)
+                    Thread.sleep(7_000)
+                    say("SIGNIN ${st.name} [$face] open=$ok after ${System.currentTimeMillis() - t0} ms: " + (drawn.eval(SEE, 8_000) ?: "(none)").take(2400))
+                } catch (e: Throwable) { say("SIGNIN ${st.name} [$face] FAILED: $e") }
+            }
+            for (face in listOf("tablet", "desktop")) {
+                try {
+                    drawn.face(face); val ok = drawn.open("https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7", 35_000)
+                    Thread.sleep(3_000)
+                    say("BESTBUY PAGE [$face] open=$ok: " + (drawn.eval(SEE, 8_000) ?: "(none)").take(1500))
+                } catch (e: Throwable) { say("BESTBUY PAGE [$face] FAILED: $e") }
+            }
+        }
         if (want("walmart")) page(drawn, "Walmart product", "https://www.walmart.com/ip/MTG-THE-HOBBIT-GIFT-BUNDLE/20455667791", "tablet")
         if (want("amazon")) {
             page(drawn, "Amazon product", "https://www.amazon.com/dp/B0GXC89N66", "desktop", ask = false, settle = 4_000)
