@@ -232,7 +232,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (watched.isEmpty()) { if (firstTurn(net, false)) return; if (meter.run("pictures") { pictureOnce() }) return; status("Watching, but no product is switched on."); waitFor(30_000); return }
         // 2.2: standing by = the linked PC buys and Who buys is "pc" (with "both" this phone watches at its own pace too)
         val desk = standby()
-        if (watched.any { it.buy } && !desk && now() - st.ordersReadAt > ORDERS_EVERY) { val t0 = now(); meter.run("orders") { readOrders() }; sheet.add("reading your orders", now() - t0); return }   // (the desktop reads them while it buys)
+        // (1.1.17: your orders are read every ORDERS_EVERY only for ORDERS_AFTER_MS after this device tried to buy something - that is
+        //  when a new order can appear; otherwise every ORDERS_IDLE_EVERY. On the owner's phone: 78 readings of 674 KB in 40 hours
+        //  with no checkout at all - 51 MB of the data limit.)
+        if (watched.any { it.buy } && !desk && now() - st.ordersReadAt > (if (buyTriedAt > 0 && now() - buyTriedAt < ORDERS_AFTER_MS) ORDERS_EVERY else ORDERS_IDLE_EVERY)) { val t0 = now(); meter.run("orders") { readOrders() }; sheet.add("reading your orders", now() - t0); return }   // (the desktop reads them while it buys)
         // 1.4: while the linked desktop watches and buys, this phone looks only every 10 minutes (a backup; it saves battery and data)
         // 1.0.9 (owner, 2026-11-21: "I think the app may be making my phone slower"): with "Both buy" this phone opened a full Amazon page
         // about every 16 s all day (9 products every 90 s, ~1.5 MB each) while the PC watched the same products. While the PC is watching
@@ -264,7 +267,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // WITH_PC_MS a product. An alert from a tracker, your PC or another Restalker still makes it look AT ONCE. No PC heard:
         // the usual pace, as before.
         val refusedSlow = pPage.canPeek() && listLadder.refusedNow() && (try { pcSignals() } catch (e: Exception) { false })
-        val interval = maxOf(usual, batMs, if (refusedSlow) WITH_PC_MS else 0L)
+        // (1.1.17: while Amazon refuses, the page of a product set to Buy is looked at every REFUSED_PAGE_MS at most - a whole page
+        //  every 90 s to a refusing Amazon is the same brute force)
+        val refused0 = pPage.canPeek() && listLadder.refusedNow()
+        val interval = maxOf(usual, batMs, if (refusedSlow) WITH_PC_MS else 0L, if (refused0) REFUSED_PAGE_MS else 0L)
         paceMs = interval
         // 1.1.16 (owner, 2026-12-06: "if you know the phone has been blocked, then the checks should adjust so that they arent blocked
         // anymore ... It's more important to get some good data, than risking zero data for a week"): while Amazon refuses this
@@ -286,7 +292,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             closeTidy()
             val cw = watched.filter { close.containsKey(it.id) }.minByOrNull { it.lastCheck }
             if (cw != null) {
-                val w = maxOf(cw.lastCheck + CLOSE_EVERY_MS, lastAny + LIGHT_GAP_MS) - now()
+                val w = maxOf(cw.lastCheck + closeEvery(cw), lastAny + LIGHT_GAP_MS) - now()
                 if (w <= 0) { lightTurn(cw); return }
                 if (w <= 3_000) { status("Watching ${cw.label} closely (a restock was just reported) · next look ${secs(w)}"); waitFor(w); return }
             }
@@ -307,8 +313,21 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // (the gap this phone keeps between two questions to Amazon - the quick look and the whole page alike)
         if (pPage.canPeek()) wait = maxOf(wait, lastAny + pace.gapMs - now())
         val hold = if (!budgetOn) 0L else try { budget.hold(st.dataTier, rxNow()) } catch (e: Exception) { 0L }
-        if (hold > 0) wait = maxOf(wait, hold)
-        if (light) close.keys.firstOrNull()?.let { id -> store.product(id)?.let { cw -> wait = minOf(wait, maxOf(1L, maxOf(cw.lastCheck + CLOSE_EVERY_MS, lastAny + LIGHT_GAP_MS) - now())) } }
+        // 1.1.17 (the owner's phones, 2026-12-08: "Staying inside your data limit ... next look in 15 min", one phone 79 minutes
+        // without a single look - "any product that has no recent data checks will obviously miss a restock"): the limit was used
+        // up by the big things (reading your orders, the stores' pages, whole Amazon pages) and then held back the small quick look
+        // too - the one thing that sees a restock. The quick look (about 18 KB) is no longer held back once a product has waited
+        // FLOOR: every watched product is looked at at least that often whatever the limit says. The big things still wait.
+        // Only a product whose turn has come at its usual pace counts (the battery's and the stand-by pace are not touched).
+        val floor = floorMs(st.dataTier)
+        val floorOk = hold > 0 && light
+        val floorDue = if (floorOk) amz.filter { dueAt(it) <= now() && now() - it.lastCheck >= floor }.minByOrNull { it.lastCheck } else null
+        if (hold > 0 && floorDue == null) {
+            val next = if (floorOk) amz.minOfOrNull { maxOf(dueAt(it), it.lastCheck + floor) - now() } else null
+            wait = maxOf(wait, if (next != null) minOf(hold, maxOf(1_000L, next)) else hold)
+        }
+        if (floorDue != null) wait = maxOf(0L, lastAny + pace.gapMs - now())
+        if (light) close.keys.firstOrNull()?.let { id -> store.product(id)?.let { cw -> wait = minOf(wait, maxOf(1L, maxOf(cw.lastCheck + closeEvery(cw), lastAny + LIGHT_GAP_MS) - now())) } }
         offlineSince = 0
         // 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though it is
         // primary)"): Amazon stays first - a page of another store is looked at only while the next Amazon look is at least
@@ -325,12 +344,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // with 8 products every 90 s the last page stayed open, its scripts and ads still working, between all the looks
         if (wait > 3_000) restAll()
         if (wait > 0) { status(if (hold > 0 && hold >= wait) "Staying inside your data limit (${DataBudget.words(st.dataTier)} - Settings) · ${watched.size} product(s) · next look ${secs(wait)}"
-            else if (refusedWait && !refusedSlow) "Amazon asked this phone to slow down - its quick looks start again in ${maxOf(1L, (listLadder.offUntil - now()) / 60_000 + 1)} min, then ${pace.gapMs / 1000} s apart" +
+            else if (refusedWait && !refusedSlow) "Amazon is not answering this phone's quick look - it stays quiet there for another ${(listLadder.offUntil - now()).let { if (it >= 3_600_000L) "${it / 3_600_000L + 1} h" else "${maxOf(1L, it / 60_000 + 1)} min" }}" +
                 (if (amz.isEmpty()) "" else " · ${amz.size} product(s) set to Buy are still looked at") + " · a tracker's, your PC's or another Restalker's signal still makes it look at once"
             else if (desk) (when { otherPhoneBuys() -> "Another phone / tablet buys"; desktopBuys() -> "The PC buys"; pcHanded() -> "Another device buys"
             else -> "Not buying here" }) + (if (full) " · this device stands by and watches at full pace (charging on Wi-Fi)" else " · this device stands by (a backup look every 30 min - Settings, Linked devices)") + " · next look ${secs(wait)}"
             else if (batMs > usual) "${BatteryPace.words(bat.first, bat.second, st.batterySave)} (it looks at once when the PC or the crowd sees a restock; Settings) · ${watched.size} product(s) · next look ${secs(wait)}"
-            else if (refusedSlow) "Amazon asks this phone to prove it's a person (see the message - tap it) · your PC keeps watching and signals this phone · its own looks every ${WITH_PC_MS / 60_000} min meanwhile · next look ${secs(wait)}"
+            else if (refusedSlow) "Amazon is not answering this phone's quick look · your PC keeps watching and signals this phone · next look ${secs(wait)}"
             else if (withPc && !full) "The PC is watching - this phone looks every ${WITH_PC_MS / 60_000} min, and at once when the PC sees a restock · ${watched.size} product(s) · next look ${secs(wait)}"
             else "Watching ${watched.size} product(s)" + (if (fullPace) " at full pace (charging on Wi-Fi)" else "")
                 + (if (place.second > 1) " · at its own moments beside your ${place.second - 1} other phone(s) - none waits for another" else "") + " · next look ${secs(wait)}"); waitFor(minOf(wait, 30_000)); return }
@@ -338,6 +357,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // often than PAGE_EVERY_MS). 1.1.9 went by the clock alone (every 15 minutes): right at the usual pace (a product every 90 s -
         // every 10th look), wrong at the slow pace while the PC watches (a product every 10 minutes - EVERY SECOND look was a whole
         // page: on the owner's phone 266 pages against 254 list looks, 130 of 151 MB).
+        if (floorDue != null) { turnLooks.merge(floorDue.id, 1, Int::plus); lightTurn(floorDue); return }
         if (due == null) { waitFor(1_000); return }
         // (1.1.16: a product this phone has looked at before does not get a whole page just because the app started again)
         if (light && due.lastCheck > 0L && due.image.isNotBlank()) lastPage.putIfAbsent(due.id, now())
@@ -818,11 +838,16 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private var refusedTold = 0L
     private fun listRefused(p: Product, r: ListLook.Read) {
         if (!r.refused) return
-        log("! Amazon asks this phone to prove it's a person before it answers the quick look (${r.why}). Every look is the whole page meanwhile. Restalker never answers it - tap the message and pass it yourself.")
+        // 1.1.17 (the owner, 2026-12-09/12: "No blocks. No checks ... No requirement for human intervention"; his activity log: the
+        // same red line six times in one evening, each with a message asking him to pass Amazon's check): nothing is asked of you
+        // any more. This phone simply stays quiet at Amazon - for hours, longer each time - while your PC and the other Restalkers
+        // keep watching and signal it. One plain line says so.
+        val h = listLadder.quietMs() / 3_600_000L
+        log("Amazon is not answering this phone's quick look right now. This phone stays quiet at Amazon for $h h" +
+            (if (listLadder.refN > 1) " (longer each time)" else "") + " - your PC and the other Restalkers keep watching and signal it at once. Nothing to do.")
         if (now() - refusedTold < REFUSED_TELL_MS) return
         refusedTold = now()
-        try { alerts.needYouAt("Amazon wants to check it's you", "Amazon blocks this phone's quick stock look until you pass its check. Tap here: Amazon's page opens in the app - type the letters it shows (Restalker never does), then close the page. The quick look starts again by itself.", p, ListLook.listUrl(p.asin)) } catch (e: Exception) { }
-        try { alerts.problem("Amazon refuses the quick look for this phone (${r.why})") } catch (e: Exception) { }
+        try { alerts.problem("Amazon refuses the quick look for this phone (${r.why}; quiet for $h h, refusal ${listLadder.refN} in a row)") } catch (e: Exception) { }
     }
     /** You had Amazon open in the app's browser and closed it: its check may be passed - the quick look and Amazon's pages are tried again now. */
     private fun amazonOpened() {
@@ -1005,6 +1030,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
     // (read by the Settings screen and the report while the watcher's own thread writes them: the kind of map that allows it)
     private val storeRest = java.util.concurrent.ConcurrentHashMap<String, Long>()   // store -> none of its pages until then (it showed a check)
     private val storeRestN = HashMap<String, Int>()
+    private val unreadTold = HashMap<String, Long>()
+    @Volatile private var buyTriedAt = 0L          // 1.1.17: when this device last started a checkout (your orders are read often only after that)
+    /** 1.1.17 (the owner, 2026-12-12: "We already know to back our speed off but you aren't making it work"): until 1.1.16 a reported
+     *  restock was watched every 6 s for 3 minutes whatever pace Amazon had accepted - 22 questions in 3 minutes, the very bursts
+     *  its refusals followed. The close watch keeps the learned gap now; and a product this device would not buy anyway is
+     *  watched every CLOSE_WATCH_MS (its message does not need 6 s). */
+    private fun closeEvery(p: Product): Long = maxOf(if (p.buy && p.cap > 0) CLOSE_EVERY_MS else CLOSE_WATCH_MS, if (pPage.canPeek()) pace.gapMs else 0L)
     private val storeNeed = HashMap<String, Long>()               // store -> the last "it needs you" message (a check: once a day; a sign-in / payment: once in 6 hours)
     private val storeIn = HashMap<String, Long>()                 // "<id>|<store>" -> in stock at or under the cap there since
     private val storeTold = HashMap<String, Long>()               // "<id>|<store>" -> the restock (its start) you were told about
@@ -1329,15 +1361,17 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 storeCheckAt[k] = now()
                 if (look.state == "signin") Stores.unsign(store, key)
                 val n = (storeRestN[key] ?: 0) + 1; storeRestN[key] = n
-                val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(n - 1, 2)))
+                val rest = minOf(STORE_REST_MAX_MS, STORE_REST_MS * (1L shl minOf(n - 1, 6)))
                 storeRest[key] = now() + rest
                 // You are told only about a store you switched on for buying here (there it stands between you and an order) - and
                 // then once a day: a store that shows its check to every look of this device's browser must not nag you. A store
                 // that is only watched rests quietly: Settings, Other stores says so, and the report keeps the line.
                 val mine = key in s().storeBuy
                 val line = "$name: ${look.text}. Restalker never answers it - $name's pages rest ${rest / 60_000} min on this device."
-                if (mine) log("! $line") else detail(line)
-                if (mine && !quiet && now() - (storeNeed[key] ?: 0L) > 24 * 3_600_000L) {
+                // (1.1.17: said once when it starts, not at every try; and only a SIGN-IN is asked of you - a store's human check
+                //  is waited out, longer each time, nothing is asked)
+                if (mine && n == 1) log(line) else detail(line)
+                if (mine && !quiet && look.state == "signin" && now() - (storeNeed[key] ?: 0L) > 24 * 3_600_000L) {
                     storeNeed[key] = now()
                     alerts.needYouAt(if (look.state == "signin") "$name asks you to sign in" else "$name wants to check it's you",
                         "Tap here: $name's page opens in the app's browser - finish it yourself there (Restalker never answers it). When you close the browser, Restalker goes back for ${p0.label} at once.", p0, if (look.state == "signin") link.store.signin else link.url)
@@ -1395,6 +1429,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
 
     /** One checkout at another store (StoreRun) and its bookkeeping - the same one-order rules as at Amazon. */
     private fun storeBuy(p: Product, link: Stores.Link, price: Double?) = meter.run("checkouts") {
+        buyTriedAt = now()
         val key = link.store.key; val k = "${p.id}|$key"; val name = link.store.name
         var lockHeld = false
         // one of your devices at a time for a product at a store - they share that store's ONE cart - so it is claimed before anything
@@ -1504,7 +1539,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
             faces[key] = other; faceSave()
             detail("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read as \"$f\" - its pages are asked for as \"$other\" now.")
             // (a report by itself, when you allowed them - at most one every 2 hours: what the pages answered is in it)
-            try { alerts.problem("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read") } catch (e: Exception) { }
+            if (now() - (unreadTold[key] ?: 0L) > 24 * 3_600_000L) { unreadTold[key] = now()      // (1.1.17: once a day per store, not at every change)
+                try { alerts.problem("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read") } catch (e: Exception) { } }
         }
     }
     private fun faceSave() { try { store.writeFile("store_faces.json", MiniJson.write(faces)) } catch (e: Exception) { } }
@@ -1817,6 +1853,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun buy(p: Product, price: Double?, forcePractice: Boolean = false) = meter.run("checkouts") { buyNow(p, price, forcePractice) }
 
     private fun buyNow(p: Product, price: Double?, forcePractice: Boolean) {
+        buyTriedAt = now()
         var lockHeld = false                     // 2.15: this device holds the shared checkout lock for it
         val practice = forcePractice || s().practice
         busyWith = "checking out ${p.label}" + if (practice) " (practice)" else ""
@@ -2143,6 +2180,11 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val BAD_PICS = "badpics.txt"
         const val ORDERS_URL = "https://www.amazon.com/gp/css/order-history"
         const val ORDERS_EVERY = 30 * 60_000L
+        const val ORDERS_IDLE_EVERY = 12 * 3_600_000L     // 1.1.17
+        const val ORDERS_AFTER_MS = 3 * 3_600_000L
+        const val REFUSED_PAGE_MS = 30 * 60_000L          // 1.1.17: while Amazon refuses, a Buy product's whole page at most this often
+        const val CLOSE_WATCH_MS = 30_000L                // 1.1.17: a reported restock of a product this device would not buy: its list this often
+        fun floorMs(tier: String): Long = if (tier == "low") 10 * 60_000L else 5 * 60_000L      // 1.1.17: see step()
         const val CHECKOUT_MS = 150_000L
         const val LOCK_AFTER = 3
         const val LOCK_MS = 300_000L             // (1.1.7: the longest wait after failed checkouts - see REST_STEPS)
@@ -2174,7 +2216,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         /** 1.1.12: a product shown in stock at a store, set to Buy: its page is looked at for that at most this often. */
         const val STORE_KNOWN_GAP_MS = 60_000L
         const val STORE_REST_MS = 30 * 60_000L      // a store showed a human / security check: none of its pages for this long (doubling to 2 h)
-        const val STORE_REST_MAX_MS = 2 * 3_600_000L
+        const val STORE_REST_MAX_MS = 24 * 3_600_000L     // 1.1.17 (was 2 h): 30 min, doubling up to a day
         const val STORE_OVER_MS = 2 * 3_600_000L    // a checkout there found the price over the cap: not started again for this long
         const val STORE_HOLD_MS = 6 * 3_600_000L    // a store asked for a sign-in / did not take the payment: nothing is tried there until the app's browser was used, or this long
         const val STORE_LIGHT_MS = 45_000L          // 1.1.14: a store's quick check this often while charging on Wi-Fi ...

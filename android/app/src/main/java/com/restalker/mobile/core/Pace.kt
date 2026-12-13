@@ -59,7 +59,8 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
         const val START_MS = 10_000L
         const val STEP_MS = 5_000L
         const val MIN_MS = 5_000L
-        const val MAX_MS = 180_000L
+        const val MAX_MS = 30_000L           // 1.1.17 (was 180 s): Amazon refused the owner's phones at every gap from 10 to 110 s - the gap is not what it
+                                             // objects to, and 110 s between looks only made the phone slow. What answers a refusal now is a long quiet (ListLadder).
         const val DAY_MS = 24 * 3_600_000L
         const val WEEK_MS = 7 * DAY_MS
         const val KEEP = 30
