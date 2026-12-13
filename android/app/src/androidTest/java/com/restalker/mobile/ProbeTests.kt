@@ -395,6 +395,35 @@ class ProbeTests {
                 }
             } catch (e: Throwable) { say("AMZFACE profiles FAILED: $e") }
         }
+        if (only.split(",").contains("zips")) {
+            // does Amazon show a different offer for a different delivery ZIP code? (not signed in; Amazon's own "Deliver to" box)
+            try {
+                var w: android.webkit.WebView? = null
+                main { val v = android.webkit.WebView(ctx); w = v; v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                    AmazonWeb.applyFace(v.settings, v.settings.userAgentString, "tablet"); v.webViewClient = android.webkit.WebViewClient(); v.layout(0, 0, 1280, 1920) }
+                fun ev(js: String): String { val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                    main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }; l.await(20, java.util.concurrent.TimeUnit.SECONDS); return ref.get() ?: "(none)" }
+                fun go(u: String, ms: Long) { main { w!!.loadUrl(u) }; Thread.sleep(ms) }
+                val SEE = "(function(){try{var tx=function(s){var e=document.querySelector(s);return e?(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().slice(0,70):''};" +
+                    "return JSON.stringify({to:tx('#glow-ingress-line2')||tx('#contextualIngressPtLabel_deliveryShortLine'),price:tx('#corePrice_feature_div .a-offscreen')||tx('#corePriceDisplay_desktop_feature_div .a-offscreen'),avail:tx('#availability'),buyNow:document.querySelectorAll('#buy-now-button').length," +
+                    "sold:tx('#merchantInfoFeature_feature_div')||tx('[offer-display-feature-name=\"desktop-merchant-info\"]'),ship:tx('#deliveryBlockMessage')||tx('#mir-layout-DELIVERY_BLOCK')})}catch(e){return 'ERR '+e}})()"
+                fun list(asin: String): String { ev("(function(){window.__q='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$asin&pc=dp',{credentials:'include',cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var d=new DOMParser().parseFromString(t,'text/html');" +
+                    "var o=[].slice.call(d.querySelectorAll('[id=\"aod-offer\"],[id=\"aod-pinned-offer\"]')).slice(0,3).map(function(el){var s=el.querySelector('[id=\"aod-offer-soldBy\"]');var p=el.querySelector('span.a-price span.a-offscreen');return ((s&&s.textContent||'').replace(/\\s+/g,' ').replace(/sold by/i,'').trim().slice(0,22))+' '+(p&&p.textContent||'')});window.__q=o.join(' | ')||('no offers, '+t.length+' letters')}).catch(function(e){window.__q='ERR'});return 1})()")
+                    Thread.sleep(4_000); return ev("window.__q") }
+                val asins = listOf("B0GXC89N66", "B0H6H2VXJB")
+                go("https://www.amazon.com/dp/${asins[0]}", 10_000)
+                say("ZIPS as it comes (no ZIP set): " + asins.joinToString(" || ") { a2 -> if (a2 != asins[0]) go("https://www.amazon.com/dp/$a2", 9_000); "$a2 page " + ev(SEE) + " list " + list(a2) })
+                for (zip in listOf("10001", "60601", "77001", "90001", "98101", "33101")) {
+                    go("https://www.amazon.com/dp/${asins[0]}", 9_000)
+                    val c1 = ev("(function(){var e=document.querySelector('#nav-global-location-popover-link,#contextualIngressPtLink');if(!e)return 'no Deliver-to link';e.click();return 'opened'})()"); Thread.sleep(4_500)
+                    val c2 = ev("(function(){var i=document.querySelector('#GLUXZipUpdateInput');if(!i)return 'no ZIP box';var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'$zip');i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));" +
+                        "var b=document.querySelector('#GLUXZipUpdate input,#GLUXZipUpdate .a-button-input,[data-action=\"GLUXPostalUpdateAction\"] input');if(!b)return 'no Apply button';b.click();return 'applied'})()"); Thread.sleep(5_000)
+                    val out = asins.joinToString(" || ") { a2 -> go("https://www.amazon.com/dp/$a2", 9_500); "$a2 page " + ev(SEE) + " list " + list(a2) }
+                    say("ZIPS $zip ($c1, $c2): $out")
+                }
+                main { try { w?.destroy() } catch (e: Throwable) { } }
+            } catch (e: Throwable) { say("ZIPS FAILED: $e") }
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
