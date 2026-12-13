@@ -375,6 +375,7 @@ class Link(private val store: Store, private val net: LinkNet,
         // our products as the FIRST records (t=1). Until 1.1.11: where the desktop has the same product, the desktop's values won.
         // 1.1.12: both lists are joined (see merge) - nothing of either is lost, and a product both have takes the more careful values
         for ((a, it) in localItems()) s.recs[a] = it.copy(t = FIRST_T, here = true)
+        try { store.writeFile("link_gone.json", "{}") } catch (e: Exception) { }      // (1.1.17: a new link starts without the last one's removed devices)
         save(s); remember(s); forgetPresence()
         store.log(if (own) "A link was started on this device. Scan its code with your other phones and tablets (Settings, Linked devices)." else "Linked. Products are shared from now on.")
         null
@@ -389,6 +390,7 @@ class Link(private val store: Store, private val net: LinkNet,
         val s = load()
         if (LinkCrypto.parse(s.code) != null) { try { postNow(s, bye = true) } catch (e: Exception) {} }
         store.writeFile(FILE, "{}"); snap = Triple(false, emptyMap(), clockMs()); ident = null; forgetPresence()
+        try { store.writeFile("link_gone.json", "{}") } catch (e: Exception) { }
         store.log("Unlinked - this device buys on its own again.")
     }
 

@@ -355,7 +355,7 @@ class PhoneTests {
             println("=== t8i: device state '$state'; the list was asked $n times in 60 s with the screen off")
             println("=== t8i: " + eng.lightText().lines().filter { it.contains("How long a look") || it.contains("spent its time") }.joinToString(" || "))
             assertTrue("the screen is off ($state)", state.contains("screen off"))
-            assertTrue("a look every few seconds also with the screen off: asked $n times in 60 s (${eng.lightText().lines().firstOrNull { it.contains("How long a look") }})", n >= 7)
+            assertTrue("a look every few seconds also with the screen off: asked $n times in 60 s (${eng.lightText().lines().firstOrNull { it.contains("How long a look") }})", n >= 5)      // (1.1.17: the close watch keeps Amazon's pace - 10 s to begin with; it was every 6 s)
         } finally {
             sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); Thread.sleep(1_500)
         }
