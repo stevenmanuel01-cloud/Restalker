@@ -346,6 +346,55 @@ class ProbeTests {
                 } catch (e: Throwable) { say("DIRECT $asin FAILED: $e") }
             }
         }
+        if (only.split(",").contains("amzface")) {
+            // (1) Amazon's product page read by the app's own page part, shown as a Windows PC (today) and as what the device is
+            val SHAPE = "(function(){try{var q=function(s){return document.querySelectorAll(s).length};return JSON.stringify({u:location.pathname.slice(0,40),t:document.title.slice(0,50),w:innerWidth," +
+                "buyNow:q('#buy-now-button'),atc:q('#add-to-cart-button'),price:q('#corePrice_feature_div,#corePriceDisplay_desktop_feature_div'),mobilePrice:q('#corePrice_mobile_feature_div,#newAccordionRow'),navDesk:q('#nav-main,#nav-belt'),navMob:q('#nav-gwbar,#nav-hamburger-menu.nav-mobile'),aodLink:q('#aod-ingress-link,[data-action=\"show-all-offers-display\"]'),merchant:q('#merchantInfoFeature_feature_div,#offer-display-features'),ids:q('[id]')})}catch(e){return 'ERR '+e}})()"
+            for (face in listOf("desktop", "tablet")) for (asin in listOf("B00MNV8E0C", "B0GXC89N66")) {
+                try {
+                    val w = AmazonWeb(ctx); w.create(); w.host(); w.face(face); w.images(false)
+                    val ok = w.open("https://www.amazon.com/dp/$asin", 35_000)
+                    val prod = com.restalker.mobile.core.Product(id = "x$asin", asin = asin, cap = 1000.0, buy = true, watch = true)
+                    var r: Map<String, Any?>? = null
+                    for (i in 0 until 8) { r = try { w.ask(mapOf("bb" to "eligible", "product" to prod.forPage()), 12_000) } catch (e: Throwable) { mapOf("exception" to e.toString()) }; if (r?.get("ready")?.toString() != "loading") break; Thread.sleep(1_200) }
+                    say("AMZFACE page $asin [$face] open=$ok part: " + (r?.let { MiniJson.write(it).take(900) } ?: "(no answer)") + "\n  SHAPE: " + (w.eval(SHAPE, 6_000) ?: "(none)").take(600))
+                    val pk = try { w.peek(ListLook.listUrl(asin), 15_000) } catch (e: Throwable) { null }
+                    say("AMZFACE list $asin [$face]: " + (pk?.let { MiniJson.write(it).take(500) } ?: "no answer"))
+                } catch (e: Throwable) { say("AMZFACE page $asin [$face] FAILED: $e") }
+            }
+            // (2) a browser profile of its own for the watching (not signed in, its own cookies), thrown away and made anew
+            try {
+                val sup = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)
+                say("AMZFACE profiles supported by this phone's browser part: $sup")
+                if (sup) {
+                    fun round(name: String): String {
+                        var w: android.webkit.WebView? = null; var err = ""
+                        main { try { androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(name)
+                            val v = android.webkit.WebView(ctx); androidx.webkit.WebViewCompat.setProfile(v, name); w = v
+                            v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                            AmazonWeb.applyFace(v.settings, v.settings.userAgentString, "tablet"); v.layout(0, 0, 1080, 1920); v.loadUrl("https://www.amazon.com/robots.txt") } catch (e: Throwable) { err = e.toString() } }
+                        if (w == null) return "could not be made: $err"
+                        Thread.sleep(7_000)
+                        fun ev(js: String): String { val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                            main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }; l.await(15, java.util.concurrent.TimeUnit.SECONDS); return ref.get() ?: "(none)" }
+                        var ok = 0; var bad = ""
+                        for (a2 in listOf("B0GXC89N66", "B0H6H2VXJB", "B00MNV8E0C", "B0FP44WBMF", "B0DTRPG4NC", "B09SVPC9BH")) {
+                            ev("(function(){window.__q='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$a2&pc=dp',{credentials:'include',cache:'no-store'}).then(function(r){return r.text().then(function(t){window.__q=r.status+':'+t.length+':'+(/id=\"aod-offer\"|aod-container|aod-pinned-offer/.test(t)?'list':'other')})}).catch(function(e){window.__q='ERR'});return 1})()")
+                            Thread.sleep(3_000); val r = ev("window.__q").trim('"'); if (r.endsWith(":list")) ok++ else bad += " $r"
+                        }
+                        val ck = ev("document.cookie.split(';').map(function(c){return c.trim().split('=')[0]}).join(',')")
+                        main { try { (w as android.webkit.WebView).destroy() } catch (e: Throwable) { } }
+                        return "lists answered $ok of 6$bad; its own cookies: $ck"
+                    }
+                    say("AMZFACE profile 'rkwatch1': " + round("rkwatch1"))
+                    var del = ""
+                    main { del = try { androidx.webkit.ProfileStore.getInstance().deleteProfile("rkwatch1").toString() } catch (e: Throwable) { e.toString() } }
+                    say("AMZFACE profile 'rkwatch1' thrown away: $del; all profiles now: " + (try { androidx.webkit.ProfileStore.getInstance().allProfileNames.toString() } catch (e: Throwable) { e.toString() }))
+                    say("AMZFACE profile 'rkwatch2' (a new one): " + round("rkwatch2"))
+                    say("AMZFACE the app's usual browser keeps its own cookies: " + (android.webkit.CookieManager.getInstance().getCookie("https://www.amazon.com") ?: "(none)").split(";").map { it.trim().substringBefore("=") }.take(12))
+                }
+            } catch (e: Throwable) { say("AMZFACE profiles FAILED: $e") }
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
