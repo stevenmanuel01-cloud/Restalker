@@ -300,6 +300,52 @@ class ProbeTests {
                 main { try { w.destroy() } catch (e: Throwable) { } }
             } catch (e: Throwable) { say("AMAZON LONG RUN FAILED: $e") }
         }
+        if (only.split(",").contains("direct")) {
+            // Amazon's own Buy Now address for ONE offer taken from its offers list (not signed in: nothing can be ordered) - where does Amazon send it?
+            for (asin in listOf("B00MNV8E0C", "B07FZ8S74R", "B0GXC89N66")) {
+                try {
+                    var w: android.webkit.WebView? = null
+                    val seen = java.util.Collections.synchronizedList(ArrayList<String>())
+                    main { val v = android.webkit.WebView(ctx); w = v; v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                        AmazonWeb.applyFace(v.settings, v.settings.userAgentString, "desktop")
+                        v.webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onPageStarted(view: android.webkit.WebView, url: String, f: android.graphics.Bitmap?) { if (seen.size < 12) seen.add(url.substringBefore('?').take(70)) }
+                        }
+                        v.layout(0, 0, 1080, 1920); v.loadUrl("https://www.amazon.com/robots.txt") }
+                    Thread.sleep(7_000)
+                    fun ev(js: String): String {
+                        val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                        main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }
+                        l.await(20, java.util.concurrent.TimeUnit.SECONDS); return (ref.get() ?: "(none)")
+                    }
+                    ev("(function(){window.__o='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$asin&pc=dp',{credentials:'omit',cache:'no-store'}).then(function(r){return r.text()}).then(function(t){" +
+                        "var d=new DOMParser().parseFromString(t,'text/html');var els=d.querySelectorAll('[id=\"aod-offer\"],[id=\"aod-pinned-offer\"]');var out=[];" +
+                        "for(var i=0;i<els.length&&i<8;i++){var el=els[i];var sb=el.querySelector('[id=\"aod-offer-soldBy\"]');var s=(sb&&sb.textContent||'').replace(/\\s+/g,' ').trim().slice(0,40);" +
+                        "var names=[].slice.call(el.querySelectorAll('input[type=hidden]')).map(function(x){return x.name}).slice(0,12);" +
+                        "var o=el.querySelector('input[name=\"items[0.base][offerListingId]\"],input[name=\"offerListingID\"],input[name=\"offeringID\"]');" +
+                        "var at=el.querySelector('[data-aod-atc-action]');var j=at&&at.getAttribute('data-aod-atc-action')||'';var m=/\"oid\":\"([^\"]+)\"/.exec(j);" +
+                        "out.push({seller:s,oidInput:o?String(o.value).length:0,oidAtc:m?m[1].length:0,oid:(o&&o.value)||(m&&m[1])||'',names:names})}" +
+                        "window.__o=JSON.stringify({len:t.length,n:els.length,offers:out})}).catch(function(e){window.__o='ERR '+e});return 1})()")
+                    Thread.sleep(6_000)
+                    val raw = ev("window.__o")
+                    val txt = try { org.json.JSONTokener(raw).nextValue() as? String } catch (e: Throwable) { null } ?: raw
+                    var oid = ""; var who = ""
+                    try { val o = org.json.JSONObject(txt).getJSONArray("offers"); for (i in 0 until o.length()) { val x = o.getJSONObject(i)
+                        if (oid.isEmpty() && x.getString("oid").isNotEmpty() && Regex("amazon", RegexOption.IGNORE_CASE).containsMatchIn(x.getString("seller"))) { oid = x.getString("oid"); who = x.getString("seller") } }
+                        if (oid.isEmpty() && o.length() > 0) { oid = o.getJSONObject(0).getString("oid"); who = o.getJSONObject(0).getString("seller") } } catch (e: Throwable) { }
+                    say("DIRECT $asin offers list: " + txt.replace(Regex("\"oid\":\"[^\"]{12,}\""), "\"oid\":\"(there)\"").take(1500))
+                    if (oid.isNotEmpty()) {
+                        val u = "https://www.amazon.com/checkout/entry/buynow?asin=$asin&offeringID=" + java.net.URLEncoder.encode(java.net.URLDecoder.decode(oid, "UTF-8"), "UTF-8") + "&pipelineType=Chewbacca&d=tempo&quantity=1&buyNow=1"
+                        seen.clear(); val t0 = System.currentTimeMillis()
+                        main { w!!.loadUrl(u) }
+                        Thread.sleep(10_000)
+                        say("DIRECT $asin Buy Now address for the offer of '$who' -> pages: ${seen.joinToString(" > ")} | now: " +
+                            ev("JSON.stringify({u:location.origin+location.pathname,t:document.title.slice(0,70),len:(document.body&&document.body.innerText||'').length,words:(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,160)})").take(700))
+                    } else say("DIRECT $asin: no offer number found in the list")
+                    main { try { w?.destroy() } catch (e: Throwable) { } }
+                } catch (e: Throwable) { say("DIRECT $asin FAILED: $e") }
+            }
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
