@@ -501,10 +501,14 @@ class ProbeTests {
                 drawn.goto("https://www.bestbuy.com/", 30_000); Thread.sleep(5_000)
                 val found = drawn.eval("(function(){var h=document.documentElement.innerHTML;var m=(h.match(/sku[a-z_-]{0,6}[\"'=:\\s\\/]{1,4}(\\d{7})\\b/gi)||[]).concat(h.match(/\\/(\\d{7})\\.p\\b/g)||[]);var o={};m.forEach(function(x){var d=(x.match(/(\\d{7})/)||[])[1];if(d)o[d]=1});return Object.keys(o).slice(0,40).join(',')})()", 8_000)?.trim('"') ?: ""
                 say("R3 Best Buy: product numbers on its home page: ${found.take(400)}")
-                val skus = found.split(",").map { it.trim() }.filter { Regex("\\d{7}").matches(it) }
-                val pb = if (skus.isEmpty()) null else try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }
-                val read = com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)
-                say("R3 Best Buy: quick check of them -> HTTP ${pb?.first}, " + read.map { (k, v) -> "$k=${v.state}@${v.price}" }.take(40))
+                val skus = (found.split(",").map { it.trim() }.filter { Regex("\\d{7}").matches(it) } + (6620400..6620419).map { it.toString() } + (6678095..6678114).map { it.toString() } +
+                    (6535720..6535739).map { it.toString() } + (6447380..6447399).map { it.toString() }).distinct()
+                val read = HashMap<String, com.restalker.mobile.core.StoreLight.Seen>(); var pb: Pair<Int, String>? = null
+                for (part in skus.chunked(40)) {
+                    pb = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + part.joinToString(","), 20_000) } catch (e: Throwable) { null }
+                    read.putAll(com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)); Thread.sleep(1_500)
+                }
+                say("R3 Best Buy: quick check of ${skus.size} numbers -> HTTP ${pb?.first}, in stock: " + read.filter { it.value.state == "in" }.map { (k, v) -> "$k@${v.price}" }.take(30) + "; states: " + read.values.groupBy { it.state }.mapValues { it.value.size })
                 val pick = read.entries.filter { it.value.state == "in" && (it.value.price ?: 9999.0) < 400.0 }.minByOrNull { it.value.price ?: 9999.0 }
                 if (pick == null) say("R3 Best Buy: none of them is in stock by the quick check - the add-to-cart request is not tried")
                 else {
