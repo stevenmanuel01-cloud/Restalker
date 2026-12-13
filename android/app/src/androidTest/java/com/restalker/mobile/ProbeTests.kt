@@ -218,6 +218,88 @@ class ProbeTests {
             amz("from Amazon's small page (the app's way)", "https://www.amazon.com/robots.txt", 60, 4_000)
             amz("from a product's own page", "https://www.amazon.com/dp/B0GXC89N66", 60, 4_000)
         }
+        if (only.split(",").contains("deep2")) {
+            fun mk(face: String?, url: String, notes: MutableList<String>): android.webkit.WebView {
+                var w: android.webkit.WebView? = null
+                main {
+                    val v = android.webkit.WebView(ctx); w = v
+                    v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true; v.settings.databaseEnabled = true
+                    if (face != null) AmazonWeb.applyFace(v.settings, v.settings.userAgentString, face)
+                    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(v, true)
+                    v.webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onReceivedError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
+                            if (notes.size < 10 && r.isForMainFrame) notes.add("load error ${e.description}") }
+                        override fun onReceivedHttpError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceResponse) {
+                            if (notes.size < 10 && (r.isForMainFrame || e.statusCode == 435 || e.statusCode == 403)) notes.add("http ${e.statusCode} " + r.url.toString().take(70)) }
+                    }
+                    v.layout(0, 0, 1080, 1920); v.loadUrl(url)
+                }
+                return w!!
+            }
+            fun ev(w: android.webkit.WebView, js: String): String {
+                val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                main { try { w.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }
+                l.await(20, java.util.concurrent.TimeUnit.SECONDS); return (ref.get() ?: "(none)")
+            }
+            val SEE3 = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
+                "var ins=[].slice.call(document.querySelectorAll('input')).filter(vis).slice(0,10).map(function(e){return (e.type)+':'+(e.name||e.id||'').slice(0,24)});" +
+                "var bt=[].slice.call(document.querySelectorAll('button,a')).filter(vis).map(function(e){return (e.innerText||'').trim().slice(0,30)}).filter(function(t){return /sign|account|continue|password|passkey|code/i.test(t)}).slice(0,12);" +
+                "return JSON.stringify({u:location.href.slice(0,90),t:document.title.slice(0,60),len:(document.body&&document.body.innerText||'').length,inputs:ins,buttons:bt})}catch(e){return 'ERR '+e}})()"
+            fun click(w: android.webkit.WebView, re: String) = ev(w, "(function(){var e=[].slice.call(document.querySelectorAll('button,a')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&$re.test((e.innerText||'').trim())})[0];if(!e)return 'no such button';e.click();return 'pressed: '+(e.innerText||'').trim().slice(0,40)})()")
+            // Target: from its home page, the way a person goes - "Sign in or create account", then "Sign in" (nothing is typed)
+            for (face in listOf<String?>("tablet", "desktop", null)) {
+                try {
+                    val notes = java.util.Collections.synchronizedList(ArrayList<String>())
+                    val w = mk(face, "https://www.target.com/", notes); Thread.sleep(14_000)
+                    val a1 = ev(w, SEE3); val c1 = click(w, "/^sign in or create account$/i"); Thread.sleep(5_000)
+                    val a2 = ev(w, SEE3); val c2 = click(w, "/^sign in$|^sign in or create account$/i"); Thread.sleep(14_000)
+                    val a3 = ev(w, SEE3)
+                    say("TARGET BY HAND [face=${face ?: "the phone's own"}]\n  home: $a1\n  $c1 -> $a2\n  $c2 -> $a3\n  NOTES: " + notes.joinToString(" | ").take(900))
+                    main { try { w.destroy() } catch (e: Throwable) { } }
+                } catch (e: Throwable) { say("TARGET BY HAND FAILED: $e") }
+            }
+            // Best Buy: its product page asked for as a small request from its own small page
+            try {
+                val notes = java.util.Collections.synchronizedList(ArrayList<String>())
+                val w = mk("tablet", "https://www.bestbuy.com/robots.txt", notes); Thread.sleep(7_000)
+                for (u in listOf("https://www.bestbuy.com/product/wizards-of-the-coast-magic-the-gathering-star-trek-beam-me-up-bundle/JJ8VP7ZYF7",
+                                 "https://www.bestbuy.com/site/wizards-of-the-coast-magic-the-gathering-edge-of-eternities-collector-booster-box-12-packs/6620416.p?skuId=6620416")) {
+                    ev(w, "(function(){window.__f='wait';fetch('$u',{credentials:'include'}).then(function(r){return r.text().then(function(t){var m=/\"sku(?:Id)?\"\\s*:\\s*\"?(\\d{5,9})/.exec(t);var pr=/\"(?:customerPrice|currentPrice)\"\\s*:\\s*([\\d.]+)/.exec(t);" +
+                        "window.__f=JSON.stringify({status:r.status,len:t.length,title:((/<title[^>]*>([^<]{0,90})/.exec(t)||[])[1]||''),sku:m&&m[1],price:pr&&pr[1],atc:/add to cart/i.test(t),soldout:/sold out|coming soon/i.test(t)})})}).catch(function(e){window.__f='ERR '+e});return 1})()")
+                    Thread.sleep(12_000)
+                    say("BEST BUY PAGE AS A SMALL REQUEST ${u.takeLast(28)}: " + ev(w, "window.__f").take(600))
+                }
+                main { try { w.destroy() } catch (e: Throwable) { } }
+            } catch (e: Throwable) { say("BEST BUY SMALL REQUEST FAILED: $e") }
+            // Amazon's quick look, a long run: with this browser's Amazon cookies (the app's way) until Amazon refuses; then the same
+            // question WITHOUT cookies, to see whether the refusal belongs to the browser's Amazon session or to the internet address
+            try {
+                val notes = java.util.Collections.synchronizedList(ArrayList<String>())
+                val w = mk("desktop", "https://www.amazon.com/robots.txt", notes); Thread.sleep(8_000)
+                val asins = listOf("B0GXC89N66", "B0H6H2VXJB", "B0GWS8DC8C", "B0FP44WBMF", "B0DTRPG4NC", "B09SVPC9BH", "B0GXCKVJ6W", "B0H6H8KS14", "B0BVT771M5", "B0HNTNV94J")
+                fun ask(i: Int, cred: String): String {
+                    val a = asins[i % asins.size]
+                    ev(w, "(function(){window.__q='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$a&pc=dp',{credentials:'$cred',cache:'no-store',referrer:'https://www.amazon.com/dp/$a'}).then(function(r){return r.text().then(function(t){" +
+                        "window.__q=r.status+':'+t.length+':'+(/id=\"aod-offer\"|aod-container|all-offers-display|aod-pinned-offer/.test(t)?'list':(/api-services-support@amazon\\.com|Type the characters you see|validateCaptcha|not a robot/i.test(t.slice(0,12000))?'robot':'other'))})}).catch(function(e){window.__q='ERR'});return 1})()")
+                    Thread.sleep(2_600)
+                    return ev(w, "window.__q").trim('"')
+                }
+                var ok = 0; var refused = 0; var other = 0; var first = -1; val t0 = System.currentTimeMillis(); val trail = StringBuilder()
+                var i = 0
+                while (i < 520 && refused < 6) {
+                    val r = ask(i, "include"); i++
+                    when { r.endsWith(":list") -> ok++; r.endsWith(":robot") -> { refused++; if (first < 0) first = i; trail.append(" #$i=$r") }; else -> { other++; if (other <= 4) trail.append(" #$i=$r") } }
+                }
+                say("AMAZON LONG RUN with cookies: $i asked every 3 s in ${(System.currentTimeMillis() - t0) / 60_000} min - the list $ok, refused $refused (the first at #$first), other $other;$trail")
+                var ok2 = 0; var ref2 = 0; var oth2 = 0; val tr2 = StringBuilder()
+                for (k in 0 until 40) { val r = ask(k, "omit"); when { r.endsWith(":list") -> ok2++; r.endsWith(":robot") -> ref2++; else -> oth2++ }; if (k < 4) tr2.append(" #${k + 1}=$r") }
+                say("AMAZON WITHOUT cookies right after (40 asked): the list $ok2, refused $ref2, other $oth2;$tr2")
+                var ok3 = 0; var ref3 = 0; var oth3 = 0
+                for (k in 0 until 12) { val r = ask(k, "include"); when { r.endsWith(":list") -> ok3++; r.endsWith(":robot") -> ref3++; else -> oth3++ } }
+                say("AMAZON WITH cookies again (12 asked): the list $ok3, refused $ref3, other $oth3")
+                main { try { w.destroy() } catch (e: Throwable) { } }
+            } catch (e: Throwable) { say("AMAZON LONG RUN FAILED: $e") }
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
