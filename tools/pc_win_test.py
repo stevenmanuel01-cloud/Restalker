@@ -264,7 +264,8 @@ except Exception as e:
                     (ff.get("reader_mb") or 0) >= 30 and (ff.get("reader_n") or 0) >= 2 and ff.get("reader_browsers") == 1 and (ff.get("buyer_mb") or 0) >= 30 and (ff.get("buyer_n") or 0) >= 2))
         out.append(("v172: starting that part fresh closes its Firefox and only that one (reader closed %s -> %s left, the buying one still %s; then it %s -> %s left)"
                     % (ff.get("closed_reader"), ff.get("reader_after"), ff.get("buyer_still"), ff.get("closed_buyer"), ff.get("buyer_after")),
-                    ff.get("closed_reader") == 1 and ff.get("reader_after") == 0 and (ff.get("buyer_still") or 0) >= 2 and ff.get("closed_buyer") == 1 and ff.get("buyer_after") == 0))
+                    # (on Windows a Firefox with its own folder runs as two processes that both name the folder - both are ended: "closed 2")
+                    ff.get("closed_reader") == 1 and ff.get("reader_after") == 0 and (ff.get("buyer_still") or 0) >= 2 and (ff.get("closed_buyer") or 0) >= 1 and ff.get("buyer_after") == 0))
     return out
 
 
