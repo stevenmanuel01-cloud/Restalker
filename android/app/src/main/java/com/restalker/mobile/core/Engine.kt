@@ -462,6 +462,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             is Cmd.StoreOpened -> {
                 if (c.key == "amazon") { amazonOpened(); return }
                 signCheckAt.remove(c.key)                  // (1.1.18: you had that store open - whether it is signed in is checked now)
+                try { store.writeFile("sign_checks.json", MiniJson.write(HashMap(signCheckAt))) } catch (e: Exception) { }
                 signWanted.add(c.key)
                 if (storeRest.remove(c.key) != null) { storeRestN.remove(c.key); storeAny = 0L; detail("${Stores.byKey(c.key)?.name ?: c.key}: you opened it in the app's browser - its pages are looked at again.") }
                 // 1.1.14 (the owner's phone, 2026-12-03 12:34: Walmart's check stopped a checkout, he passed it in the app's browser - and
@@ -877,7 +878,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
     // asks for the password does NOT count against a browser that was seen signed in there in the last 14 days.
     // For every store you switched on for buying: right after you had the store open, and every SIGN_CHECK_MS. The store's cart
     // page is read at the same visit (can the checkout read it here?) - nothing is added, nothing bought.
-    private val signCheckAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // (when each store was checked last is kept in sign_checks.json: a restart of the app does not check them all again; on mobile
+    //  data a store is checked once a day at most, and only when you allowed the other stores there - the check opens two pages)
+    private val signCheckAt: java.util.concurrent.ConcurrentHashMap<String, Long> = java.util.concurrent.ConcurrentHashMap<String, Long>().also { m ->
+        try { MiniJson.obj(store.readFile("sign_checks.json") ?: "")?.forEach { (k, v) -> v.asLong()?.let { if (it > 0 && it <= now()) m[k] = it } } } catch (e: Exception) { } }
     private val signState = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val signTold = HashMap<String, Long>()
     private val signWanted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -890,9 +894,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (!signChecksOn) return false
         if (startedAt0 == 0L) startedAt0 = now()
         if (now() - startedAt0 < SIGN_FIRST_MS) return false
-        val key = keys.firstOrNull { k -> Stores.byKey(k) != null && now() - (signCheckAt[k] ?: 0L) > SIGN_CHECK_MS && userAt != k } ?: return false
+        val every = if (net == "wifi") SIGN_CHECK_MS else SIGN_CHECK_MOBILE_MS
+        val key = keys.firstOrNull { k -> Stores.byKey(k) != null && now() - (signCheckAt[k] ?: 0L) > every && userAt != k &&
+            (net == "wifi" || st.storesOnData || k in signWanted) } ?: return false
         val sx = Stores.byKey(key) ?: return false
-        signCheckAt[key] = now(); if (key !in st.storeBuy) signWanted.remove(key)
+        signCheckAt[key] = now(); signWanted.remove(key)
+        try { store.writeFile("sign_checks.json", MiniJson.write(HashMap(signCheckAt))) } catch (e: Exception) { }
         busyWith = "checking the sign-in at ${sx.name}"
         try {
             val pg = bPage
@@ -934,7 +941,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         return true
     }
     private var startedAt0 = 0L
-    fun signText(): String = "Store sign-ins checked ahead of a checkout (1.1.18: the greeting on the store's home page in the signed-in browser - the PC's rule - every ${SIGN_CHECK_MS / 3_600_000} h and after you had the store open): " +
+    fun signText(): String = "Store sign-ins checked ahead of a checkout (1.1.18: the greeting on the store's home page in the signed-in browser - the PC's rule - every ${SIGN_CHECK_MS / 3_600_000} h on Wi-Fi, once a day on mobile data, and after you had the store open): " +
         (if (s().storeBuy.isEmpty()) "no store is switched on for buying" else s().storeBuy.joinToString("; ") { k -> "${Stores.byKey(k)?.name ?: k}: ${signState[k] ?: "not checked yet"}" })
 
     /** 1.1.18: a fresh watching identity (at most FRESH_MAX in a row without a good answer between them, FRESH_GAP_MS apart).
@@ -2491,6 +2498,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val ORDERS_URL = "https://www.amazon.com/gp/css/order-history"
         const val ORDERS_EVERY = 30 * 60_000L
         const val SIGN_CHECK_MS = 6 * 3_600_000L          // 1.1.18: a store's sign-in is checked ahead this often
+        const val SIGN_CHECK_MOBILE_MS = 24 * 3_600_000L  // ... on mobile data once a day at most
         const val SIGN_FIRST_MS = 90_000L
         /** (the PC's _ACCOUNT_PAGE: the stores whose home page greets nobody where it can be read) */
         val SIGN_ACCOUNT = mapOf("walmart" to "https://www.walmart.com/account", "gamestop" to "https://www.gamestop.com/account/")

@@ -4628,8 +4628,19 @@ object CoreTests {
             val (w6, s6) = world("walmart"); s6.signedIn = null; s6.acctSigned = false; Stores.markSigned(w6.store, "walmart", w6.clock.t - 3 * 86_400_000L); w6.runFor(5 * 60_000L)
             val kept = s6.accts == 1 && w6.said.needYou.isEmpty() && w6.engine.signText().contains("seen signed in here")
             val (w7, s7) = world("walmart"); s7.signedIn = null; s7.acctSigned = true; w7.runFor(5 * 60_000L); val acctYes = w7.said.needYou.isEmpty() && Stores.signedAt(w7.store).containsKey("walmart")
+            // a restart of the app does not check again at once (when each store was checked is kept); on mobile data: once a day, and only
+            // when you allowed the other stores there - or right after you had the store open
+            val e2 = Engine(w.store, w.amz, w.said, w.clock, battery = { 80 to true }); val g1 = sh.greets
+            run { val end = w.clock.t + 10 * 60_000L; var g = 0; while (w.clock.t < end && g++ < 100_000) e2.step() }
+            val kept2 = sh.greets == g1 && (w.store.readFile("sign_checks.json") ?: "").contains("\"target\"")
+            val (w8, s8) = world("target"); w8.net = "mobile"; s8.signedIn = false; w8.runFor(30 * 60_000L)
+            val mobileOff = s8.greets == 0                                                             // (the other stores are not allowed on mobile data)
+            w8.engine.send(Engine.Cmd.StoreOpened("target")); w8.runFor(5 * 60_000L); val mobileAsked = s8.greets == 1
+            w8.store.setSettings { it.copy(storesOnData = true) }; w8.runFor(13 * 3_600_000L); val mobileDaily0 = s8.greets == 1
+            w8.runFor(12 * 3_600_000L); val mobileDaily = mobileDaily0 && s8.greets == 2
+            println("    309b: kept=$kept2 mobileOff=$mobileOff mobileAsked=$mobileAsked mobileDaily=$mobileDaily (greets ${s8.greets})")
             println("    309: no=$no daily=$daily (greets ${sh.greets}) after=$after yes=$yes unknown=$unknown notMine=$notMine acctNo=$acctNo kept=$kept acctYes=$acctYes | ${w.engine.signText().take(200)}")
-            no && daily && after && yes && unknown && notMine && acctNo && kept && acctYes
+            no && daily && after && yes && unknown && notMine && acctNo && kept && acctYes && kept2 && mobileOff && mobileAsked && mobileDaily
         }
         t("310_best_buys_product_pages_are_not_opened_on_a_phone_its_quick_check_is_the_reading_its_own_request_starts_the_checkout") {
             val A = "B0TEST0001"; val sku = "6612345"
