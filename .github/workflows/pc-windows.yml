@@ -7,7 +7,7 @@ on:
       zip:
         description: "the update zip to test (in releases/)"
         required: true
-        default: "restalker_v171_update.zip"
+        default: "restalker_v172_update.zip"
   # (a work branch: the test runs when the test itself or the copy under test changes there - never on main, where nothing is tested again)
   push:
     branches-ignore: [main]
@@ -29,7 +29,7 @@ jobs:
           python -V
           py -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
           python -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
-          py -m playwright install chromium
+          py -m playwright install chromium firefox
           python -m playwright install chromium
       - name: Stop and Start again, four times
         shell: cmd

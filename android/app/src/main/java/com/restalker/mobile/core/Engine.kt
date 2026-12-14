@@ -898,14 +898,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
             val pg = bPage
             pg.images(false); pg.face(buyFaceFor(key))
             val ok = meter.run("sign-in checks") { pg.open("https://www.${sx.host}/", 30_000) }
-            val g = if (ok) try { pg.ask(mapOf("bb" to "greet"), 20_000) } catch (e: Exception) { null } else null
+            val g = if (ok) try { pg.ask(mapOf("bb" to "greet"), 32_000) } catch (e: Exception) { null } else null
             var signed: Boolean? = when { g == null || g["ok"] != true || g["check"] == true -> null; g["yes"] == true -> true; g["no"] == true -> false; else -> null }
             var how = when (signed) { true -> "greeted by name on its home page"; false -> "its home page offers Sign in and greets nobody"
                 else -> if (g == null || g["ok"] != true) "its home page did not answer" else if (g["check"] == true) "its home page showed a check" else "its home page greets nobody and offers no sign-in either" }
             val acct = SIGN_ACCOUNT[key]
             if (signed == null && acct != null && g != null && g["check"] != true) {
                 val ok2 = try { meter.run("sign-in checks") { pg.open(acct, 30_000) } } catch (e: Exception) { false }
-                val a = if (ok2) try { pg.ask(mapOf("bb" to "acct"), 16_000) } catch (e: Exception) { null } else null
+                val a = if (ok2) try { pg.ask(mapOf("bb" to "acct"), 28_000) } catch (e: Exception) { null } else null
                 val u = try { pg.url() } catch (e: Exception) { "" }
                 val v = when { a != null && a["ok"] == true -> a["signed"] as? Boolean; sx.isSignin(u) -> false; else -> null }
                 how = a?.get("why").asStr() ?: if (v == false) "its account page asks to sign in" else "its account page did not answer"

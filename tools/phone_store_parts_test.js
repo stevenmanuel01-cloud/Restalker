@@ -52,6 +52,12 @@ const out = []; const say = (n, ok, more) => { out.push(!!ok); console.log((ok ?
   const want = { sku: '6612345', skuAlt: [], tokens: ['hobbit', 'collector', 'booster', 'box'], forbid: [] };
   r = await ask('https://www.bestbuy.com/cart', line('Magic: The Gathering - The Hobbit Collector Booster Box'), { bb: 'cart', want, wait: 3000 });
   say('11 Best Buy cart line: its name is read from the link that has words, and it is this product', r.ok && r.count === 1 && /Hobbit Collector Booster Box/.test(r.items[0].title) && r.items[0].mine === true && r.target && r.checkout === true, JSON.stringify(r));
+  // (the real store's cart line, 2026-12-13: no "SKU:" in its words - the product link ends in /sku/<number>)
+  const real = `<section><div class="line"><a href="/product/metra-speaker-harness-2-pack-multi/J7RX7YLGLX/sku/6620404"><img src="x.jpg" alt="Metra - Speaker Harness (2-Pack)"></a>` +
+    `<a href="https://www.bestbuy.com/product/metra-speaker-harness-2-pack-multi/J7RX7YLGLX/sku/6620404">Metra - Speaker Harness for Select Vehicles (2-Pack) - Multi</a><div>Price $13.49 Comp. Value: $24.99</div><button>Remove</button></div></section><button>Checkout</button>`;
+  r = await ask('https://www.bestbuy.com/cart', real, { bb: 'cart', want: { sku: '6620404', skuAlt: [], tokens: [], forbid: [] }, wait: 3000 });
+  const rb = await ask('https://www.bestbuy.com/cart', real, { bb: 'cart', want: { sku: '6612345', skuAlt: [], tokens: [], forbid: [] }, wait: 3000 });
+  say('11b the line\'s number is read from its link: this product by its number, another number is not it', r.ok && r.items[0].sku === '6620404' && r.items[0].mine === true && r.target && rb.items[0].mine === false && rb.target === null, JSON.stringify([r.items, rb.items]));
   // ... a line the page shows without any name: only Best Buy's own "one item, this product, this price" makes it this product
   const bare = `<section><div class="line"><a href="/site/x"><img src="x.jpg"></a><div>$89.99</div><div>Qty 1</div><button>Remove</button></div></section><button>Checkout</button>`;
   const w0 = { sku: '6612345', skuAlt: [], tokens: ['hobbit', 'collector'], forbid: [] };
