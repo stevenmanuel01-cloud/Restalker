@@ -723,8 +723,6 @@ class MainActivity : ComponentActivity() {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) } catch (e: Exception) { } }
                     if (st.cooldownUntil > now) Banner("Amazon shows its robot check - pass it yourself.", "Open", "rest-banner") { openBrowser(null) }
                     if (st.snoozeUntil > now) Banner("Restock messages snoozed until ${hm(st.snoozeUntil)}.", "Unsnooze", "snooze-banner") { store.setSettings { it.copy(snoozeUntil = 0) }; store.log("Snooze ended by you.") }
-
-                        color = Look.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
                     SetupCard(products, r, onAdd, onSettings)
                     // 1.0.7 (under "Getting started", so a new install sees its first steps first), the Google Play edition (the store's rule: say what is sent and ask first): the one question about problem
                     // reports. Until it is answered none is sent by itself; the answer can be changed in Settings, Help and about.

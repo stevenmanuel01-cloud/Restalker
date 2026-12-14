@@ -226,10 +226,12 @@ class BrowserActivity : Activity() {
         const val SIGNIN_URL = "https://www.amazon.com/gp/sign-in.html"
         /** Put into a store's pages in the sign-in window: after a press on a button of a form that has something typed in it, is the
          *  page still exactly as it was? 5 s later with an error of the page's own script in between, or 10 s later without one ->
-         *  "stall". Nothing typed is read: only how MANY letters the page shows, its address and how many fields and buttons it has. */
+         *  "stall". ANY change of the page counts as "it went on" - a message, a spinner, a store's own check in a frame - so a
+         *  page that is only slow, or waits for you, is never taken for one that is stuck. Nothing typed is read: only how LONG the
+         *  page is, its address and how many frames it has. */
         const val STALL_JS = "(function(){if(window.__rkStall)return;window.__rkStall=1;var err=0;" +
             "window.addEventListener('error',function(){err++});window.addEventListener('unhandledrejection',function(){err++});" +
-            "function snap(){try{return location.href+'|'+(document.body?document.body.innerText.length:0)+'|'+document.querySelectorAll('input,button').length+'|'+document.querySelectorAll('[disabled],[aria-busy=\"true\"]').length}catch(e){return ''}}" +
+            "function snap(){try{return location.href+'|'+(document.body?document.body.innerHTML.length:0)+'|'+document.querySelectorAll('iframe').length+'|'+document.querySelectorAll('[disabled],[aria-busy=\"true\"]').length}catch(e){return ''}}" +
             "function typed(){return [].slice.call(document.querySelectorAll('input')).some(function(i){return /text|email|tel|password/.test(i.type||'text')&&String(i.value||'').length>1})}" +
             "var busy=0;document.addEventListener('click',function(ev){try{var b=ev.target&&ev.target.closest&&ev.target.closest('button,input[type=submit],[role=button]');if(!b||busy||!typed())return;" +
             "if(!/continue|sign ?in|next|log ?in|submit/i.test((b.innerText||b.value||b.getAttribute('aria-label')||'')))return;busy=1;var s0=snap(),e0=err;" +
