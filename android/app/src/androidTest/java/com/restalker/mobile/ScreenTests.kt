@@ -1802,7 +1802,7 @@ class ScreenTests {
             s.add(com.restalker.mobile.core.Product(id = "m1", asin = "B0MUTE0001", name = "Muted Collector Booster Box", cap = 100.0, watch = true, muted = true, lastCheck = now, status = "out of stock"))
             s.add(com.restalker.mobile.core.Product(id = "n1", asin = "B0NOCAP101", name = "No Cap Collector Booster Box", cap = 0.0, watch = true, lastCheck = now, overCap = true, price = 499.0, status = "in stock - no cap set (\$499.00)"))
             s.add(com.restalker.mobile.core.Product(id = "o1", asin = "B0OVER0001", name = "Over Cap Collector Booster Box", cap = 100.0, watch = true, lastCheck = now, overCap = true, price = 150.0, status = "for sale over your cap (\$150.00)"))
-            com.restalker.mobile.core.Warnings.add(s, "B0NOCAP101", "No Cap Collector Booster Box", com.restalker.mobile.core.Warnings.NO_CAP + ".", now)
+            com.restalker.mobile.core.Warnings.add(s, "B0NOCAP101", "No Cap Collector Booster Box", com.restalker.mobile.core.Warnings.words(com.restalker.mobile.core.Warnings.NOCAP, ""), now, com.restalker.mobile.core.Warnings.NOCAP, "")
             RkApp.changed(); compose.waitForIdle()
             toList(hasTestTag("product-B0MUTE0001"))
             compose.onNodeWithTag("muted-B0MUTE0001", useUnmergedTree = true).assertIsDisplayed()
