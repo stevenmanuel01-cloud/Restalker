@@ -29,6 +29,8 @@ class FakeStoreSite {
     private fun money(v: Double) = "$" + String.format(java.util.Locale.US, "%.2f", v)
 
     /** -> (kind, body) for a request to this store, null for any other site. */
+    /** 1.1.18: what the home page's header says - "Hi, Tester" (signed in) or "Sign in". */
+    @Volatile var signedIn = true
     @Synchronized fun handle(url: String, method: String): Pair<String, String>? {
         val u = android.net.Uri.parse(url)
         val host = u.host ?: ""
@@ -40,6 +42,11 @@ class FakeStoreSite {
             p == path -> { if (slowMs > 0) try { Thread.sleep(slowMs) } catch (e: InterruptedException) { }
                 return "text/html" to fill(t("pdp.html"), mapOf("TITLE" to title, "PRICE" to money(price), "COUNT" to cart.size.toString(),
                 "BUTTON" to (if (stock) "Add to cart" else "Sold out"), "DISABLED" to (if (stock) "" else "disabled"), "FULFILLMENT" to "Shipping: Free - get it by Friday")) }
+            // 1.1.18: the home page - its header greets a signed-in shopper by name (what the sign-in check reads), or offers Sign in
+            p == "/" || p.isEmpty() -> return "text/html" to ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Target</title></head><body><header><nav>" +
+                listOf("Categories", "Deals", "New and featured", "Pickup and delivery", "Grocery", "Clothing, shoes and accessories", "Home and furniture", "Electronics", "Toys", "Video games", "Trading cards",
+                    "Sports and outdoors", "Beauty", "Health", "Gift cards", "Registry", "Weekly ad", "Find stores", "Track an order", "Returns", "Help")
+                    .joinToString(" ") { "<a href=\"#\">$it</a>" } + (if (signedIn) " <a href=\"#\">Hi, Tester</a>" else " <a href=\"#\">Sign in</a>") + " <a href=\"/cart\">Cart</a></nav></header><main><h1>Welcome</h1></main></body></html>")
             p == "/__add" -> { val l = cart.firstOrNull { it.sku == sku }; if (l != null) l.qty++ else cart.add(Line(sku, 1, price, title, path)); return "text/plain" to "ok" }
             p == "/__remove" -> { cart.removeAll { it.sku == u.getQueryParameter("sku") }; return "text/plain" to "ok" }
             p == "/__qty1" -> { cart.forEach { if (it.sku == u.getQueryParameter("sku")) it.qty = 1 }; return "text/plain" to "ok" }

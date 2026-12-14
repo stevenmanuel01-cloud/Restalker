@@ -24,6 +24,9 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
             gapMs = (m["gap"].asLong() ?: START_MS).coerceIn(MIN_MS, MAX_MS); okSince = m["ok"].asLong() ?: 0L; triedAt = m["tried"].asLong() ?: 0L
             holdUntil = m["hold"].asLong() ?: 0L; refusals = m["n"].asLong() ?: 0L
             m["steps"].asList().mapNotNull { it.asStr() }.takeLast(KEEP).forEach { steps.addLast(it) }
+            // 1.1.18 (the owner's phones stood at 180 s: 1.1.16 made the gap longer at every ROBOT answer, which had nothing to do
+            // with the pace - refused at every gap from 10 to 180 s alike): a gap that grew that way starts again, once
+            if (m["v"].asLong() != 18L && gapMs > START_MS) { note("1.1.18: the gap had grown to ${gapMs / 1000} s by robot answers - back to ${START_MS / 1000} s (from now on only Amazon's \"busy\" makes it longer)"); gapMs = START_MS; holdUntil = 0L; triedAt = 0L }
         }
     }
     private fun note(what: String) { steps.addLast(java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(now())) + " " + what); while (steps.size > KEEP) steps.removeFirst() }
@@ -49,9 +52,9 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
         note("accepted for a day at ${was / 1000} s - trying ${gapMs / 1000} s")
         return true
     }
-    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("gap" to gapMs, "ok" to okSince, "tried" to triedAt, "hold" to holdUntil, "n" to refusals, "steps" to steps.toList()))
-    fun text(): String = "Amazon's pace (1.1.16): this phone asks Amazon at most once every ${gapMs / 1000} s (it starts at ${START_MS / 1000} s; " +
-        "${STEP_MS / 1000} s slower each time Amazon refuses, one try ${STEP_MS / 1000} s faster after a day without a refusal); refused $refusals time(s)" +
+    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("gap" to gapMs, "ok" to okSince, "tried" to triedAt, "hold" to holdUntil, "n" to refusals, "v" to 18L, "steps" to steps.toList()))
+    fun text(): String = "Amazon's pace (1.1.16) - one step slower when Amazon says \"busy\", or shows its robot check and no fresh watching identity helps (1.1.18): this phone asks Amazon at most once every ${gapMs / 1000} s (it starts at ${START_MS / 1000} s; " +
+        "${STEP_MS / 1000} s slower each time Amazon says busy, one try ${STEP_MS / 1000} s faster after a day without one); slowed $refusals time(s)" +
         (if (now() < holdUntil) "; no faster try before " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(holdUntil)) else "") +
         (if (steps.isEmpty()) "; no step yet" else "; steps: " + steps.toList().takeLast(8).joinToString(" | "))
 
@@ -59,8 +62,7 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
         const val START_MS = 10_000L
         const val STEP_MS = 5_000L
         const val MIN_MS = 5_000L
-        const val MAX_MS = 30_000L           // 1.1.17 (was 180 s): Amazon refused the owner's phones at every gap from 10 to 110 s - the gap is not what it
-                                             // objects to, and 110 s between looks only made the phone slow. What answers a refusal now is a long quiet (ListLadder).
+        const val MAX_MS = 180_000L
         const val DAY_MS = 24 * 3_600_000L
         const val WEEK_MS = 7 * DAY_MS
         const val KEEP = 30

@@ -40,7 +40,11 @@
       }
       var head = tx(q('aod-offer-heading')).toLowerCase();
       var nw = /\bused\b|renewed|refurbished|collectible|open box/.test(head) ? false : (/\bnew\b/.test(head) ? true : null);
-      out.push({ seller: seller.slice(0, 60), price: price, 'new': nw, pinned: el.id === 'aod-pinned-offer' });
+      /* 1.1.18: the offer's own number (the hidden field of its Add to Cart form) - with it Amazon's own Buy Now address for
+         exactly this offer can be opened (the PC's way since v164: sweep.py parse_aod, amazon_buy.direct_url) */
+      var oi = el.querySelector('input[name="items[0.base][offerListingId]"],input[name="offerListingID"],input[name="offeringID"]');
+      var oid = oi ? String(oi.value || '') : '';
+      out.push({ seller: seller.slice(0, 60), price: price, 'new': nw, pinned: el.id === 'aod-pinned-offer', oid: (oid.length > 20 && oid.length < 600) ? oid : null });
     }
     return { ok: true, offers: out };
   }
@@ -69,7 +73,7 @@
   }
   try {
     var ctl = new AbortController(), tm = setTimeout(function () { try { ctl.abort(); } catch (e) { } }, __TIMEOUT__);
-    fetch('__URL__', { credentials: 'include', cache: 'no-store', referrer: '__REF__', signal: ctl.signal }).then(function (r) {
+    fetch('__URL__', { credentials: '__CRED__', cache: 'no-store', referrer: '__REF__', signal: ctl.signal }).then(function (r) {
       st.status = r.status;
       if (STOP < 0 || !r.body || !r.body.getReader || typeof TextDecoder === 'undefined') return r.text().then(function (t) { return { t: t, out: null }; });
       var rd = r.body.getReader(), dec = new TextDecoder(), buf = '', marks = { n: 0 };

@@ -65,6 +65,30 @@ class AmazonWeb(private val appCtx: Context) : Page {
     @Volatile var available = true; private set
     var onPageShown: ((String) -> Unit)? = null
 
+    /** 1.1.18: the browser identity this page lives in - null = the app's usual one (where you are signed in); a name = the
+     *  WATCHING identity (web/WatchProfile.kt: not signed in anywhere, its own cookies, thrown away and made anew when a store
+     *  refuses it). Set before [create]; [renew] moves the page to a new one. */
+    @Volatile var profile: String? = null
+    @Volatile private var profileOn = false
+    @Volatile private var profCookies: CookieManager? = null
+    @Volatile private var anon = false
+    override fun sessionless(on: Boolean) { anon = on }
+    /** The page is made anew in the identity [name] (main thread work; the old page is gone). */
+    fun renew(name: String?) = onMain {
+        try {
+            val old = web
+            val parent = old.parent as? android.view.ViewGroup
+            try { old.stopLoading() } catch (e: Throwable) { }
+            parent?.removeView(old)
+            try { old.destroy() } catch (e: Throwable) { }
+            profile = name
+            web = newWebView(); baseNav = -1
+            val (wPx, hPx) = sizePx()
+            if (parent != null && !(PageHost.on && PageHost.attach(web, wPx, hPx))) parent.addView(web)
+        } catch (e: Throwable) { }
+        try { loadDone.countDown(); commitDone.countDown() } catch (e: Throwable) { }
+    }
+
     /** Creates the WebView (main thread). */
     fun create() = onMain {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) available = false
@@ -74,6 +98,15 @@ class AmazonWeb(private val appCtx: Context) : Page {
     @SuppressLint("SetJavaScriptEnabled")
     private fun newWebView(): WebView {
         val w = WebView(ctxWrap)
+        profileOn = false; profCookies = null
+        val pf = profile
+        if (pf != null) try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val prof = androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(pf)
+                WebViewCompat.setProfile(w, pf)
+                profCookies = prof.cookieManager; profileOn = true
+            }
+        } catch (e: Throwable) { profileOn = false; profCookies = null }
         val st = w.settings
         st.javaScriptEnabled = true
         st.domStorageEnabled = true
@@ -90,8 +123,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         val own = st.userAgentString
         ownAgent = own
         applyFace(st, own, faceNow)                // (Amazon's desktop pages: the ones the desktop checkout is made for; 1.1.14: the other stores' page says what it is)
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        (profCookies ?: CookieManager.getInstance()).let { cm -> try { cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(w, true) } catch (e: Throwable) { } }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             // (1.1.11: the other stores' pages answer the app the same way - their own sites only, core/Stores.kt)
             val sites = LinkedHashSet<String>().apply { add("https://amazon.com"); add("https://*.amazon.com"); Stores.ALL.forEach { add("https://${it.host}"); add("https://*.${it.host}") } }
@@ -369,7 +401,7 @@ class AmazonWeb(private val appCtx: Context) : Page {
         }
         val id = token.take(6) + System.nanoTime().toString(36)
         val js = peekJs.replace("__KEY__", peekKey).replace("__ID__", id).replace("__URL__", url).replace("__REF__", "https://www.amazon.com/dp/" + (Uri.parse(url).getQueryParameter("asin") ?: "").filter { it.isLetterOrDigit() }.take(10))
-            .replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString())
+            .replace("__TIMEOUT__", timeoutMs.coerceIn(2_000, 30_000).toString()).replace("__CRED__", if (anon) "omit" else "include")
             .replace("__STOP__", if (stopCap < 0 || stopCap.isNaN() || stopCap.isInfinite()) "-1" else String.format(java.util.Locale.US, "%.2f", stopCap.coerceIn(0.0, 1_000_000.0)))
         onMain { web.evaluateJavascript(js, null) }
         val ask = "(function(){var s=window['$peekKey'];return (s&&s.id==='$id'&&s.done)?JSON.stringify(s):''})()"
@@ -433,7 +465,9 @@ class AmazonWeb(private val appCtx: Context) : Page {
     }
 
     /** 1.1.15: this browser's cookies for [url] (only to read the place - store and zip - Target's own pages use; never logged). */
-    override fun cookies(url: String): String = try { android.webkit.CookieManager.getInstance().getCookie(url) ?: "" } catch (e: Throwable) { "" }
+    override fun cookies(url: String): String = try { (profCookies ?: android.webkit.CookieManager.getInstance()).getCookie(url) ?: "" } catch (e: Throwable) { "" }
+    /** 1.1.18: does this page really live in an identity of its own (the phone's browser part can keep one)? */
+    val ownIdentity: Boolean get() = profileOn
 
     override fun fetchText(base: String, url: String, timeoutMs: Long): Pair<Int, String>? {
         val u = Uri.parse(url)

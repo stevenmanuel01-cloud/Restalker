@@ -116,6 +116,12 @@ The app does not use your location, contacts, microphone, photos, files, message
 (the app and the PC program) does not keep that in its records and does not put it into any report: the words of a page that could
 not be read are not recorded at all - only a plain reason (blocked, not found, sign-in needed, cut off).
 
+**No account name from a tracker's page is kept or sent (PC, since version 172).** When the PC program could not switch on a
+tracker's browser alerts by itself, it used to write the buttons and words of that page into its log as evidence - and on a page
+where you are signed in, those can include your user name and e-mail address there. Since version 172 only the buttons and fixed
+phrases about alerts and signing in are kept, such parts of older log lines are left out when a report is made, and any e-mail
+address in a report is blanked.
+
 ## Keeping and deleting
 
 Everything the relay holds expires by itself, at the times given above for each kind of data. You can stop sending at any time:

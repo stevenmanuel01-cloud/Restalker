@@ -201,15 +201,46 @@ d = memguard.decide(time.time(), ram, 0.8, parts, c["py"] / 1024.0, {})
 print("SMALL " + json.dumps({"decision_for_a_300_MB_part": list(small) if small else None}))
 n = g.kill_store_browsers("memtest"); time.sleep(2)
 print("ACT " + json.dumps({"decision": list(d) if d else None, "closed": n, "still_there": psutil.pid_exists(pid) if pid else None}))
+# v172: a REAL Firefox on this Windows machine - a reader started for a store, and a buying browser known by its own folder
+try:
+    import tempfile
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        br = cpu_monitor.launch_marked("fftest", lambda: pw.firefox.launch(headless=True))
+        pg = br.new_page(); pg.set_content("<p>" + "x" * 2000 + "</p>")
+        prof = os.path.join(tempfile.mkdtemp(prefix="rkff_"), "buyer_profile_firefox"); os.makedirs(prof)
+        ctx = pw.firefox.launch_persistent_context(prof, headless=True)
+        ctx.new_page().set_content("<p>y</p>")
+        time.sleep(3)
+        c3 = cpu_monitor.census(psutil, me)
+        names = sorted({(p.name() or "").lower() for p in me.children(recursive=True)})
+        k1 = g.kill_store_browsers("fftest"); time.sleep(2)
+        c4 = cpu_monitor.census(psutil, me)
+        k2 = cpu_monitor.ff_kill("buy-firefox"); time.sleep(2)
+        c5 = cpu_monitor.census(psutil, me)
+        print("FIREFOX " + json.dumps({"reader_mb": round(c3["parts"].get("fftest", 0)), "reader_n": c3["n"].get("fftest", 0), "reader_browsers": c3["browsers"].get("fftest", 0),
+                                    "buyer_mb": round(c3["parts"].get("buy-firefox", 0)), "buyer_n": c3["n"].get("buy-firefox", 0), "helpers_n": c3["n"].get("helpers", 0),
+                                    "process_names": names[:8], "closed_reader": k1, "reader_after": c4["n"].get("fftest", 0), "buyer_still": c4["n"].get("buy-firefox", 0),
+                                    "closed_buyer": k2, "buyer_after": c5["n"].get("buy-firefox", 0)}))
+        try:
+            br.close()
+        except Exception:
+            pass
+        try:
+            ctx.close()
+        except Exception:
+            pass
+except Exception as e:
+    print("FIREFOX " + json.dumps({"error": str(e)[:200]}))
 """
     try:
-        r = subprocess.run(["py", "-c", code], cwd=folder, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(["py", "-c", code], cwd=folder, capture_output=True, text=True, timeout=360)
         txt = (r.stdout or "") + (r.stderr or "")
     except Exception as e:
         txt = f"(could not run: {e})"
     got = {}
     for line in txt.splitlines():
-        for k in ("FIELDS", "CENSUS", "TRIM", "ACT"):
+        for k in ("FIELDS", "CENSUS", "TRIM", "ACT", "FIREFOX"):
             if line.startswith(k + " "):
                 try:
                     got[k] = json.loads(line[len(k) + 1:])
@@ -226,7 +257,24 @@ print("ACT " + json.dumps({"decision": list(d) if d else None, "closed": n, "sti
                 (t.get("in_use_after_mb") is not None) and t.get("in_use_after_mb") < 150 and (t.get("taken_after_mb") or 0) >= 290))
     out.append(("with the PC short of memory the guard picks that part, and starting it fresh closes it", bool(a.get("decision")) and a["decision"][0] == "restart" and a["decision"][1] == "memtest"
                 and (a.get("closed") or 0) >= 1 and a.get("still_there") is False))
+    ff = got.get("FIREFOX") or {}
+    if (cpu_monitor_has_ff(folder)):
+        out.append(("v172: a real Firefox reader is counted as its store's part (%s MB in %s processes), a Firefox buying browser by its own folder (%s MB) - not as 'helpers'"
+                    % (ff.get("reader_mb"), ff.get("reader_n"), ff.get("buyer_mb")),
+                    (ff.get("reader_mb") or 0) >= 30 and (ff.get("reader_n") or 0) >= 2 and ff.get("reader_browsers") == 1 and (ff.get("buyer_mb") or 0) >= 30 and (ff.get("buyer_n") or 0) >= 2))
+        out.append(("v172: starting that part fresh closes its Firefox and only that one (reader closed %s -> %s left, the buying one still %s; then it %s -> %s left)"
+                    % (ff.get("closed_reader"), ff.get("reader_after"), ff.get("buyer_still"), ff.get("closed_buyer"), ff.get("buyer_after")),
+                    # (on Windows a Firefox with its own folder runs as two processes that both name the folder - both are ended: "closed 2")
+                    ff.get("closed_reader") == 1 and ff.get("reader_after") == 0 and (ff.get("buyer_still") or 0) >= 2 and (ff.get("closed_buyer") or 0) >= 1 and ff.get("buyer_after") == 0))
     return out
+
+
+def cpu_monitor_has_ff(folder):
+    """(the copy under test is v172 or later: it tells Firefox-type browsers apart)"""
+    try:
+        return "def launch_marked" in open(os.path.join(folder, "cpu_monitor.py"), encoding="utf-8").read()
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

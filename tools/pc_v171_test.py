@@ -318,14 +318,15 @@ ok("W6 the store buyer: the page part reports the selected version, and a checko
    and src_mb.index('if info.get("version"):') < src_mb.index('if info.get("soldOut"):'))
 ok("W7 store checkouts: a button that cannot be pressed for another reason than a queue is given 15 seconds, not the queue's long wait", "endPlain = Date.now() + 15000" in part and "if (!queued && Date.now() > endPlain) break;" in part)
 # versions
+NOWV = app.KIT_VERSION            # (v172: these checks run against every later release too)
 bad = []
 for f in os.listdir(PC):
     if f.endswith(".py"):
         mm = re.search(r'^(?:KIT_)?VERSION = "(v\d+)"', open(os.path.join(PC, f), encoding="utf-8").read(), re.M)
-        if mm and mm.group(1) != "v171":
+        if mm and mm.group(1) != NOWV:
             bad.append((f, mm.group(1)))
 eng = [(f, re.findall(r"CODE(?::| =) ['\"](v\d+)['\"]", open(os.path.join(PC, d, f), encoding="utf-8").read())) for d in ("buyer_engine", "reader_engine") for f in os.listdir(os.path.join(PC, d)) if f.endswith(".js")]
-ok("V1 every file and every engine mark says v171", not bad and app.KIT_VERSION == "v171" and all(v == "v171" for _, vs in eng for v in vs) and sum(len(vs) for _, vs in eng) >= 7, (bad, [e for e in eng if e[1]]))
+ok("V1 every file and every engine mark says the same version", not bad and all(v == NOWV for _, vs in eng for v in vs) and sum(len(vs) for _, vs in eng) >= 7, (bad, [e for e in eng if e[1]]))
 allsrc = "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read() for dp, _, fs in os.walk(PC) if "__pycache__" not in dp for f in fs if f.endswith((".py", ".js", ".json", ".bat", ".md", ".txt", ".yaml")))
 ok("V2 no assistant's name anywhere in the program", "claude" not in allsrc.lower() and "anthropic" not in allsrc.lower())
 

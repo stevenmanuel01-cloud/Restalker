@@ -10,7 +10,8 @@ function offer(i, seller, price, isNew, extra) {
     `<div id="aod-offer-price"><span class="a-price a-text-price"><span class="a-offscreen">$999.99</span></span>` + (extra && extra.noOffscreen ? '' : `<span class="a-price"><span class="a-offscreen">$${price.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>`) +
     (extra && extra.noOffscreen ? `<span class="a-price">` : '') + `<span aria-hidden="true"><span class="a-price-symbol">$</span><span class="a-price-whole">${whole.toLocaleString('en-US')}<span class="a-price-decimal">.</span></span><span class="a-price-fraction">${frac}</span></span></span></div>` +
     `<div id="aod-offer-shipsFrom"><span>Ships from</span><span>${seller}</span></div><div id="aod-offer-soldBy"><span>Sold by</span><a href="/gp/aag/main?seller=A${i}">${seller}</a>` +
-    (seller.startsWith('Amazon') ? '' : '<span>(1,234 ratings)</span><span>98% positive over last 12 months</span>') + `</div></div>`;
+    (seller.startsWith('Amazon') ? '' : '<span>(1,234 ratings)</span><span>98% positive over last 12 months</span>') + `</div>` +
+    (extra && extra.oid ? `<form method="post" action="/cart/add-to-cart"><input type="hidden" name="items[0.base][asin]" value="B0GXC89N66"><input type="hidden" name="items[0.base][offerListingId]" value="${extra.oid}"><input type="submit" name="submit.addToCart"></form>` : '') + `</div>`;
 }
 const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">${o.length} options</div>${o[0] || ''}<div id="aod-offer-list">${o.slice(1).join('')}</div></div>`;
 (async () => {
@@ -26,9 +27,10 @@ const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">$
   await ctx.addCookies([{ name: 'session-id', value: 'abc', domain: '.amazon.com', path: '/' }]);
   await page.goto('https://www.amazon.com/');
   let n = 0;
+  let cred = 'include';
   async function peek(timeout) {
     const id = 'i' + (++n);
-    const js = src.replace(/__KEY__/g, '__rkPeek_t').replace('__ID__', id).replace('__URL__', 'https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0GXC89N66&pc=dp').replace('__REF__', 'https://www.amazon.com/dp/B0GXC89N66').replace('__TIMEOUT__', String(timeout || 8000));
+    const js = src.replace('__CRED__', cred).replace(/__STOP__/g, '-1').replace(/__KEY__/g, '__rkPeek_t').replace('__ID__', id).replace('__URL__', 'https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=B0GXC89N66&pc=dp').replace('__REF__', 'https://www.amazon.com/dp/B0GXC89N66').replace('__TIMEOUT__', String(timeout || 8000));
     const started = await page.evaluate(js);
     for (let i = 0; i < 200; i++) {
       const v = await page.evaluate(`(function(){var s=window['__rkPeek_t'];return (s&&s.id==='${id}'&&s.done)?JSON.stringify(s):''})()`);
@@ -68,6 +70,17 @@ const aod = (...o) => `<div id="aod-container"><div id="aod-total-offer-count">$
   r = await peek();
   const pw = await page.evaluate('[window.__pwned, window.__x]');
   say('7 nothing in the answer is run or loaded (it is read as text only)', r.out.ok && pw[0] == null && pw[1] == null && asked.every(a => a.u.includes('aodAjaxMain')), JSON.stringify(pw));
+  // 1.1.18: each offer's own number (the hidden field of its Add to Cart form), and the watching browser's question without a session
+  const OID = 'AbCdEfGh1234567890%2BxYz%2FqwertyuiopASDFGHJKL';
+  answer = { status: 200, body: aod(offer(0, 'NNU Store', 698, true, { oid: 'N'.repeat(60) }), offer(1, 'Amazon.com', 455.88, true, { oid: OID }), offer(2, 'Card Shop', 500, true), offer(3, 'Odd Shop', 501, true, { oid: 'short' })) };
+  r = await peek();
+  const q = (r && r.out && r.out.offers) || [];
+  say('8 every offer carries its own number where the list gives one (and none where it does not, or where it is not a number of that kind)', q.length === 4 && q[0].oid === 'N'.repeat(60) && q[1].oid === OID && q[1].seller === 'Amazon.com' && q[1].price === 455.88 && q[2].oid === null && q[3].oid === null, JSON.stringify(q));
+  asked = []; cred = 'omit';
+  r = await peek();
+  say('9 asked without a session when told so: no cookie goes with the question, the list is read all the same', asked.length === 1 && asked[0].cookie === '' && r.out.ok && r.out.offers.length === 4, JSON.stringify(asked));
+  asked = []; cred = 'include'; r = await peek();
+  say('9b ... and with the session again otherwise', asked.length === 1 && /session-id=abc/.test(asked[0].cookie));
   await b.close();
   console.log(`\n${out.filter(Boolean).length} of ${out.length} passed`); process.exit(out.every(Boolean) ? 0 : 1);
 })();

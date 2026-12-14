@@ -1,3 +1,33 @@
+# Restalker Mobile 1.1.18 (2026-12-13)
+- Amazon, a new way of watching (the PC's way). Until now every look was made by the browser that is signed in to your Amazon
+  account, and Amazon answered it with its robot check after 20 to 50 looks - at any pace. Now the watching is done by a
+  second browser inside the app that is not signed in anywhere and says truthfully what device it is. Your signed-in browser
+  is used only to buy (and to read your orders). When Amazon refuses the watching browser, it is thrown away and a fresh one
+  takes over at once - nothing rests for hours, nothing is asked of you. On an older phone that cannot keep two browsers
+  apart, the quick looks are made without your sign-in instead.
+- "Busy" is not "robot check": Amazon's busy answers (503) only slow the pace a little; they no longer count as a refusal.
+- An offer Amazon shows to everybody but not to your account: the app notices it, keeps asking your own account's list every
+  30 seconds while the offer stands, and buys the moment your account is offered it. No false "missed restock" for it.
+- Amazon's checkout: its error page ("Sorry! Something went wrong") is recognised at once (it was waited on for 30 seconds),
+  and the next try starts at once by another way: the product's page again, then the offer's own Buy Now address. Up to four
+  tries in a row while the offer is there; after that the rule for failed checkouts is as before.
+- Sign-ins are checked ahead of time, not at the checkout: for every store you switched on for buying, the browser you
+  signed in with reads the greeting at the top of the store's home page (every 6 hours on Wi-Fi, once a day on mobile data,
+  and right after you had the store open). Only a plain "not signed in" is told to you (once a day), so a restock does not
+  find you signed out; anything unclear is left alone and never keeps a checkout from being tried.
+- Target's sign-in opens from Target's front page (its sign-in address alone showed no form in the app's browser).
+- Best Buy on a phone: its product pages are not opened any more (Best Buy refuses them to an app's browser every time). Its
+  own quick check is the reading; a checkout starts with Best Buy's own add-to-cart request, and what Best Buy says it put
+  into the cart (the product's number, its price) is checked before the cart page.
+  Its cart line is read with its name and number again (the cart had shown the line without either to the app).
+- At a store whose "Buy now" led nowhere twice in a row, "Add to cart" is pressed straight away from then on (Buy now is
+  tried again now and then). The browser you signed in with keeps one identity at each store.
+- The other stores: looks are made by the watching browser too; a store's human check on it leads to a fresh watching
+  browser, not to a message for you. Checkouts stay in the browser you signed in with.
+- Taken back from 1.1.17 (they were not the cause): the pace's top is 3 minutes again, a reported restock is watched every
+  6 seconds again, your orders are read every half hour again, a store's pages rest 2 hours at most again.
+- Nothing changes for your PC or for a device on an earlier version.
+
 # Restalker Mobile 1.1.17 (2026-12-13)
 - Amazon's refusals (its "prove you are a person" check; about 20 a day on a tester's phone). Until 1.1.16 the phone waited 10
   minutes to 2 hours and then asked again - all day. Now a refusal means a real quiet at Amazon that grows: 2 hours, then 4,
