@@ -1440,6 +1440,9 @@ class ScreenTests {
             Thread.sleep(300); shot("t51_search")
             compose.onNodeWithTag("search").performTextInput(" gift")
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().isEmpty() }
+            Thread.sleep(600); compose.waitForIdle()
+            runCatching { compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search-hit-B0TEST5102")) }; compose.waitForIdle()
+            compose.onNodeWithTag("search-hit-B0TEST5102").assertIsDisplayed()                      // (1.1.19: what was found is in sight - not under the keyboard or below the edge)
             compose.onNodeWithTag("search-hit-B0TEST5102").performClick()
             try { compose.waitUntil(8_000) { compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty() } }
             catch (e: Throwable) {

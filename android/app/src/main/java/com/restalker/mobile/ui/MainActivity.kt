@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -755,7 +756,11 @@ class MainActivity : ComponentActivity() {
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = { if (typed.isNotEmpty()) IconButton(onClick = { typed = "" }, modifier = Modifier.testTag("search-clear")) { Icon(Icons.Filled.Close, contentDescription = "Clear the search") } },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("search"), shape = RoundedCornerShape(14.dp))
-                    if (typed.isNotBlank()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("search-list"), shape = RoundedCornerShape(14.dp),
+                    // 1.1.19 (found by the screen test once the blocks above the search got shorter): the list of what was found could lie
+                    // under the keyboard / below the screen's edge - it is brought into sight whenever it is shown or changes
+                    val hitsView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                    if (typed.isNotBlank()) LaunchedEffect(typed, hits.size) { try { kotlinx.coroutines.delay(150); hitsView.bringIntoView() } catch (e: Exception) { } }
+                    if (typed.isNotBlank()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).bringIntoViewRequester(hitsView).testTag("search-list"), shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp)) {
                         if (hits.isEmpty()) Text("No product of yours has that in its name.", color = Look.Muted, fontSize = 14.sp, modifier = Modifier.padding(14.dp).testTag("search-none"))
                         hits.forEachIndexed { i, p ->
