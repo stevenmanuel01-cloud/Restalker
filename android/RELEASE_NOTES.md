@@ -11,13 +11,17 @@
 - Amazon's checkout: its error page ("Sorry! Something went wrong") is recognised at once (it was waited on for 30 seconds),
   and the next try starts at once by another way: the product's page again, then the offer's own Buy Now address. Up to four
   tries in a row while the offer is there; after that the rule for failed checkouts is as before.
-- Sign-ins are checked ahead of time, not at the checkout: every 6 hours the buying browser opens each store's order page.
-  A store you switched on for buying that is no longer signed in is told to you then (once a day), so a restock does not
-  find you signed out.
+- Sign-ins are checked ahead of time, not at the checkout: for every store you switched on for buying, the browser you
+  signed in with reads the greeting at the top of the store's home page (every 6 hours on Wi-Fi, once a day on mobile data,
+  and right after you had the store open). Only a plain "not signed in" is told to you (once a day), so a restock does not
+  find you signed out; anything unclear is left alone and never keeps a checkout from being tried.
 - Target's sign-in opens from Target's front page (its sign-in address alone showed no form in the app's browser).
 - Best Buy on a phone: its product pages are not opened any more (Best Buy refuses them to an app's browser every time). Its
   own quick check is the reading; a checkout starts with Best Buy's own add-to-cart request, and what Best Buy says it put
   into the cart (the product's number, its price) is checked before the cart page.
+  Its cart line is read with its name and number again (the cart had shown the line without either to the app).
+- At a store whose "Buy now" led nowhere twice in a row, "Add to cart" is pressed straight away from then on (Buy now is
+  tried again now and then). The browser you signed in with keeps one identity at each store.
 - The other stores: looks are made by the watching browser too; a store's human check on it leads to a fresh watching
   browser, not to a message for you. Checkouts stay in the browser you signed in with.
 - Taken back from 1.1.17 (they were not the cause): the pace's top is 3 minutes again, a reported restock is watched every
