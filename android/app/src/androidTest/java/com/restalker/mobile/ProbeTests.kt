@@ -438,8 +438,10 @@ class ProbeTests {
                 "i.focus();var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'rk.probe.4471@gmail.com');i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));i.blur();return 'typed into '+(i.name||i.id)})()"
             val CONT = "(function(){window.__errs=window.__errs||[];window.addEventListener('error',function(e){window.__errs.push('error: '+String(e.message).slice(0,160))});window.addEventListener('unhandledrejection',function(e){window.__errs.push('rejection: '+String(e.reason&&(e.reason.message||e.reason)).slice(0,160))});" +
                 "var b=[].slice.call(document.querySelectorAll('button')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&/^continue$/i.test((e.innerText||'').trim())})[0];if(!b)return 'no Continue button';b.click();return 'Continue pressed'+(b.disabled?' (it is switched off)':'')})()"
-            fun flow(face: String, webauthn: Boolean, chrome: Boolean, tap: Boolean) {
-                val label = "TGT [shown as $face, passkey support ${if (webauthn) "on" else "off"}, page helper ${if (chrome) "on" else "off"}, ${if (tap) "a real tap" else "a script press"}]"
+            val STUB = "(function(){try{if(!window.PublicKeyCredential){var f=function(){return Promise.resolve(false)};var P=function(){};P.isUserVerifyingPlatformAuthenticatorAvailable=f;P.isConditionalMediationAvailable=f;P.isExternalCTAP2SecurityKeySupported=f;" +
+                "P.getClientCapabilities=function(){return Promise.resolve({})};window.PublicKeyCredential=P;window.__rkStub=1}}catch(e){}})();"
+            fun flow(face: String, webauthn: Boolean, chrome: Boolean, tap: Boolean, stub: String = "", passkeyFirst: Boolean = false) {
+                val label = "TGT [shown as $face, passkey support ${if (webauthn) "on" else "off"}, page helper ${if (chrome) "on" else "off"}, ${if (tap) "a real tap" else "a script press"}" + (if (stub.isNotEmpty()) ", stand-in answer ($stub)" else "") + (if (passkeyFirst) ", passkey button pressed first" else "") + "]"
                 try {
                     var w: android.webkit.WebView? = null
                     val notes = java.util.Collections.synchronizedList(ArrayList<String>()); val reqs = java.util.Collections.synchronizedList(ArrayList<String>())
@@ -471,6 +473,11 @@ class ProbeTests {
                                 if (notes.size < 30 && e.statusCode >= 400) notes.add("http ${e.statusCode} ${r.method} " + r.url.toString().substringBefore('?').take(90))
                             }
                         }
+                        if (stub == "at page start") try {
+                            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(v, STUB, setOf("https://www.target.com"))
+                            else notes.add("this browser part cannot run a script at page start")
+                        } catch (e: Throwable) { notes.add("stub: $e") }
+                        notes.add("browser part can: passkeys=" + androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_AUTHENTICATION) + ", script at page start=" + androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
                         v.layout(0, 0, 1080, 2200)
                         v.loadUrl("https://www.target.com/")
                     }
@@ -482,7 +489,16 @@ class ProbeTests {
                     Thread.sleep(14_000)
                     var pr = ""; for (i in 0 until 16) { pr = ev(PRESS_SIGN); if (pr.contains("pressed")) break; Thread.sleep(1_000) }
                     Thread.sleep(12_000)
-                    val form = ev(SEE3)
+                    if (stub == "when the form is there") ev(STUB)
+                    var pkNote = ""
+                    if (passkeyFirst) {
+                        pkNote = ev("(function(){var b=[].slice.call(document.querySelectorAll('button')).filter(function(e){return /sign in with passkey/i.test(e.innerText||'')})[0];if(!b)return 'no passkey button';b.click();return 'passkey button pressed'})()")
+                        Thread.sleep(6_000)
+                        main { try { w!!.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK)) } catch (e: Throwable) { } }
+                        try { androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()).pressBack() } catch (e: Throwable) { pkNote += " (back: $e)" }
+                        Thread.sleep(3_000); pkNote += " -> then: " + ev(SEE3).take(300)
+                    }
+                    val form = ev(SEE3) + (if (pkNote.isNotEmpty()) "\n  passkey button: $pkNote" else "") + " stub=" + ev("String(window.__rkStub||0)")
                     val ty = ev(TYPE); Thread.sleep(1_500)
                     val n0 = reqs.size; val t0 = System.currentTimeMillis() % 1000000
                     var co: String
@@ -504,12 +520,20 @@ class ProbeTests {
                     main { try { w?.destroy() } catch (e: Throwable) { } }
                 } catch (e: Throwable) { say("$label FAILED: $e") }
             }
+            if (only.split(",").contains("tgtall")) {
             flow("desktop", false, false, false)      // (exactly the app's window today, as the owner's phone shows Target)
             flow("desktop", false, true, false)
             flow("desktop", false, true, true)
             flow("desktop", true, true, false)
             flow("tablet", false, true, false)
             flow("tablet", true, true, true)
+            }
+            // the second way (for a phone whose browser part cannot switch passkeys on): a stand-in answer "no passkeys here"
+            flow("desktop", false, true, true, stub = "at page start")
+            flow("tablet", false, true, false, stub = "at page start")
+            flow("desktop", false, true, false, stub = "when the form is there")
+            // passkey support on, and the passkey button pressed first: the page must stay usable
+            flow("desktop", true, true, true, passkeyFirst = true)
         }
         if (only.split(",").contains("g18")) {
             // ---- 1.1.18's sign-in check, as a visitor who is signed in nowhere: every store must come out "not signed in" or "not known" - never "signed in"
