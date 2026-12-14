@@ -424,6 +424,67 @@ class ProbeTests {
                 main { try { w?.destroy() } catch (e: Throwable) { } }
             } catch (e: Throwable) { say("ZIPS FAILED: $e") }
         }
+        if (only.split(",").contains("b18")) {
+            // ---- Best Buy: what its cart really carries for a line (so the app can tell "this is the product" from Best Buy's own data)
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                val skus = (6620400..6620419).map { it.toString() }
+                val pb = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }
+                val read = com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)
+                val pick = read.entries.filter { it.value.state == "in" && (it.value.price ?: 9999.0) < 400.0 }.minByOrNull { it.value.price ?: 9999.0 }
+                if (pick == null) say("B18 Best Buy: nothing in stock among the numbers tried") else {
+                    val r = try { drawn.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"${pick.key}\"}]}") } catch (e: Throwable) { null }
+                    say("B18 Best Buy add ${pick.key}: " + (if (r == null) "no answer" else "HTTP ${r.first}: " + r.second.replace(Regex("\\s+"), " ").take(1400)))
+                    for (u in listOf("https://www.bestbuy.com/cart/json", "https://www.bestbuy.com/cart/api/v1/cart", "https://www.bestbuy.com/basket/v1/basket")) {
+                        val j = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", u, 15_000) } catch (e: Throwable) { null }
+                        say("B18 Best Buy $u -> " + (if (j == null) "no answer" else "HTTP ${j.first}, ${j.second.length} letters: " + j.second.replace(Regex("\\s+"), " ").take(700)))
+                    }
+                    drawn.images(true)
+                    val okc = drawn.open("https://www.bestbuy.com/cart", 30_000); Thread.sleep(6_000)
+                    val DUMP = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2};var lab=function(e){return ((e.innerText||'')+' | '+(e.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim().slice(0,60)};" +
+                        "var rm=[].slice.call(document.querySelectorAll('button,a,[role=button]')).filter(function(e){return vis(e)&&/remove/i.test(lab(e))});" +
+                        "var out=rm.slice(0,3).map(function(b){var box=b,chain=[];for(var i=0;i<9&&box&&box!==document.body;i++){box=box.parentElement;if(!box)break;chain.push(box.tagName+'.'+String(box.className||'').slice(0,30)+'['+(box.getAttribute('data-testid')||'')+']');if(box.querySelectorAll('a[href]').length&&box.querySelectorAll('img').length)break}" +
+                        "return {remove:lab(b),rmAttrs:[].slice.call(b.attributes).map(function(a){return a.name+'='+String(a.value).slice(0,40)}).slice(0,8),chain:chain.slice(-3)," +
+                        "links:box?[].slice.call(box.querySelectorAll('a[href]')).slice(0,5).map(function(a){return {href:String(a.getAttribute('href')).slice(0,110),text:lab(a)}}):[],imgs:box?[].slice.call(box.querySelectorAll('img')).slice(0,2).map(function(i){return String(i.alt||'').slice(0,70)}):[]," +
+                        "skuAttr:box?[].slice.call(box.querySelectorAll('*')).map(function(e){return [].slice.call(e.attributes).filter(function(a){return /\\b${pick.key}\\b/.test(a.value)}).map(function(a){return e.tagName+'@'+a.name+'='+String(a.value).slice(0,50)})}).reduce(function(a,b){return a.concat(b)},[]).slice(0,6):[]," +
+                        "text:box?String(box.innerText||'').replace(/\\s+/g,' ').slice(0,260):''}});" +
+                        "return JSON.stringify({w:innerWidth,url:location.pathname,n:rm.length,lines:out,checkoutBtns:[].slice.call(document.querySelectorAll('button,a')).filter(vis).map(lab).filter(function(t){return /checkout/i.test(t)}).slice(0,4)})}catch(e){return 'ERR '+e}})()"
+                    say("B18 Best Buy cart open=$okc: " + (drawn.eval(DUMP, 8_000) ?: "(none)").take(3800))
+                    val c = try { drawn.ask(mapOf("bb" to "cart", "want" to mapOf("sku" to pick.key, "skuAlt" to emptyList<String>(), "tokens" to emptyList<String>(), "forbid" to emptyList<String>())), 25_000) } catch (e: Exception) { null }
+                    say("B18 Best Buy the app's cart reading: " + (c?.let { MiniJson.write(it).take(900) } ?: "(no answer)"))
+                }
+            } catch (e: Throwable) { say("B18 Best Buy FAILED: $e") }
+            // ---- Amazon by delivery ZIP (not signed in): each step waited for
+            try {
+                var w: android.webkit.WebView? = null
+                main { val v = android.webkit.WebView(ctx); w = v; v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                    AmazonWeb.applyFace(v.settings, v.settings.userAgentString, "tablet"); v.webViewClient = android.webkit.WebViewClient(); v.layout(0, 0, 1280, 1920) }
+                fun ev(js: String): String { val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                    main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }; l.await(20, java.util.concurrent.TimeUnit.SECONDS); return ref.get() ?: "(none)" }
+                fun until(js: String, ms: Long): Boolean { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { if (ev(js) == "true") return true; Thread.sleep(700) }; return false }
+                fun go(u: String) { main { w!!.loadUrl(u) }; Thread.sleep(2_500); until("document.readyState==='complete'&&!!document.querySelector('#nav-global-location-popover-link,#contextualIngressPtLink,#productTitle')", 25_000); Thread.sleep(1_500) }
+                val SEE = "(function(){try{var tx=function(s){var e=document.querySelector(s);return e?(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().slice(0,60):''};" +
+                    "return JSON.stringify({to:tx('#glow-ingress-line2'),price:tx('#corePrice_feature_div .a-offscreen')||tx('#corePriceDisplay_desktop_feature_div .a-offscreen'),avail:tx('#availability span'),buyNow:document.querySelectorAll('#buy-now-button').length,sold:tx('#merchantInfoFeature_feature_div')||tx('[offer-display-feature-name=\"desktop-merchant-info\"]')})}catch(e){return 'ERR '+e}})()"
+                fun list(asin: String): String { ev("(function(){window.__q='wait';fetch('https://www.amazon.com/gp/product/ajax/aodAjaxMain/?asin=$asin&pc=dp',{credentials:'include',cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var d=new DOMParser().parseFromString(t,'text/html');" +
+                    "var o=[].slice.call(d.querySelectorAll('[id=\"aod-offer\"],[id=\"aod-pinned-offer\"]')).slice(0,3).map(function(el){var s=el.querySelector('[id=\"aod-offer-soldBy\"] a,[id=\"aod-offer-soldBy\"] .a-size-small.a-color-base');var p=el.querySelector('span.a-price span.a-offscreen');return ((s&&s.textContent||'').replace(/\\s+/g,' ').trim().slice(0,22))+' '+(p&&p.textContent||'')});window.__q=o.join(' | ')||('no offers, '+t.length+' letters')}).catch(function(e){window.__q='ERR'});return 1})()")
+                    until("window.__q!=='wait'", 12_000); return ev("window.__q") }
+                val asins = listOf("B0H6H2VXJB", "B0GXC89N66", "B0BVT771M5")
+                for (zip in listOf("", "10001", "60601", "77001", "90001", "98101", "99501", "96813")) {
+                    var how = "as it comes"
+                    if (zip.isNotEmpty()) {
+                        go("https://www.amazon.com/dp/${asins[0]}")
+                        val c1 = ev("(function(){var e=document.querySelector('#nav-global-location-popover-link,#contextualIngressPtLink');if(!e)return 'no Deliver-to link';e.click();return 'opened'})()")
+                        val box = until("!!document.querySelector('#GLUXZipUpdateInput')", 12_000)
+                        val c2 = if (!box) "no ZIP box" else ev("(function(){var i=document.querySelector('#GLUXZipUpdateInput');var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'$zip');i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));" +
+                            "var b=document.querySelector('#GLUXZipUpdate input,#GLUXZipUpdate .a-button-input,[data-action=\"GLUXPostalUpdateAction\"] input');if(!b)return 'no Apply button';b.click();return 'applied'})()")
+                        Thread.sleep(5_000); how = "$c1, $c2"
+                    }
+                    val out = asins.joinToString(" || ") { a2 -> go("https://www.amazon.com/dp/$a2"); "$a2 " + ev(SEE) + " list: " + list(a2) }
+                    say("ZIP2 ${zip.ifEmpty { "none" }} ($how): $out")
+                }
+                main { try { w?.destroy() } catch (e: Throwable) { } }
+            } catch (e: Throwable) { say("ZIP2 FAILED: $e") }
+        }
         if (only.split(",").contains("signin")) {
             // what each store's sign-in page shows the app's browser (nothing is typed, nothing is pressed): its fields, its buttons, its first words
             val SEE = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
