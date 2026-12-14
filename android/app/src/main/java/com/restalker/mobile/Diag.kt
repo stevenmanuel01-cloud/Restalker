@@ -51,6 +51,9 @@ object Diag {
         svc?.let { s -> try { sb.append(s.engine.lightText()).append("\n") } catch (e: Exception) { } }
         try { sb.append(com.restalker.mobile.web.WatchProfile.text()).append("\n") } catch (e: Exception) { }       // 1.1.9: the light look, look times, turns, close watches, checkout times
         sb.append(try { Trackers.status(ctx) } catch (e: Exception) { "Trackers on this phone: ?" }).append("\n")
+        // 1.1.19 (the owner's three Kamigawa alerts could not be found in any report): the alerts of this app that are on the phone right now - their one line each
+        sb.append("Alerts showing now (1.1.19): " + (try { (ctx.getSystemService(android.app.NotificationManager::class.java)).activeNotifications.filter { it.id != Notifier.ONGOING_ID }
+            .mapNotNull { n -> n.notification?.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.take(60) }.let { l -> if (l.isEmpty()) "none" else "${l.size}: " + l.joinToString(" | ") } } catch (e: Exception) { "?" }) + "\n")
         sb.append("Notice from Restalker (1.1.8): last shown number ${s.readFile("notice_seen.txt")?.trim() ?: "none"}\n")
         sb.append("Who buys on Amazon while linked (1.1.7: the default is all devices together - one order, the first at Place your order): ${st.buyMode}" +
             (if (st.buyModeAt > 0) " (chosen)" else " (the default)") + "\n")

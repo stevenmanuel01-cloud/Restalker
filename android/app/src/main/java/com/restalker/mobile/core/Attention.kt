@@ -28,7 +28,7 @@ object ActivityLog {
     private val KEEP = listOf(
         Regex(": in stock"), Regex("CHECKOUT"), Regex("BOUGHT"), Regex("\\bbought\\b.*(order|of \\d)"), Regex("not bought"), Regex(": stopped - "),
         Regex("PRACTICE"), Regex("[Pp]ractice checkout"), Regex("price drop"), Regex("Stopped trying"), Regex("order unclear"),
-        Regex("not ordered here"), Regex("Place your order allowed"), Regex("^Updated to v"), Regex("^! "),
+        Regex("not ordered here"), Regex("Place your order allowed"), Regex("^Updated to v"), Regex("^! "), Regex(": alerted - gone when"),
         // 1.1.9: why nothing happened - watching was stopped / started on this phone, the linked PC went silent / is back
         Regex("^Watching (STOPPED|started) on this phone"), Regex("^Your PC's Restalker (has not been heard|stopped|is back)"), Regex("^Nothing has been heard of your PC's Restalker"))
     private val REPORT = Regex("Report sent|report could not be sent|Report could not be sent", RegexOption.IGNORE_CASE)
@@ -74,14 +74,54 @@ object ActivityLog {
     // be given once for each event ... It should show a restock happened, what action was taken, and the ultimate result in the same
     // notification. Keep these updates simple"): one entry per event - a restock, the checkout tries and how it ended together.
     /** [tone]: 1 good (bought), -1 needs a look (missed, not bought, unclear, a problem), 0 news. */
-    data class Event(val day: String, val time: String, val product: String, val text: String, val tone: Int)
+    /** 1.1.19: [src] who noticed it ("this phone", "tracker app", "another user", "another user's tracker", "your PC"; "" = not a
+     *  restock line); [count] / [times]: how many times that day (see grouped) and when. */
+    data class Event(val day: String, val time: String, val product: String, val text: String, val tone: Int, val src: String = "", val count: Int = 1, val times: List<String> = emptyList(),
+                     /** a restock that was only SEEN (told to you or not) - no checkout, no purchase, no result */ val plain: Boolean = false)
+
+    const val GONE = "Alert - gone when looked"
+    /** Who noticed a restock, from the line's own words (the tip in brackets). */
+    fun source(rest: String): String = when {
+        rest.contains("another Restalker's tracker") -> "another user's tracker"
+        rest.contains("another Restalker") -> "another user"
+        rest.contains("your PC") || rest.contains("the PC") -> "your PC"
+        Regex("\\([^()]* alerted first\\)").containsMatchIn(rest) -> "tracker app"
+        else -> "this phone"
+    }
+
+    /** 1.1.19 (owner, 2026-12-14: "Any restocks within the cap should be shown ... The feed shouldn't be flooded, but should show
+     *  how many times a product was noticed" - by day: agreed): within a day, the plain sightings of a product (seen in stock,
+     *  nothing bought or tried) become ONE entry with their count, and so do its alerts that were gone when looked at. A restock
+     *  with a checkout or a purchase stays an entry of its own. [ev]: newest first -> newest first. */
+    fun grouped(ev: List<Event>): List<Event> {
+        fun kind(e: Event): String? = when {
+            e.product.isEmpty() -> null
+            e.text == GONE -> "gone"
+            e.plain -> "seen|" + (Regex("^In stock at ((?:$SHOPS))").find(e.text)?.groupValues?.get(1) ?: "")
+            else -> null
+        }
+        val first = LinkedHashMap<String, Int>(); val out = ArrayList<Event?>(); val all = HashMap<String, ArrayList<Event>>()
+        for (e in ev) {
+            val k = kind(e)?.let { "${e.day}|${e.product}|$it" }
+            if (k == null) { out += e; continue }
+            all.getOrPut(k) { ArrayList() } += e
+            if (k !in first) { first[k] = out.size; out += null }
+        }
+        for ((k, i) in first) {
+            val l = all[k]!!; val newest = l.first()
+            val by = l.groupingBy { it.src.ifBlank { "this phone" } }.eachCount().entries.sortedByDescending { it.value }.joinToString(", ") { (if (l.size > 1) "${it.key} ${it.value}" else it.key) }
+            out[i] = if (l.size == 1) newest.copy(src = by, times = listOf(newest.time))
+                else newest.copy(text = newest.text + " · ${l.size}× today", src = by, count = l.size, times = l.map { it.time })
+        }
+        return out.filterNotNull()
+    }
 
     /** [shop]: 1.1.11 - the other store this restock was at (null = Amazon): its entry says so, and it is kept apart from the same
      *  product's restock at Amazon. */
     private class Ep(val day: String, val time: String, val product: String, var lastMin: Int, val shop: String? = null) {
         val key: String get() = if (shop == null) product else "$product|$shop"
         var price: String? = null; var spotted = false; var action: String? = null
-        var tries = 0; var practice = false; var result: String? = null; var tone = 0; var closed = false
+        var tries = 0; var practice = false; var result: String? = null; var tone = 0; var closed = false; var src = ""
         fun text(): String {
             val parts = ArrayList<String>()
             val at = shop?.let { " at $it" } ?: ""
@@ -99,7 +139,7 @@ object ActivityLog {
 
     private val SHOPS = Stores.ALL.joinToString("|") { Regex.escape(it.name) }
     private val HEAD = Regex("^(.+?): (?=in stock|CHECKOUT|PRACTICE|[Pp]ractice checkout|BOUGHT|not bought|stopped - |order unclear|order at (?:$SHOPS) unclear|price drop|" +
-        "Place your order|at Place your order|the PC|another of your devices|\\d+ of \\d+ bought|all \\d+ bought)")
+        "Place your order|at Place your order|the PC|another of your devices|\\d+ of \\d+ bought|all \\d+ bought|alerted - gone when)")
     /** 1.1.11: a line about another store ("in stock at Target at $89.99", "CHECKOUT at Target started", "BOUGHT at Target for",
      *  "not bought at Target - ", "order at Target unclear") - the store is taken out of it and kept with the entry. */
     private val AT_SHOP = Regex("^(in stock|CHECKOUT|BOUGHT|not bought|order) at ($SHOPS)(?![A-Za-z0-9]) ?")
@@ -114,7 +154,7 @@ object ActivityLog {
         val open = LinkedHashMap<String, Ep>()                   // (by product - and by store when it is not Amazon)
         val lastBought = HashMap<String, String>()               // product -> the entry its last purchase is in
         var n = 0
-        fun close(e: Ep) { if (!e.closed) { e.closed = true; out += minutes(e.day, e.time) * 10000 + (n++ % 10000) to Event(e.day, e.time, e.product, e.text(), e.tone) } }
+        fun close(e: Ep) { if (!e.closed) { e.closed = true; out += minutes(e.day, e.time) * 10000 + (n++ % 10000) to Event(e.day, e.time, e.product, e.text(), e.tone, e.src, plain = e.tries == 0 && e.result == null) } }
         for (line in lines) {
             val day = if (line.length >= 5 && line[2] == '-') line.substring(0, 5) else "?"
             val (time, text0) = split(line)
@@ -138,6 +178,7 @@ object ActivityLog {
                     val e = ep(); e.lastMin = now
                     e.price = e.price ?: PRICE.find(rest)?.value
                     if (rest.contains("another Restalker spotted it first")) e.spotted = true
+                    if (e.src.isEmpty()) e.src = source(rest)
                     val act = rest.substringAfter(" - ", "").trimEnd('.')
                     e.action = when {
                         act.isEmpty() || act.startsWith("buying it now") || act.startsWith("buying it there now") -> e.action
@@ -177,6 +218,7 @@ object ActivityLog {
                 product.isNotEmpty() && rest.contains("got to Place your order first") -> { val e = ep(); e.lastMin = now; e.result = "another of your devices ordered it"; close(e); open.remove(key) }
                 product.isNotEmpty() && rest.contains("PC bought it") -> { val e = ep(); e.lastMin = now; e.result = "your PC bought it"; e.tone = 1; close(e); open.remove(key) }
                 product.isNotEmpty() && (rest.startsWith("Place your order allowed") || rest.startsWith("at Place your order") || rest.startsWith("the PC")) -> { open[key]?.lastMin = now }
+                product.isNotEmpty() && rest.startsWith("alerted - gone when") -> out += now * 10000 + (n++ % 10000) to Event(day, time, product, GONE, 0, source(rest))
                 product.isNotEmpty() && rest.startsWith("price drop") -> out += now * 10000 + (n++ % 10000) to Event(day, time, product, rest.trimEnd('.').replaceFirstChar { it.uppercase() }, 0)
                 else -> out += now * 10000 + (n++ % 10000) to Event(day, time, product, rest.trimEnd('.').replaceFirstChar { it.uppercase() }, if (warn) -1 else 0)
             }
@@ -186,5 +228,5 @@ object ActivityLog {
     }
 
     /** Events -> days, newest first. */
-    fun eventsByDay(ev: List<Event>): List<Pair<String, List<Event>>> = ev.groupBy { it.day }.toList()
+    fun eventsByDay(ev: List<Event>): List<Pair<String, List<Event>>> = grouped(ev).groupBy { it.day }.toList()
 }

@@ -21,6 +21,10 @@ class RkApp : Application() {
             if (st.settings().modeV < 1) store().setSettings { it.copy(modeV = 1, buyMode = if (it.buyMode == "pc") "both" else it.buyMode,
                 buyModeAt = if (it.buyMode == "pc") System.currentTimeMillis() else it.buyModeAt) }
         } catch (e: Exception) { }
+        // 1.1.19 (owner, 2026-12-14: practice checkouts are gone from the app - a pass changed nothing and a fail fixed nothing): a
+        // device that was left in practice mode would never buy and has no switch for it any more - it is taken out of it, once
+        try { if (store().settings().modeV < 2) { val was = store().settings().practice; store().setSettings { it.copy(modeV = 2, practice = false) }
+            if (was) store().log("Practice mode is gone in 1.1.19: this device buys for real again (Buy automatically, in Settings, switches buying off).") } } catch (e: Exception) { }
         // 2.1: after an update the linked PC learns this app's version at once (it then sends no "new version" message)
         Thread {
             try {

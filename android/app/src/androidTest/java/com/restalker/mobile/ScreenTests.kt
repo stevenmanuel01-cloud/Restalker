@@ -141,14 +141,13 @@ class ScreenTests {
         assertEquals("a new install has buying on", true, RkApp.store().settings().buying)
         compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
         sec("amazon")
-        compose.onNodeWithTag("practice").performScrollTo().performClick()     // practice on: at once
-        compose.waitUntil(3_000) { RkApp.store().settings().practice }
-        compose.onNodeWithTag("practice").performScrollTo().performClick()     // switching Real purchases on again asks first
-        compose.onNodeWithTag("confirm-real").assertIsDisplayed()
-        assertEquals("still practicing until Yes", true, RkApp.store().settings().practice)
-        shot("t6_confirm_real")
-        compose.onNodeWithTag("confirm-real").performClick()
-        compose.waitUntil(3_000) { !RkApp.store().settings().practice }
+        // 1.1.19 (owner, 2026-12-14: no practice in the app any more): no "Real purchases" switch, no practice box - buying has ONE switch
+        compose.onNodeWithTag("buying").performScrollTo().assertIsDisplayed()
+        assertTrue("no practice switch, no practice box", compose.onAllNodesWithTag("practice").fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag("practice-any").fetchSemanticsNodes().isEmpty() &&
+            compose.onAllNodesWithText("Practice", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        // ... and the Watching line is one short status
+        compose.onNodeWithTag("status", useUnmergedTree = true).performScrollTo().assertTextContains("Status: ", substring = true)
+        shot("t6_amazon_settings")
     }
 
     @Test fun t7_addProduct_userMistakes() {
@@ -373,13 +372,6 @@ class ScreenTests {
         shot("t15_green_bar")
         compose.onNodeWithTag("back").performClick(); compose.waitForIdle()
         compose.onNodeWithTag("tab3").performClick(); compose.waitForIdle()
-        sec("practice")
-        compose.onNodeWithTag("practice-any").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("pa-link").performTextInput("https://www.ebay.com/itm/1")
-        for (k in 0 until 3) {                                    // not an Amazon link: said, nothing runs (tap again if the keyboard took the tap)
-            compose.waitForIdle(); compose.onNodeWithTag("pa-go").performScrollTo().performClick()
-            try { compose.waitUntil(5_000) { compose.onAllNodesWithTag("pa-err").fetchSemanticsNodes().isNotEmpty() }; break } catch (e: Throwable) { if (k == 2) throw e }
-        }
         sec("share")
         compose.onNodeWithTag("share-qr").performScrollTo().assertIsDisplayed()
         // 1.0.1: what to do when the other phone (a newer Samsung) blocks the install stands under the code
@@ -788,7 +780,7 @@ class ScreenTests {
             compose.onNodeWithTag("n-drop").performScrollTo().performClick()
             compose.waitUntil(3_000) { !RkApp.store().settings().nDrop }
             compose.onNodeWithTag("np-usual").assertExists()                 // (all but price drops: the Recommended choice)
-            compose.onNodeWithTag("notice-off").assertExists()
+            assertTrue("no row for the running notice (1.1.19)", compose.onAllNodesWithTag("notice-off").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("n-restock").performScrollTo(); Thread.sleep(500); shot("t22_notifications")
             secClose("notes")                                              // closes again
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("n-drop").fetchSemanticsNodes().isEmpty() }
@@ -979,15 +971,17 @@ class ScreenTests {
             RkApp.store().setSettings { it.copy(storesWatch = true, storeBuy = emptyList()) }
             compose.waitForIdle()
             compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-stores"))
-            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("only tells you", substring = true))
+            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("Alerts only", substring = true))
             sec("stores")
             for (k in listOf("target", "walmart", "bestbuy", "gamestop")) {
                 compose.onNodeWithTag("store-buy-$k").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("store-signin-$k").assertExists()
+                compose.onNodeWithTag("store-open-$k", useUnmergedTree = true).assertExists()             // 1.1.19: the store's name opens the store
             }
+            assertTrue("one switch for mobile data (Wi-Fi only) - none here (1.1.19)", compose.onAllNodesWithTag("stores-data").fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag("stores-note").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("store-buy-target").performScrollTo().performClick()
             compose.waitUntil(3_000) { RkApp.store().settings().storeBuy == listOf("target") }
-            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("buys at Target", substring = true))
+            compose.onNodeWithTag("stores-summary", useUnmergedTree = true).assert(androidx.compose.ui.test.hasText("Buys at Target", substring = true))
             compose.onNodeWithTag("store-buy-bestbuy").performScrollTo().performClick()
             compose.waitUntil(3_000) { RkApp.store().settings().storeBuy == listOf("target", "bestbuy") }
             compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("sech-stores")); Thread.sleep(300); shot("t26_other_stores")
@@ -1015,8 +1009,9 @@ class ScreenTests {
         compose.onNodeWithTag("crowd-on").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("share-qr").performScrollTo().assertIsDisplayed()
         sec("amazon")
-        compose.onNodeWithTag("practice-any").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("autoupdate").performScrollTo().assertIsDisplayed()
+        assertTrue("no practice box (1.1.19)", compose.onAllNodesWithTag("practice-any").fetchSemanticsNodes().isEmpty())
+        if (BuildConfig.PLAY) assertTrue("no Updates row in the Google Play edition (1.1.19)", compose.onAllNodesWithTag("autoupdate").fetchSemanticsNodes().isEmpty())
+        else compose.onNodeWithTag("autoupdate").performScrollTo().assertIsDisplayed()
         // Activity: no report button there any more
         compose.onNodeWithTag("tab2").performClick(); compose.waitForIdle()
         assertTrue(compose.onAllNodesWithTag("report-log").fetchSemanticsNodes().isEmpty())
@@ -1130,9 +1125,15 @@ class ScreenTests {
         sec("amazon")
         compose.onNodeWithTag("hours-set").performScrollTo().performClick()
         compose.waitUntil(5_000) { s.settings().hoursOn }
-        compose.onNodeWithTag("hours-from-plus").performScrollTo().performClick()
+        // 1.1.19 (owner: "just make it a user input"): the time is typed, in any usual way, and Set takes it
+        compose.onNodeWithTag("hours-from-field").performScrollTo().performTextReplacement("10:30 pm")
+        compose.onNodeWithTag("hours-from-set").performScrollTo().performClick()
         compose.waitUntil(5_000) { s.settings().hoursFrom == 22 * 60 + 30 }
-        compose.onNodeWithTag("hours-to-minus").performScrollTo().performClick()
+        compose.onNodeWithTag("hours-to-field").performScrollTo().performTextReplacement("25:00")           // not a time: nothing changes
+        compose.onNodeWithTag("hours-to-set").performScrollTo().performClick(); compose.waitForIdle()
+        assertEquals("a wrong time changes nothing", 7 * 60, s.settings().hoursTo)
+        compose.onNodeWithTag("hours-to-field").performScrollTo().performTextReplacement("6.30")
+        compose.onNodeWithTag("hours-to-set").performScrollTo().performClick()
         compose.waitUntil(5_000) { s.settings().hoursTo == 6 * 60 + 30 }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("10:30 PM - 6:30 AM", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("hours").performScrollTo()
@@ -1141,7 +1142,7 @@ class ScreenTests {
         assertTrue(compose.onAllNodesWithText("keep running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithTag("hours-all").performScrollTo().performClick()
         compose.waitUntil(5_000) { !s.settings().hoursOn }
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("hours-from-plus").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("hours-from-set").fetchSemanticsNodes().isEmpty() }
         s.setSettings { it.copy(hoursOn = false, hoursFrom = 22 * 60, hoursTo = 7 * 60) }
     }
 
@@ -1207,9 +1208,7 @@ class ScreenTests {
         DeskLink.get().unlink()
         // the watching notice: its own row, with the way to switch it off for good
         sec("notes")
-        compose.onNodeWithTag("notice-off").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("notice-state", useUnmergedTree = true).assertExists()
-        Thread.sleep(300); shot("t43_notice_row")
+        assertTrue("no row for the running notice (1.1.19)", compose.onAllNodesWithTag("notice-off").fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag("notice-state", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         // reports: plain words, no names
         sec("problems")
         compose.onNodeWithTag("autoreport").performScrollTo()
@@ -1389,6 +1388,28 @@ class ScreenTests {
             assertEquals("one cleared, one kept", listOf(id2), com.restalker.mobile.core.Warnings.kept(s).map { it.id })
             compose.onNodeWithTag("warn-clear-all").performClick()
             compose.waitUntil(5_000) { com.restalker.mobile.core.Warnings.kept(s).isEmpty() }
+            // 1.1.19: a warning is one short line with its OWN buttons - a moved Amazon page is answered once (and that is kept);
+            // a store's missing page can be left ("Stop watching here") or given a new link
+            val W = com.restalker.mobile.core.Warnings
+            val m1 = W.add(s, "B0TEST5001", "The Hobbit Gift Bundle", W.words(W.MOVED, "B0NEWPAGE1"), System.currentTimeMillis() + 2, W.MOVED, "B0NEWPAGE1")
+            val g1 = W.add(s, "B0TEST5001", "The Hobbit Gift Bundle", W.words(W.GONE, "target"), System.currentTimeMillis() + 3, W.GONE, "target")
+            RkApp.changed()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("warn-use-$m1").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("each line is short", W.kept(s).all { com.restalker.mobile.core.Brief.ok(it.text) })
+            compose.onNodeWithTag("warn-keep-$m1").assertExists(); compose.onNodeWithTag("warn-off-$g1").assertExists()
+            Thread.sleep(300); shot("t50_warn_buttons")
+            compose.onNodeWithTag("warn-link-$g1").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-box").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("link-field").performTextInput("https://www.walmart.com/ip/not-target/1")
+            compose.onNodeWithTag("link-save").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-bad", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("link-field").performTextReplacement("https://www.target.com/p/the-hobbit-gift-bundle/-/A-1001112223")
+            compose.onNodeWithTag("link-save").performClick()
+            compose.waitUntil(5_000) { W.kept(s).none { it.id == g1 } && com.restalker.mobile.core.Stores.linkOver["B0TEST5001|target"] != null }
+            compose.onNodeWithTag("warn-keep-$m1").performClick()
+            compose.waitUntil(5_000) { W.kept(s).isEmpty() }
+            assertEquals("the answer is kept: the same matter is not raised again", "", W.add(s, "B0TEST5001", "The Hobbit Gift Bundle", W.words(W.MOVED, "B0NEWPAGE1"), System.currentTimeMillis() + 9, W.MOVED, "B0NEWPAGE1"))
+            com.restalker.mobile.core.Stores.linkOver = emptyMap(); s.writeFile(com.restalker.mobile.core.Stores.LINKS_FILE, "{}"); s.writeFile(W.DONE_FILE, "{}")
             runCatching { compose.onNodeWithTag("warn-close").performClick() }
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("warn-chip").fetchSemanticsNodes().isEmpty() }
         } finally {
@@ -1463,8 +1484,9 @@ class ScreenTests {
         assertTrue("the privacy policy row", compose.onAllNodesWithText("Privacy policy").fetchSemanticsNodes().isNotEmpty())
         Thread.sleep(300); shot("t44_privacy")
         sec("amazon")
-        compose.onNodeWithTag("autoupdate").performScrollTo().assertIsDisplayed()
-        assertTrue("the update row says what this edition does", compose.onAllNodesWithText(if (BuildConfig.PLAY) "New versions come from Google Play" else "Update by itself", substring = true)
+        if (BuildConfig.PLAY) assertTrue("no Updates row in the Google Play edition (1.1.19)", compose.onAllNodesWithTag("autoupdate").fetchSemanticsNodes().isEmpty())
+        else compose.onNodeWithTag("autoupdate").performScrollTo().assertIsDisplayed()
+        assertTrue("the update row says what this edition does", BuildConfig.PLAY || compose.onAllNodesWithText("Update by itself", substring = true)
             .fetchSemanticsNodes().isNotEmpty())
         Thread.sleep(300); shot("t44_updates")
     }
@@ -1653,7 +1675,7 @@ class ScreenTests {
             compose.onNodeWithTag("setup").assertIsDisplayed()
             compose.onNodeWithTag("setup-how", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("setup-guide", useUnmergedTree = true).assertExists()
-            compose.onNodeWithTag("setup-count", useUnmergedTree = true).assertTextContains("of 6 done", substring = true)
+            compose.onNodeWithTag("setup-count", useUnmergedTree = true).assertTextContains("of 5 done", substring = true)
             compose.onNodeWithTag("setup-fold", useUnmergedTree = true).performClick()
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("setup-how", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
             assertEquals("the folded card is remembered", true, s.settings().setupFolded)

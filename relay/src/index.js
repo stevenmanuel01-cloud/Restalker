@@ -278,7 +278,7 @@ export class Hub {
             const prod = (await this.products()).find(x => x.a === t.a) || null, pr = L.trackerPrice(b), pk = "trk|" + t.a;
             if (L.trackerHint(now, this.pushed.get(pk), !!prod, pr, prod && prod.ms)) {
               this.pushed.set(pk, now);
-              const sg = { c, a: t.a, s: "Amazon", t: now, p: pr };
+              const sg = { c, a: t.a, s: "Amazon", t: now, p: pr, hint: true };
               const made = this.sql.exec("INSERT OR IGNORE INTO msgs(ch, at, m, k) VALUES(?, ?, ?, ?) RETURNING id", L.CH_CROWD, now, L.crowdMsg(sg), "trk|" + L.crowdKey(sg)).toArray()[0];
               if (made) { this.push(L.CH_CROWD, { id: made.id, at: now, m: L.crowdMsg(sg) }); hint = true; }
             }

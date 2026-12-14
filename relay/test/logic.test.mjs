@@ -277,6 +277,10 @@ test("the devices' own lines: channel names, marks, what a round may read, when 
   const sg = { c: "aaaaaaaaaaaa", a: "B0HNTNV94J", s: "Amazon", t: 1795203760777, p: 323.88 };
   assert.deepEqual(JSON.parse(L.crowdMsg(sg)), { v: 1, c: "aaaaaaaaaaaa", k: "s", a: "B0HNTNV94J", s: "Amazon", st: "in", t: 1795203760.8, p: 323.88 });
   assert.ok(!("p" in JSON.parse(L.crowdMsg({ ...sg, p: null }))));
+  // app 1.1.19: a tracker's alert that is handed on is marked - and a sighting never is (older apps and PCs read both as before)
+  assert.equal(JSON.parse(L.crowdMsg({ ...sg, hint: true })).src, "t");
+  assert.ok(!("src" in JSON.parse(L.crowdMsg(sg))));
+  assert.deepEqual({ ...JSON.parse(L.crowdMsg({ ...sg, hint: true })), src: undefined }, { ...JSON.parse(L.crowdMsg(sg)), src: undefined });
   assert.equal(L.crowdKey(sg), L.crowdKey({ ...sg, t: sg.t + 100, p: 1 })); assert.notEqual(L.crowdKey(sg), L.crowdKey({ ...sg, t: sg.t + 2000 }));
   assert.notEqual(L.crowdKey(sg), L.crowdKey({ ...sg, c: "bbbbbbbbbbbb" }));
 });

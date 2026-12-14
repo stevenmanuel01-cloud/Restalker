@@ -26,6 +26,10 @@ class TrackerListener : NotificationListenerService() {
         try {
             val s = sbn ?: return
             if (s.packageName == packageName) return
+            // 1.1.19 (owner, 2026-12-14: reading every app's notifications "is concerning from a privacy perspective"): ONLY a tracker
+            // app's notification is opened - an app of the built-in list (TrackerApps) or one you added yourself. Every other
+            // app's notification is dropped here, unread: not its title, not its words. Only that it came is counted.
+            if (!Trackers.reads(s.packageName)) { Trackers.other(s.packageName); if (!Trackers.reads(s.packageName)) return }
             val ex = s.notification?.extras ?: return
             val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             val text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
@@ -39,9 +43,10 @@ class TrackerListener : NotificationListenerService() {
 /** The tracker apps on this phone, and what happens when one of them alerts.
  *  1.1.9 (owner, 2026-11-28: "the app should start with all of the trackers activated by default. A settings option should be
  *  available to turn each one off" - "pooling as many resources as possible is the entire point of this program"): once you allow
- *  Restalker to hear notifications (Android's own switch, asked for in Getting started), EVERY app's restock alerts are heard - no
- *  choosing first. You can switch any app off, and you can NAME an app as a tracker (then all of its alerts about a watched product
- *  count, also ones that do not say "in stock"). Nothing of an alert's words is kept or sent anywhere: they are looked at once, in
+ *  Restalker to hear notifications (Android's own switch, asked for in Getting started), the tracker apps' restock alerts are
+ *  heard - no choosing first. 1.1.19: TRACKER APPS ONLY - the built-in list (core TrackerApps: every one on by default, each
+ *  with a switch) and any app you add yourself (Settings: "Add an app" lists the apps that showed a notification - by name
+ *  only, nothing of theirs was read). Nothing of an alert's words is kept or sent anywhere: they are looked at once, in
  *  memory, for a watched product, and dropped. */
 object Trackers {
     private const val FILE = "tracker_apps.json"          // the apps you named as trackers (package -> name)
@@ -50,9 +55,30 @@ object Trackers {
     private val lock = Any()
     private var chosen: LinkedHashMap<String, String>? = null
     private var off: LinkedHashMap<String, String>? = null
-    private val seenApps = LinkedHashMap<String, String>()             // apps that have shown a notification since the start
+    private val seenApps = LinkedHashMap<String, String>()             // tracker apps that have alerted since the start
+    private val otherApps = LinkedHashMap<String, String>()            // 1.1.19: other apps that showed a notification (their names only - to add one as a tracker)
+    @Volatile var otherN = 0L; private set
+    /** Is that app's notification opened at all? Only a built-in tracker app you did not switch off, or an app you added. */
+    fun reads(pkg: String): Boolean { val o = offApps(); if (pkg in o) return false; return pkg in chosenApps() || com.restalker.mobile.core.TrackerApps.known(pkg) || synchronized(lock) { pkg in autoApps } }
+    private val autoApps = LinkedHashMap<String, String>()             // apps whose own name says "restock tracker" (TrackerApps.byName)
+    /** Another app showed a notification: nothing of it is read - its name is kept (in memory) so you can add it as a tracker. */
+    fun other(pkg: String) {
+        otherN++
+        synchronized(lock) {
+            if (pkg in otherApps || pkg in autoApps) return
+            val label = try { RkApp.app.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } } catch (e: Throwable) { pkg }
+            if (com.restalker.mobile.core.TrackerApps.byName(label)) autoApps[pkg] = label.take(60) else if (otherApps.size < 60) otherApps[pkg] = label.take(60)
+        }
+    }
+    /** The apps you could add as a tracker: (package, name), by name. */
+    fun addable(): List<Pair<String, String>> = synchronized(lock) { val c = load(); otherApps.filter { it.key !in c && !com.restalker.mobile.core.TrackerApps.known(it.key) }.map { it.key to it.value }.sortedBy { it.second.lowercase() } }
+    /** The built-in tracker apps that are installed on this phone: (package, name). */
+    fun installed(ctx: Context): List<Pair<String, String>> = com.restalker.mobile.core.TrackerApps.ALL.mapNotNull { (pkg, name) ->
+        try { ctx.packageManager.getApplicationInfo(pkg, 0); pkg to name } catch (e: Exception) { null } }
     private val lastLook = HashMap<String, Long>()
     @Volatile var heardN = 0; private set
+    @Volatile var allN = 0; private set          // 1.1.19: every notification of a tracker app
+    @Volatile var plainN = 0; private set        // ... of them: did not read like a restock alert
     @Volatile var matchedN = 0; private set
     @Volatile var last = ""; private set
     const val LOOK_GAP_MS = 20_000L
@@ -130,15 +156,20 @@ object Trackers {
     private fun load(): LinkedHashMap<String, String> = synchronized(lock) { chosen ?: readMap(FILE).also { chosen = it } }
     private fun loadOff(): LinkedHashMap<String, String> = synchronized(lock) { off ?: readMap(OFF_FILE).also { off = it } }
     /** Tests: forget what was read from the files (after the store was reset). */
-    fun reset() = synchronized(lock) { chosen = null; off = null; seenApps.clear(); lastLook.clear() }
+    fun reset() = synchronized(lock) { chosen = null; off = null; seenApps.clear(); lastLook.clear(); otherApps.clear(); autoApps.clear(); perApp.clear() }
     fun chosenApps(): Map<String, String> = synchronized(lock) { LinkedHashMap(load()) }
     fun offApps(): Map<String, String> = synchronized(lock) { LinkedHashMap(loadOff()) }
     /** The apps to show: the ones you named or switched off, then every app that has shown a notification since Restalker started.
      *  The third value: is it heard (everything is, unless you switched it off). */
-    fun apps(): List<Triple<String, String, Boolean>> = synchronized(lock) {
+    fun apps(ctx: Context? = null): List<Triple<String, String, Boolean>> = synchronized(lock) {
         val c = load(); val o = loadOff()
-        (LinkedHashMap<String, String>().also { it.putAll(seenApps); it.putAll(c); it.putAll(o) }).map { Triple(it.key, it.value, it.key !in o) }.sortedBy { it.second.lowercase() }
+        val built = if (ctx != null) installed(ctx).toMap() else emptyMap()
+        (LinkedHashMap<String, String>().also { it.putAll(built); it.putAll(autoApps); it.putAll(seenApps); it.putAll(c); it.putAll(o.filterKeys { k -> k in built || k in c || k in seenApps || !com.restalker.mobile.core.TrackerApps.known(k) }) })
+            .map { Triple(it.key, it.value, it.key !in o) }.sortedBy { it.second.lowercase() }
     }
+    /** How many alerts each tracker app sent since the start, and how many were about a watched product: package -> (heard, matched). */
+    private val perApp = HashMap<String, IntArray>()
+    fun counts(pkg: String): Pair<Int, Int> = synchronized(lock) { perApp[pkg]?.let { it[0] to it[1] } ?: (0 to 0) }
     /** The switch of one app: on = heard, and named as a tracker of yours; off = never read. */
     fun choose(pkg: String, label: String, on: Boolean) {
         synchronized(lock) {
@@ -152,9 +183,11 @@ object Trackers {
 
     /** One notification of another app. -> the watched products it was about (for the tests). */
     fun heard(ctx: Context, pkg: String, label: String, text: String, now: Long = System.currentTimeMillis()): List<String> {
-        if (pkg in offApps()) return emptyList()                       // (switched off by you: its words are not looked at)
-        val named = pkg in chosenApps()
-        if (!named && !TrackerMatch.looksLikeAlert(text)) return emptyList()   // (not a tracker you named: only what reads like a restock alert)
+        if (!reads(pkg)) return emptyList()                            // (not a tracker app, or switched off by you: its words are not looked at)
+        // (1.1.19: every notification of a tracker app is COUNTED - "I get way more trackalacker alerts than restalker looks at" could
+        //  not be answered from the numbers before: what did not read like a restock alert was dropped without a trace)
+        allN++; synchronized(lock) { perApp.getOrPut(pkg) { IntArray(2) }[0]++ }
+        if (!TrackerMatch.looksLikeAlert(text) && pkg !in chosenApps()) { plainN++; return emptyList() }
         // 1.1.12 (owner, 2026-12-03: the trackers part of Settings "has a ton of information that can be toggled, but a majority of it
         // does not make sense to the user"): only an app that has sent something that READS like a restock alert is listed with a
         // switch - until 1.1.11 every app that showed any notification was (mail, messages, the phone itself ...)
@@ -173,14 +206,17 @@ object Trackers {
             val p = h.product
             val due = synchronized(lock) { val l = lastLook[p.asin] ?: 0L; if (now - l >= LOOK_GAP_MS) { lastLook[p.asin] = now; true } else false }
             if (!due) continue
-            matchedN++; out += p.asin
+            matchedN++; out += p.asin; synchronized(lock) { perApp.getOrPut(pkg) { IntArray(2) }[1]++ }
             last = "${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(now))} $name: ${p.label}"
             store.log("Tracker alert ($name): ${p.label} (told by ${h.how}) - looking now.")
             note("alert from ${name.take(30)}: ${p.label.take(60)}" + (price?.let { " at $" + String.format(java.util.Locale.US, "%.2f", it) } ?: "") + " - handed to the watcher", now)
             // 1.1.9: its own command - the phone looks whatever "Who buys" says (until 1.1.8 it went the PC's way and was dropped
             // unless the product was set to Buy on this phone)
             try { WatchService.instance?.engine?.send(Engine.Cmd.Tracker(p.asin, name.ifBlank { "A tracker" }, price, at = now)) ?: store.log("Watching is off - switch it on so a tracker's alert is looked at.", quiet = true) } catch (e: Exception) { }
-            if (h.amazon) {
+            // 1.1.19 (owner, 2026-12-14: "I also want that information to be sent back to the pool ... More is better"): also an
+            // alert that names no store at all (this phone looks at Amazon for it, so the others may too) - until 1.1.18 only one
+            // that said "Amazon". An alert that names only ANOTHER store never gets here (TrackerMatch).
+            run {
                 // pooled (1.1.9): your own linked devices hear it at once on the sealed line between them; and - only when you share
                 // with the crowd - the relay hands it on to every Restalker watching the product (the product, the tracker's name
                 // and the price; nothing else of the alert)
@@ -194,8 +230,10 @@ object Trackers {
     fun status(ctx: Context): String = "Trackers on this phone (1.1.9): hearing other apps' alerts " + (if (allowed(ctx)) "allowed" else "NOT allowed (Getting started, or Settings, Trackers on this phone)") +
         (if (!allowed(ctx)) "" else if (connected) " and CONNECTED since ${stamp(connectedAt)}" else " but NOT CONNECTED right now" + (if (droppedAt > 0) " (since ${stamp(droppedAt)})" else "")) +
         " (1.1.15: connected $connects time(s), dropped $drops, asked again $asks, switched off and on $kicks)" +
-        "; every app's restock alerts are heard" + (offApps().values.joinToString(", ").ifBlank { null }?.let { " except: $it" } ?: "") +
-        (chosenApps().values.joinToString(", ").ifBlank { null }?.let { "; named as your trackers: $it" } ?: "") +
-        "; restock alerts heard $heardN, about a watched product $matchedN, about none $unmatchedN" + (if (last.isNotEmpty()) "; last: $last" else "") +
+        "; 1.1.19: ONLY tracker apps are read (built-in and on this phone: " + installed(ctx).joinToString(", ") { it.second }.ifBlank { "none" } + ")" +
+        (offApps().values.joinToString(", ").ifBlank { null }?.let { "; switched off: $it" } ?: "") +
+        (chosenApps().values.joinToString(", ").ifBlank { null }?.let { "; added by you: $it" } ?: "") +
+        "; notifications of tracker apps $allN (not a restock alert $plainN), restock alerts $heardN, about a watched product $matchedN, about none $unmatchedN" +
+        "; notifications of other apps (never read) $otherN" + (if (last.isNotEmpty()) "; last: $last" else "") +
         "\n The listening's own record (newest last; never an alert's words):\n" + journalText()
 }

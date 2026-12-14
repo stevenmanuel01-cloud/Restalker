@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.restalker.mobile.core.Alerts
 import com.restalker.mobile.core.Engine
+import com.restalker.mobile.core.Brief
 import com.restalker.mobile.core.Product
 import com.restalker.mobile.ui.BrowserActivity
 import com.restalker.mobile.ui.MainActivity
@@ -27,50 +28,45 @@ class Notifier(private val ctx: Context) : Alerts {
 
     override fun restock(p: Product, price: Double?) {
         if (!wants("restock")) return                    // (2.12: restocks switched off in Settings - neither here nor on ntfy)
-        val practice = RkApp.store().settings().practice
-        // 2.15: a product watched without a cap - no Buy now (a cap is needed to buy)
-        if (p.muted) return                              // (1.1.16: muted by you)
-        // 1.1.16: without a cap a restock is told only at or under the product's MSRP
-        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "at or under its MSRP" + (p.msrp?.let { " of \$${Engine.money(it)}" } ?: "") + " - no cap set"
-        val b = base(CH_RESTOCK, "IN STOCK: ${p.label}",
-            (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + " ($capWords). " +
-                (if (p.cap <= 0) "To buy it, open it in the app and set the most you'll pay." else if (practice) "Practice mode is on: Buy now runs a practice checkout (nothing is bought)." else "Tap Buy now to buy it."))
+        // 1.1.19 (owner, 2026-12-14: "Just short list the problem and give a link"): every message is ONE short line (core Brief) and
+        // the product's name under it; its buttons do the rest
+        val t = Brief.line("In stock" + (price?.let { ": \$${Engine.money(it)}" } ?: ""))
+        val b = base(CH_RESTOCK, t, p.label)
         if (p.cap > 0) b.addAction(0, "Buy now", ActionReceiver.pending(ctx, ActionReceiver.BUY_NOW, p.id))
         b.addAction(0, "Open", openBrowser(p.url, p.id.hashCode()))
         // (a message shows three buttons at most: without Buy now there is room for Snooze too)
         if (p.cap <= 0) b.addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
         b.addAction(0, "Mute this product", ActionReceiver.pending(ctx, ActionReceiver.MUTE, p.id))
         post(idFor("r", p.id), b.setContentIntent(go(ctx, "product:${p.id}")).build())
-        NtfyOut.send("restock", "IN STOCK: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + (if (p.cap > 0) " (cap \$${Engine.money(p.cap)})" else " (no cap)") + " - seen by ${DeskLink.name()}", p.url)
+        NtfyOut.send("restock", t, p.label, p.url)
     }
 
     /** 1.1.11: a restock at another store (Target, Walmart, Best Buy, GameStop) - with that store's own page. The app buys there by
      *  itself only when you switched that store on (Settings, Other stores); otherwise Open takes you to the store. */
     override fun restockAt(p: Product, storeName: String, price: Double?, url: String) {
         if (!wants("restock") || p.muted) return
-        val capWords = if (p.cap > 0) "your cap \$${Engine.money(p.cap)}" else "at or under its MSRP" + (p.msrp?.let { " of \$${Engine.money(it)}" } ?: "") + " - no cap set"
-        val b = base(CH_RESTOCK, "IN STOCK at $storeName: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + " ($capWords). Tap Open to see it at $storeName.")
+        val t = Brief.line("In stock at $storeName" + (price?.let { ": \$${Engine.money(it)}" } ?: ""))
+        val b = base(CH_RESTOCK, t, p.label)
         b.addAction(0, "Open", openBrowser(url, (p.id + storeName).hashCode()))
             .addAction(0, "Snooze 3 h", ActionReceiver.pending(ctx, ActionReceiver.SNOOZE, p.id))
         post(idFor("rs$storeName", p.id), b.setContentIntent(go(ctx, "product:${p.id}")).build())
-        NtfyOut.send("restock", "IN STOCK at $storeName: ${p.label}", (price?.let { "\$${Engine.money(it)}" } ?: "Price not shown") + (if (p.cap > 0) " (cap \$${Engine.money(p.cap)})" else " (no cap)") + " - seen by ${DeskLink.name()}", url)
+        NtfyOut.send("restock", t, p.label, url)
     }
 
     override fun boughtAt(p: Product, storeName: String, price: Double?, order: String?, ordersUrl: String) {
-        val title = "BOUGHT at $storeName: ${p.label}"
-        val text = ((price?.let { "\$${Engine.money(it)}" } ?: "") + (order?.let { " - order $it" } ?: " - $storeName confirmed the order (its number was not shown: see your $storeName orders)")).trim()
+        val title = Brief.line("Bought at $storeName" + (price?.let { ": \$${Engine.money(it)}" } ?: ""))
+        val text = p.label
         if (wants("bought")) post(idFor("b$storeName", p.id), base(CH_BUY, title, text).setContentIntent(go(ctx, "tab:1")).addAction(0, "Your orders", openBrowser(ordersUrl, 8 + storeName.hashCode() % 50)).build())
-        NtfyOut.send("bought", title, text + " (${DeskLink.name()})", ordersUrl)
+        NtfyOut.send("bought", title, text, ordersUrl)
     }
 
     override fun bought(p: Product, price: Double?, order: String?, verified: Boolean) {
-        val title = if (verified) "BOUGHT: ${p.label}" else "BOUGHT? Check Amazon: ${p.label}"
-        val text = (price?.let { "\$${Engine.money(it)}" } ?: "") + (order?.let { " - order $it" } ?: "") +
-            if (verified) " - found in your Amazon orders." else " - Amazon showed the order but it is not in your order list yet. Check Amazon."
+        val title = Brief.line(if (verified) "Bought" + (price?.let { ": \$${Engine.money(it)}" } ?: "") else "Bought? Check your Amazon orders")
+        val text = p.label
         // 1.1.8 (owner: "approve/buy more buttons on app notifications"): Buy one more - asked once more before it is armed again
         if (wants("bought")) post(idFor("b", p.id), base(CH_BUY, title, text.trim()).setContentIntent(go(ctx, "tab:1")).addAction(0, "Your orders", openBrowser(Engine.ORDERS_URL, 7))
             .addAction(0, "Buy one more", ActionReceiver.pending(ctx, ActionReceiver.BUY_MORE, p.id)).build())
-        NtfyOut.send("bought", title, text.trim() + " (${DeskLink.name()})", Engine.ORDERS_URL)
+        NtfyOut.send("bought", title, text, Engine.ORDERS_URL)
     }
 
     /** 1.1.14: a message that needs you at a page - a tap on the message itself (and on its button) opens that very page in the
@@ -78,13 +74,13 @@ class Notifier(private val ctx: Context) : Alerts {
     override fun needYouAt(title: String, text: String, p: Product?, url: String) {
         val shop = com.restalker.mobile.core.Stores.ofUrl(url)
         val pi = openBrowser(url, 60 + (title + (p?.id ?: "")).hashCode() % 1000)
-        val b = base(CH_NEED, title, text).setContentIntent(pi).addAction(0, "Open ${shop?.name ?: "the page"}", pi)
+        val b = base(CH_NEED, Brief.line(title), p?.label ?: "").setContentIntent(pi).addAction(0, "Open ${shop?.name ?: "the page"}", pi)
         if (wants("need")) post(idFor("n", title + (p?.id ?: "")), b.build())
-        NtfyOut.send("need", title, "$text (${DeskLink.name()})")
+        NtfyOut.send("need", Brief.line(title), p?.label ?: "")
     }
 
     override fun needYou(title: String, text: String, p: Product?) {
-        val b = base(CH_NEED, title, text)
+        val b = base(CH_NEED, Brief.line(title), p?.label ?: "")
         // 1.1.11: a message about another store opens that store in the app's browser - its sign-in, its orders or its cart
         val shop = com.restalker.mobile.core.Stores.ALL.firstOrNull { title.contains(it.name) }
         val n = shop?.let { com.restalker.mobile.core.Stores.ALL.indexOf(it) } ?: 0
@@ -108,7 +104,7 @@ class Notifier(private val ctx: Context) : Alerts {
             else -> go(ctx, "tab:2")
         })
         if (wants("need")) post(idFor("n", title + (p?.id ?: "")), b.build())
-        NtfyOut.send("need", title, "$text (${DeskLink.name()})")
+        NtfyOut.send("need", Brief.line(title), p?.label ?: "")
         Reporter.auto(ctx, "$title - $text")
     }
 
@@ -122,19 +118,15 @@ class Notifier(private val ctx: Context) : Alerts {
     fun priceDrop(p: Product, was: Double, now: Double) {
         if (p.muted) { RkApp.store().log("${p.label}: price drop to \$${Engine.money(now)} (was \$${Engine.money(was)}) - muted by you: no message."); return }
         val under = p.stock().first == "in"
-        val title = "PRICE DROP: ${p.label}"
-        val text = "\$${Engine.money(now)} (was \$${Engine.money(was)}) - " + when {
-            !under -> "still over your cap of \$${Engine.money(p.cap)}."
-            p.cap > 0 -> "under your cap of \$${Engine.money(p.cap)}. It is not set to Buy: tap Buy now to buy it."
-            else -> "no cap set."
-        }
+        val title = Brief.line("Price drop: \$${Engine.money(now)} (was \$${Engine.money(was)})")
+        val text = p.label
         RkApp.store().log("${p.label}: price drop to \$${Engine.money(now)} (was \$${Engine.money(was)}).")
         if (wants("drop")) {
             val b = base(CH_DROP, title, text)
             if (under && p.cap > 0 && !p.purchased && !p.attempted) b.addAction(0, "Buy now", ActionReceiver.pending(ctx, ActionReceiver.BUY_NOW, p.id))
             post(idFor("d", p.id), b.setContentIntent(go(ctx, "product:${p.id}")).addAction(0, "Open", openBrowser(p.url, p.id.hashCode() + 3)).build())
         }
-        NtfyOut.send("drop", title, "$text (${DeskLink.name()})", p.url)
+        NtfyOut.send("drop", title, text, p.url)
     }
 
     // 2.12 (owner: "Notifications should only pop up when the user needs to see something. We do not need a constant notification that
@@ -250,8 +242,8 @@ class Notifier(private val ctx: Context) : Alerts {
             RkApp.store().log("From your PC: $title")
             if (!com.restalker.mobile.core.NotifyPrefs.allowed(st, k)) return
             val ch = when (k) { "bought" -> CH_BUY; "restock" -> CH_RESTOCK; else -> CH_NEED }
-            val b = NotificationCompat.Builder(ctx, ch).setSmallIcon(R.drawable.ic_note).setContentTitle("PC: $title").setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true)
+            val b = NotificationCompat.Builder(ctx, ch).setSmallIcon(R.drawable.ic_note).setContentTitle(Brief.line("PC: $title")).setContentText(Brief.line(text))      // (1.1.19: the PC's alerts too - one short line each)
+                .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(go(ctx, placeFor(k, title, url)))
             // 1.1.8 (owner: "approve/buy more buttons on app notifications"): the PC's own buttons for this message (Approve shipping /
             // Do not buy / Buy one more ...). A press sends the button's one-time ticket back to the PC, sealed; the PC does it.
@@ -334,14 +326,15 @@ class Notifier(private val ctx: Context) : Alerts {
         fun ongoing(ctx: Context): Notification {
             val icon = RkApp.store().settings().runIcon && !standby
             return NotificationCompat.Builder(ctx, if (icon) CH_WATCH else CH_QUIET).setSmallIcon(R.drawable.ic_note)
-                .setContentTitle(if (outside) "Restalker - waiting for your watch hours" else if (standby) "Restalker - standby (${standbyWho.ifBlank { "your PC buys" }})" else "Restalker is watching")
+                // 1.1.19 (owner, 2026-12-14: "Hide" led to the phone's settings, where it read as if it switched ALL of the app's
+                // messages off - "if we have to have a running notification in the bar, let it be simply that ... the message simply
+                // says restalker is running"): Android requires this notice while the app works in the background. It says that
+                // and nothing else: no text under it, no button. A tap opens the app.
+                .setContentTitle("Restalker is running")
                 .setPriority(if (icon) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MIN)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET).setShowWhen(false)
-                .setContentText("Hide = switch this notice off for good (watching goes on)").setOngoing(false).setOnlyAlertOnce(true).setSilent(true).setContentIntent(openMain(ctx))
+                .setOngoing(false).setOnlyAlertOnce(true).setSilent(true).setContentIntent(openMain(ctx))
                 .setDeleteIntent(ActionReceiver.pending(ctx, ActionReceiver.HIDDEN, ""))
-                // 1.0.4: "Hide" opens the phone's own switch for this notice - switched off there it never comes back (see noticeOff)
-                .addAction(0, "Hide", PendingIntent.getActivity(ctx, 77, noticeSettings(ctx), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                .addAction(0, "Stop watching", ActionReceiver.pending(ctx, ActionReceiver.STOP, ""))
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
         }
     }

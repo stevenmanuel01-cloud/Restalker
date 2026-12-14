@@ -149,6 +149,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private val bPage: Page get() = storeBuyPageIn ?: sPage
     /** The page a look at Amazon's product page is made on: the signed-in one, or (a routine look) the watching one. */
     private var lookPg: Page = page
+    private var lastPageAny = 0L; private var pageFloorLooks = 0L
+    private val stride = HashMap<String, Long>()
+    /** 1.1.19: the way Amazon's product page is asked for on a routine look: 0 the watching browser as a tablet, 1 the watching
+     *  browser as a desktop, 2 the signed-in browser (as every look until 1.1.17). One step on when Amazon shows its check and no
+     *  fresh identity helps; back to the first after AMZ_WAY_BACK_MS. Only the last one's check is told to you. */
+    private var amzWay = 0; private var amzWayAt = 0L; private var amzWaySteps = 0L
     // 1.1.18: what happened to the watching identity (for the report)
     private var freshRow = 0; private var freshMade = 0L; private var freshWorked = 0L; private var sessionlessOn = false
     private var robotAnswers = 0L; private var busyAnswers = 0L; private var lastFreshAt = 0L; private var freshPending = false
@@ -183,7 +189,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         data class BuyNow(val id: String) : Cmd()          // the "Buy now" button on a restock message: set to buy, then look at once
         data class Practice(val id: String) : Cmd()        // a practice checkout of this product now (stops before Place your order)
         data class PracticeAny(val asin: String) : Cmd()   // 2.0: a practice checkout of ANY Amazon item that is in stock (nothing is bought)
-        data class Crowd(val asin: String, val price: Double? = null) : Cmd()   // 2.6: another Restalker saw it in stock on Amazon - look now (1.1.9: with the price it saw)
+        data class Crowd(val asin: String, val price: Double? = null, /** 1.1.19: a tracker's alert heard by another Restalker - not a sighting */ val tracker: Boolean = false) : Cmd()   // 2.6: another Restalker saw it in stock on Amazon - look now (1.1.9: with the price it saw)
         data class Go(val asin: String) : Cmd()             // 2.2: the PC saw it in stock under the cap (Who buys: phone / both) - look now
         data class Tracker(val asin: String, val name: String, val price: Double? = null, val at: Long = 0) : Cmd()   // 1.1.9: a tracker app on this phone alerted for it - look now
         data class Baseline(val id: String) : Cmd()         // 2.15: the first look when the app starts (prices to set a cap by)
@@ -302,11 +308,15 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // still looked at meanwhile (their page, at the pace below); a signal from a tracker, your PC or another Restalker still
         // makes this phone look at once. Then the quick look comes back, STEP_MS slower (AmzPace).
         val refusedWait = pPage.canPeek() && listLadder.refusedNow()
-        val amz = if (refusedWait) watched.filter { it.buy && it.cap > 0 } else watched
+        // 1.1.19 (the owner's phone, 2026-12-14: "watching runs but no product was looked at for 53 min" while Amazon refused the
+        // quick look - and a tracker's Hobbit alert at 07:57 found a phone that had not looked for hours): EVERY watched product
+        // is still looked at meanwhile - products set to Buy twice as often as the others with a cap, four times as often as
+        // the ones without - and at least one whole page goes out every pageFloor (below), whatever else used the data limit.
+        val amz = watched
         // 1.1.16: the data limit (Settings). While it is slowing the looks down, products set to Buy come first, then the ones
         // with a cap, then the ones without
         val limitedNow = budget.limited()
-        fun weight(p: Product): Long = if (!limitedNow) 1L else if (p.buy && p.cap > 0) 1L else if (p.cap > 0) 2L else 4L
+        fun weight(p: Product): Long = if (!limitedNow && !refusedWait) 1L else if (p.buy && p.cap > 0) 1L else if (p.cap > 0) 2L else 4L
         // 1.1.9: the light look (core/ListLook.kt). While it works, a product's turn is one small question to Amazon's offers list; its
         // whole page is opened only when the list shows an offer that could be bought, and every PAGE_EVERY_MS as a backstop.
         val light = lightOn()
@@ -330,8 +340,11 @@ class Engine(private val store: Store, private val page: Page, private val alert
         }
         // (while the data limit is slowing things down, of the products whose turn has come the one that has waited longest FOR
         //  ITS KIND goes first: a product set to Buy is looked at twice as often as one with a cap, four times as often as one without)
-        val overdue = if (limitedNow) amz.filter { dueAt(it) <= now() } else emptyList()
-        val due = if (overdue.size > 1) overdue.maxByOrNull { (now() - it.lastCheck).toDouble() / weight(it) } else amz.minByOrNull { dueAt(it) }
+        val overdue = if (limitedNow || refusedWait) amz.filter { dueAt(it) <= now() } else emptyList()
+        // (1.1.19, while Amazon refuses the quick look: whose page is next goes by turns that COUNT - a product set to Buy gets exactly
+        //  twice the pages of one with a cap and four times those of one without; "who waited longest for its kind" came out 1 : 1)
+        fun pageNext(c: List<Product>): Product? = c.minWithOrNull(compareBy<Product>({ stride[it.id] ?: 0L }, { weight(it) }, { it.lastCheck }))
+        val due = if (refusedWait && overdue.isNotEmpty()) pageNext(overdue) else if (overdue.size > 1) overdue.maxByOrNull { (now() - it.lastCheck).toDouble() / weight(it) } else amz.minByOrNull { dueAt(it) }
         var wait = if (due != null) dueAt(due) - now() else maxOf(1_000L, listLadder.offUntil - now())
         // (the gap this phone keeps between two questions to Amazon - the quick look and the whole page alike)
         if (pPage.canPeek()) wait = maxOf(wait, lastAny + pace.gapMs - now())
@@ -342,14 +355,24 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // too - the one thing that sees a restock. The quick look (about 18 KB) is no longer held back once a product has waited
         // FLOOR: every watched product is looked at at least that often whatever the limit says. The big things still wait.
         // Only a product whose turn has come at its usual pace counts (the battery's and the stand-by pace are not touched).
-        val floor = floorMs(st.dataTier)
-        val floorOk = hold > 0 && light
-        val floorDue = if (floorOk) amz.filter { dueAt(it) <= now() && now() - it.lastCheck >= floor }.minByOrNull { it.lastCheck } else null
+        // 1.1.19: the same floor for the WHOLE PAGE while the quick look does not work (Amazon refuses it, or this phone's browser
+        // cannot ask it): one page every pageFloor - as many as your data limit pays for (a page is about 360 KB, measured here
+        // as the looks go: Low about every 11 min, Normal every 4, High every minute) - of the product that has waited longest
+        // for its kind. 1.1.15 opened pages back to back (23 GB in 59 h); 1.1.17 one every 30 min for Buy products only and none
+        // for the others; 1.1.18 left them to the data limit alone, which other things had used up. This is the rule that holds
+        // all three: never none, never more than the limit you chose.
+        val floor = if (light) floorMs(st.dataTier) else pageFloorMs(st.dataTier, meter.of("looks"), meter.count("looks"))
+        val floorOk = hold > 0 && (light || now() - lastPageAny >= floor)
+        val floorDue = if (!floorOk) null else if (light) amz.filter { dueAt(it) <= now() && now() - it.lastCheck >= floor }.minByOrNull { it.lastCheck }
+            else pageNext(amz.filter { dueAt(it) <= now() })
         if (hold > 0 && floorDue == null) {
-            val next = if (floorOk) amz.minOfOrNull { maxOf(dueAt(it), it.lastCheck + floor) - now() } else null
+            val next = if (light) amz.minOfOrNull { maxOf(dueAt(it), it.lastCheck + floor) - now() }
+                else amz.minOfOrNull { maxOf(dueAt(it), lastPageAny + floor) - now() }
             wait = maxOf(wait, if (next != null) minOf(hold, maxOf(1_000L, next)) else hold)
         }
         if (floorDue != null) wait = maxOf(0L, lastAny + pace.gapMs - now())
+        // (1.1.19: ... and never MORE pages than that while Amazon refuses the quick look - also where the data counter cannot be read)
+        if (refusedWait && floorDue == null) wait = maxOf(wait, lastPageAny + pageFloorMs(st.dataTier, meter.of("looks"), meter.count("looks")) - now())
         if (light) close.keys.firstOrNull()?.let { id -> store.product(id)?.let { cw -> wait = minOf(wait, maxOf(1L, maxOf(cw.lastCheck + CLOSE_EVERY_MS, lastAny + LIGHT_GAP_MS) - now())) } }
         offlineSince = 0
         // 1.1.11 (owner, 2026-11-29: "the phones should have the ability to checkout and see all stores, not just amazon (though it is
@@ -368,8 +391,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // with 8 products every 90 s the last page stayed open, its scripts and ads still working, between all the looks
         if (wait > 3_000) restAll()
         if (wait > 0) { status(if (hold > 0 && hold >= wait) "Staying inside your data limit (${DataBudget.words(st.dataTier)} - Settings) · ${watched.size} product(s) · next look ${secs(wait)}"
-            else if (refusedWait && !refusedSlow) "Amazon is not answering this phone's quick look - it stays quiet there for another ${(listLadder.offUntil - now()).let { if (it >= 3_600_000L) "${it / 3_600_000L + 1} h" else "${maxOf(1L, it / 60_000 + 1)} min" }}" +
-                (if (amz.isEmpty()) "" else " · ${amz.size} product(s) set to Buy are still looked at") + " · a tracker's, your PC's or another Restalker's signal still makes it look at once"
+            else if (refusedWait && !refusedSlow) "Watching ${amz.size} product(s) by their pages · next look ${secs(wait)}"
             else if (desk) (when { otherPhoneBuys() -> "Another phone / tablet buys"; desktopBuys() -> "The PC buys"; pcHanded() -> "Another device buys"
             else -> "Not buying here" }) + (if (full) " · this device stands by and watches at full pace (charging on Wi-Fi)" else " · this device stands by (a backup look every 30 min - Settings, Linked devices)") + " · next look ${secs(wait)}"
             else if (batMs > usual) "${BatteryPace.words(bat.first, bat.second, st.batterySave)} (it looks at once when the PC or the crowd sees a restock; Settings) · ${watched.size} product(s) · next look ${secs(wait)}"
@@ -381,6 +403,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // often than PAGE_EVERY_MS). 1.1.9 went by the clock alone (every 15 minutes): right at the usual pace (a product every 90 s -
         // every 10th look), wrong at the slow pace while the PC watches (a product every 10 minutes - EVERY SECOND look was a whole
         // page: on the owner's phone 266 pages against 254 list looks, 130 of 151 MB).
+        fun pageTook(p: Product) { val base = amz.minOfOrNull { stride[it.id] ?: 0L } ?: 0L; stride[p.id] = maxOf(stride[p.id] ?: 0L, base) + weight(p); stride.keys.retainAll(amz.map { it.id }.toSet()) }
+        if (floorDue != null && !light) { pageFloorLooks++; pageTook(floorDue); check(floorDue, watch = true); return }
         if (floorDue != null) { turnLooks.merge(floorDue.id, 1, Int::plus); lightTurn(floorDue); return }
         if (due == null) { waitFor(1_000); return }
         // (1.1.16: a product this phone has looked at before does not get a whole page just because the app started again)
@@ -389,6 +413,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             turnLooks.merge(due.id, 1, Int::plus)
             lightTurn(due); return
         }
+        if (refusedWait) pageTook(due)
         check(due, watch = true)
     }
 
@@ -426,13 +451,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
             return true
         }
         // the other stores' links without a reading, of products that are not watched (the watched ones have their turns)
-        if (!st.storesWatch || !(net == "wifi" || st.storesOnData)) return false
+        if (!st.storesWatch || !(net == "wifi" || !st.wifiOnly)) return false
         if (try { pcWatches() } catch (e: Exception) { false }) return false                // (your PC reads them and hands its readings on)
         val bat = try { battery() } catch (e: Exception) { null to true }
         if (store.products().none { it.watch } && storeLightTurn(emptyList(), net, bat)) return true
         for (q in store.products()) {
             if (q.watch) continue
-            for (l in Stores.links(q)) {
+            for (l in linksOf(q)) {
                 val key = l.store.key; val k = "${q.id}|$key"
                 if (l.at > 0L || l.st.isNotEmpty() || !firstDue(k)) continue
                 if (now() < (storeRest[key] ?: 0L) || userAt == key) continue
@@ -449,7 +474,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun firstText(): String {
         val ps = store.products()
         val left = ps.count { needsFirst(it) }
-        val rows = ps.sumOf { p -> Stores.links(p).count { it.at == 0L && it.st.isEmpty() } }
+        val rows = ps.sumOf { p -> linksOf(p).count { it.at == 0L && it.st.isEmpty() } }
         return "First looks (1.1.15: every product gets one, watched or not - by the watcher itself, again when one could not be made): " +
             (if (try { firstLooksOn() } catch (e: Exception) { false }) "on" else "off") + ", made since the start $firstDone; without a first look now: $left product(s) at Amazon, $rows link(s) at the other stores" +
             (if (firstTried.isEmpty()) "" else "; tried again later: " + firstTried.entries.filter { it.value.first > 1 }.take(6).joinToString(", ") { "${it.key.take(24)} ${it.value.first}x" }.ifEmpty { "none" })
@@ -472,7 +497,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 storeCheckAt.keys.removeAll { it.endsWith("|${c.key}") }
                 for (k in again) {
                     val p = store.products().firstOrNull { "${it.id}|${c.key}" == k && it.watch } ?: continue
-                    val l = Stores.links(p).firstOrNull { it.store.key == c.key } ?: continue
+                    val l = linksOf(p).firstOrNull { it.store.key == c.key } ?: continue
                     storeFail.remove(k); storeAgain.remove(k)
                     detail("${p.label}: ${l.store.name} was opened by you - looking there again now.")
                     storeLook(p, l, "after you opened ${l.store.name}")
@@ -501,7 +526,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // 2.6: another Restalker saw it in stock on Amazon - this phone looks itself at once (it buys only what IT sees in stock
                 // under your cap; the crowd's word alone never buys anything)
                 // 1.1.16: what the network saw is kept with the product (its "last seen" - watched or not)
-                c.price?.let { cp0 -> store.products().filter { it.asin == c.asin }.forEach { q0 -> store.update(q0.id) { it.copy(nPr = cp0, nAt = now()) } } }
+                // 1.1.19: ... but not a tracker's unconfirmed alert (nobody SAW it), and not a price far out of the product's range
+                if (!c.tracker) c.price?.let { cp0 -> store.products().filter { it.asin == c.asin && !PriceSense.outFor(it.copy(nPr = null), cp0) }.forEach { q0 -> store.update(q0.id) { it.copy(nPr = cp0, nAt = now()) } } }
                 val p = store.products().firstOrNull { it.asin == c.asin && it.watch } ?: return
                 if (!s().watching || !inHours() || now() < s().cooldownUntil) return
                 // 1.1.9 (the owner's report, 2026-11-28: 61 looks "because another Restalker saw it in stock" - every one found "for sale over
@@ -509,6 +535,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // bought here, so it is not looked at (the phone's own regular look goes on as always). No price in the sighting, or no
                 // cap here: looked at, as before.
                 val cp = c.price
+                if (PriceSense.outFor(p.copy(nPr = null), cp)) return        // (1.1.19: a wrong price tag somewhere is not a restock)
                 // 1.1.16: without a cap the price that matters is the MSRP; with neither nothing is told, so nothing is looked at for it
                 if (cp != null && (p.alertCap <= 0 || cp > p.alertCap + 0.001)) {
                     val k = p.asin; val last = crowdOver[k] ?: 0L
@@ -516,6 +543,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                         (if (p.cap > 0) "over your cap (\$${money(p.cap)})" else if (p.alertCap > 0) "over its MSRP (\$${money(p.alertCap)}; no cap set)" else "no cap set") + ", not looked at for that.") }
                     return
                 }
+                if (c.tracker) { detail("${p.label}: a tracker alerted another Restalker - looking now."); hinted(p, "another Restalker's tracker alerted", amazonHint = true); return }
                 detail("${p.label}: another Restalker saw it in stock - looking now.")
                 hinted(p, "another Restalker spotted it first", amazonHint = false)
             }
@@ -523,7 +551,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // 1.1.11: seen in stock at another store - this phone looks at that store's page itself, at once (it buys only what
                 // IT sees in stock at or under your cap, at a store YOU switched on for buying; somebody else's word never buys)
                 val p = store.products().firstOrNull { it.asin == c.asin && it.watch } ?: return
-                val link = Stores.links(p).firstOrNull { it.store.key == c.store } ?: return
+                val link = linksOf(p).firstOrNull { it.store.key == c.store } ?: return
                 val nt = network()
                 if (!s().watching || !inHours() || !s().storesWatch || nt == null || (s().wifiOnly && nt != "wifi") || now() < (storeRest[link.store.key] ?: 0L)) return
                 if (pausedFor != null || userAt == link.store.key) return                                  // (you are using the app's browser - e.g. signing in at a store: it is not taken away from you)
@@ -618,14 +646,51 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val f = try { page.facts() } catch (e: Exception) { "" }
         val other = Regex("/(?:dp|gp/product)/([A-Z0-9]{10})").find(f)?.groupValues?.get(1)?.takeIf { !it.equals(p.asin, true) } ?: return null
         val title = Regex("title \"([^\"]*)\"").find(f)?.groupValues?.get(1)?.trim().orEmpty()
-        val k = "${p.id}|$other"
-        if (movedTold.add(k)) try {
-            Warnings.add(store, p.asin, p.label, "Amazon now shows this product's page under another product number ($other" + (if (title.isBlank()) "" else ": \"$title\"") +
-                "). If that is the same product, change its link (on your PC, or remove it here and add it again from that page). Nothing is bought from it until then.", now())
-        } catch (e: Exception) { }
-        return "Amazon moved this page to another product number ($other) - see Warnings; not bought until its link is changed"
+        movedAsk(p, other)
+        return "Amazon moved this page to another product number ($other) - see Warnings; not bought until you say Use this page"
     }
-    private val movedTold = HashSet<String>()
+    /** 1.1.19: Amazon answers [p]'s link under another product number. Asked ONCE (a warning with two buttons); what you answered is
+     *  kept for good: "Use this page" -> that number is asked for and bought from, as this product (movedUse); "Keep mine" -> its
+     *  price and stock are still read there, nothing is bought, nothing is asked again. Nothing changes without your tap. */
+    private fun movedAsk(p: Product, other: String) { try { Warnings.add(store, p.asin, p.label, Warnings.words(Warnings.MOVED, other), now(), Warnings.MOVED, other) } catch (e: Exception) { } }
+    private val movedUse: java.util.concurrent.ConcurrentHashMap<String, String> = java.util.concurrent.ConcurrentHashMap<String, String>().also { m ->
+        try { Warnings.done(store).forEach { (k, v) -> val q = k.split("|"); if (q.size == 3 && q[0] == Warnings.MOVED && v == "use" && Regex("[A-Z0-9]{10}").matches(q[2])) m[q[1]] = q[2] } } catch (e: Exception) { } }
+    /** [p] as Amazon is asked for it: under the number you accepted for it, else its own. Only for what is ASKED of Amazon - the
+     *  product itself (its id, its number in your list, what is shared) stays what it is. */
+    private fun az(p: Product): Product = movedUse[p.asin]?.let { p.copy(asin = it) } ?: p
+    /** You answered a warning with one of its buttons (the screen). */
+    fun warnAnswer(id: String, what: String) {
+        val w = try { Warnings.decide(store, id, what) } catch (e: Exception) { null } ?: return
+        val p = store.products().firstOrNull { it.asin == w.asin }
+        when (w.kind) {
+            Warnings.MOVED -> if (what == "use" && Regex("[A-Z0-9]{10}").matches(w.arg)) { movedUse[w.asin] = w.arg
+                log("${p?.label ?: w.product}: you said Use this page - Amazon's page ${w.arg} counts as this product from now on.")
+                p?.let { send(Cmd.CheckNow(it.id)) } } else log("${p?.label ?: w.product}: you said Keep mine - Amazon's other page is read, never bought from, and not asked about again.")
+            Warnings.GONE -> if (what == "off") { storeOff(w.asin, w.arg, true); log("${p?.label ?: w.product}: no longer watched at ${Stores.byKey(w.arg)?.name ?: w.arg} on this device.") }
+        }
+    }
+    /** 1.1.19: a product's link at a store that this device does not watch (your answer to "product page not found"). */
+    private val offLinks: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().also { m ->
+        try { (MiniJson.obj(store.readFile("store_off_links.json") ?: "")?.get("a").asList()).mapNotNull { it.asStr() }.forEach { m.add(it) } } catch (e: Exception) { }
+        // (answered while watching was off: the answer itself is the record)
+        try { Warnings.done(store).forEach { (k, v) -> val q = k.split("|"); if (q.size == 3 && q[0] == Warnings.GONE && v == "off") m.add(q[1] + "|" + q[2]) } } catch (e: Exception) { } }
+    fun storeOffAt(asin: String, key: String): Boolean = "$asin|$key" in offLinks
+    fun storeOff(asin: String, key: String, off: Boolean) {
+        if (off) offLinks.add("$asin|$key") else offLinks.remove("$asin|$key")
+        try { store.writeFile("store_off_links.json", MiniJson.write(mapOf("a" to offLinks.toList()))) } catch (e: Exception) { }
+    }
+    /** 1.1.19: you gave another page for [asin] at that store ("Change link"). -> false when it is not a page of that store. */
+    fun storeLinkSet(asin: String, key: String, url: String): Boolean {
+        if (!Stores.setLink(store, asin, key, url)) return false
+        try { Warnings.kept(store).filter { it.asin == asin && it.kind == Warnings.GONE && it.arg == key }.forEach { Warnings.decide(store, it.id, "link") } } catch (e: Exception) { }
+        storeOff(asin, key, false)
+        store.products().firstOrNull { it.asin == asin }?.let { p -> goneTold.remove("${p.id}|$key"); store.update(p.id) { Stores.seen(it, key, "", null, 0L) }
+            log("${p.label}: its ${Stores.byKey(key)?.name ?: key} link was changed by you on this device.") }
+        return true
+    }
+    init { Stores.loadLinks(store) }
+    /** The product's store links this device watches. */
+    private fun linksOf(p: Product): List<Stores.Link> = Stores.links(p).filter { "${p.asin}|${it.store.key}" !in offLinks }
 
     /** Opens the product's page and reads it (the desktop's REVALIDATE_QUEUED check). Updates the product. false = could not read it. */
     private fun openAndRead(p: Product): Boolean {
@@ -633,8 +698,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val page = lookPg            // (1.1.18: the signed-in page, or the watching one for a routine look)
         page.images(false)
         val lookT0 = now()
-        val url = lookUrl ?: p.url; lookUrl = null
-        lastPage[p.id] = lookT0; turnLooks.remove(p.id)
+        val pz = az(p)
+        val url = lookUrl ?: pz.url; lookUrl = null
+        lastPage[p.id] = lookT0; turnLooks.remove(p.id); lastPageAny = lookT0
         if (!page.open(url)) { lastAny = now(); failRun.merge(p.id, 1, Int::plus); setSeen(p, "the page did not load", null, false); loadFailed(); return false }
         loadFails = 0
         page.ask(mapOf("bb" to "reset"), 10_000)
@@ -646,7 +712,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         var r: Map<String, Any?>? = null
         val lookEnd = now() + LOOK_MS; var after = 0
         while (true) {
-            r = page.ask(mapOf("bb" to "eligible", "product" to p.forPage()), 12_000)
+            r = page.ask(mapOf("bb" to "eligible", "product" to pz.forPage()), 12_000)
             val ready = r?.get("ready").asStr()
             // 1.1.7 (owner, 2026-11-25: the fastest option is the default; a slower one only after being PROVEN, and back by itself):
             // "buyable" ends the look the moment the buy box is complete, while the page is still arriving. 1.1.6 waited for the page
@@ -670,7 +736,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // once), nothing is changed by itself - and nothing is ever BOUGHT from a page whose number is not the link's.
         var movedTo: String? = null
         if (r != null && r["reason"].asStr() == "product identity changed") {
-            val pa = r["pageAsin"].asStr()?.takeIf { Regex("[A-Z0-9]{10}").matches(it) && !it.equals(p.asin, true) }
+            val pa = r["pageAsin"].asStr()?.takeIf { Regex("[A-Z0-9]{10}").matches(it) && !it.equals(pz.asin, true) }
             if (pa != null) {
                 val r2 = try { page.ask(mapOf("bb" to "eligible", "product" to p.copy(asin = pa).forPage()), 12_000) } catch (e: Exception) { null }
                 if (r2 != null && r2["reason"].asStr() != "product identity changed" && !Regex("challenge|throttle", RegexOption.IGNORE_CASE).containsMatchIn(r2["reason"].asStr() ?: "")) { r = r2; movedTo = pa }
@@ -678,7 +744,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         }
         lastReply = r
         lastAny = now()
-        times.add((if (url == p.url) "the product's page" else "the page with Amazon as the seller") + stateTag(), now() - lookT0)
+        times.add((if (url == pz.url) "the product's page" else "the page with Amazon as the seller") + stateTag(), now() - lookT0)
         sheet.add("page looks", now() - lookT0)
         if (r == null) { failRun.merge(p.id, 1, Int::plus); setSeen(p, "the page did not answer", null, false); return false }
         failRun.remove(p.id)
@@ -686,7 +752,11 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val title = r["title"].asStr() ?: ""
         if (Regex("challenge|throttle", RegexOption.IGNORE_CASE).containsMatchIn(reason)) {
             // (1.1.18: Amazon's check on the WATCHING browser's page is not a matter for you: that identity is thrown away for a fresh one)
-            if (lookPg !== this.page) { robotAnswers++; if (fresh()) detail("${p.label}: Amazon showed its check to the watching browser - it carries on with a fresh identity.") else setSeen(p, "Amazon shows its check to the watching browser", null, false); return false }
+            if (lookPg !== this.page) { robotAnswers++
+                if (fresh()) detail("${p.label}: Amazon showed its check to the watching browser - it carries on with a fresh identity.")
+                else { amzWay = minOf(2, amzWay + 1); amzWayAt = now(); amzWaySteps++; freshRow = FRESH_MAX - 1
+                    detail("${p.label}: Amazon showed its check to the watching browser and no fresh identity helped - its pages are asked for " + (if (amzWay == 1) "as a desktop" else "by the signed-in browser") + " now.") }
+                return false }
             amazonCheck(p); return false
         }
         if (store.settings().cooldownStreak > 0) store.setSettings { it.copy(cooldownStreak = 0) }
@@ -699,14 +769,12 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val eligible = r["eligible"] == true && movedTo == null
         val text = when {
             movedTo != null -> {
-                val k = "${p.id}|$movedTo"
-                if (movedTold.add(k)) try { Warnings.add(store, p.asin, p.label, "Amazon now shows this product under another product number ($movedTo" + (if (title.isBlank()) "" else ": \"${title.take(80)}\"") +
-                    "). Its price and stock are read there. Nothing is bought from it until you change its link (on your PC, or remove it here and add it again from that page).", now()) } catch (e: Exception) { }
+                movedAsk(p, movedTo)
                 "Amazon moved it to product number $movedTo - there: " + (when {
                     r["eligible"] == true -> "in stock" + (price?.let { " at \$${money(it)}" } ?: "")
                     reason == "price above cap" -> "for sale over your cap" + (price?.let { " (\$${money(it)})" } ?: "")
                     reason.contains("purchase control") -> "out of stock" + (price?.let { " (\$${money(it)} shown)" } ?: "")
-                    else -> reason.ifBlank { "not for sale" } }) + ". Not bought until its link is changed (see Warnings)"
+                    else -> reason.ifBlank { "not for sale" } }) + ". Not bought until you say Use this page (Warnings)"
             }
             eligible -> "BUYABLE" + (price?.let { " at \$${money(it)}" } ?: "")
             // 1.1.5: the seller in the buy box is one Amazon's purchase limit was reached for - looked at, not bought from this seller
@@ -767,7 +835,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private var lastAny = 0L                                  // when this phone last asked Amazon anything for a look
     private val ownSaid = HashMap<String, Long>()
     @Volatile private var turnNow: Pair<Int, Int> = 0 to 1
-    private fun lightOn(): Boolean = pPage.canPeek() && listLadder.on()
+    private fun lightOn(): Boolean {
+        val on = pPage.canPeek() && listLadder.on()
+        // (1.1.19: the quick look is asked again after a quiet - ONE fresh identity may be tried for it, not none)
+        if (on && lightWasOff && freshRow >= FRESH_MAX) freshRow = FRESH_MAX - 1
+        lightWasOff = pPage.canPeek() && !on
+        return on
+    }
+    private var lightWasOff = false
     private fun pcHeardNow(): Boolean = try { pcWatches() || desktopBuys() } catch (e: Exception) { false }
 
     private fun ownSaw(asin: String, price: Double?) {
@@ -830,7 +905,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             val side = lightOn() && peekPageIn != null
             if (lightOn()) closeStart(p)
             if (side) sidePeek(p)
-            if (amazonHint) lookUrl = ListLook.pinUrl(p.asin)
+            if (amazonHint) lookUrl = ListLook.pinUrl(az(p).asin)
             check(p, manual = false)
             val tPage = now()
             var a = store.product(p.id)
@@ -896,7 +971,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (now() - startedAt0 < SIGN_FIRST_MS) return false
         val every = if (net == "wifi") SIGN_CHECK_MS else SIGN_CHECK_MOBILE_MS
         val key = keys.firstOrNull { k -> Stores.byKey(k) != null && now() - (signCheckAt[k] ?: 0L) > every && userAt != k &&
-            (net == "wifi" || st.storesOnData || k in signWanted) } ?: return false
+            (net == "wifi" || !st.wifiOnly || k in signWanted) } ?: return false
         val sx = Stores.byKey(key) ?: return false
         signCheckAt[key] = now(); signWanted.remove(key)
         try { store.writeFile("sign_checks.json", MiniJson.write(HashMap(signCheckAt))) } catch (e: Exception) { }
@@ -987,14 +1062,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (now() - v[2] < PUBLIC_ASK_MS || !page.canPeek()) return
         v[2] = now(); v[3]++
         // (the WHOLE answer: Amazon's own offer may stand behind a dearer featured one - this is asked only while an offer is waited for)
-        val r = try { meter.run("list looks") { ListLook.read(page.peek(ListLook.listUrl(p.asin), 12_000)) } } catch (e: Exception) { null }
+        val r = try { meter.run("list looks") { ListLook.read(page.peek(ListLook.listUrl(az(p).asin), 12_000)) } } catch (e: Exception) { null }
         lastAny = now()
         if (r == null || !r.ok) return
         val mine = ListLook.verdict(r, p.alertCap)
         if (mine.kind != ListLook.Kind.AMAZON) return
         publicOnly.remove(p.asin)
         log("${p.label}: Amazon offers it to your account now" + (mine.price?.let { " at \$${money(it)}" } ?: "") + " - looking at the page now.")
-        lookUrl = ListLook.pinUrl(p.asin); tipFor = p.id to "seen in your account's offers list"
+        lookUrl = ListLook.pinUrl(az(p).asin); tipFor = p.id to "seen in your account's offers list"
         check(p, manual = false)
         val a = store.product(p.id)
         if (a != null && !a.buyable && !a.purchased && !a.attempted && !a.inProgress) check(a, manual = false)
@@ -1006,7 +1081,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (!b.buyable && !b.purchased && !b.attempted && !b.inProgress && canAutoBuy(b) && !s().practice && (mine.price ?: 0.0) <= b.cap + 0.001 && directDone[p.asin] != oid) {
             directDone[p.asin] = oid
             log("${p.label}: your account's offers list has Amazon's offer" + (mine.price?.let { " at \$${money(it)}" } ?: "") + ", its pages do not show it - opening the offer's own Buy Now address.")
-            meter.run("checkouts") { buyNow(b, mine.price, false, ListLook.directUrl(p.asin, oid)) }
+            meter.run("checkouts") { buyNow(b, mine.price, false, ListLook.directUrl(az(p).asin, oid)) }
         }
     }
     private val directDone = HashMap<String, String>()
@@ -1021,12 +1096,11 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // same red line six times in one evening, each with a message asking him to pass Amazon's check): nothing is asked of you
         // any more. This phone simply stays quiet at Amazon - for hours, longer each time - while your PC and the other Restalkers
         // keep watching and signal it. One plain line says so.
-        val h = listLadder.quietMs() / 3_600_000L
-        log("Amazon is not answering this phone's quick look right now. This phone stays quiet at Amazon for $h h" +
-            (if (listLadder.refN > 1) " (longer each time)" else "") + " - your PC and the other Restalkers keep watching and signal it at once. Nothing to do.")
+        val h = listLadder.quietMs().let { if (it >= 3_600_000L) "${it / 3_600_000L} h" else "${it / 60_000L} min" }
+        log("Amazon's quick look is refused - asked again in $h. Every product is still watched by its page.")
         if (now() - refusedTold < REFUSED_TELL_MS) return
         refusedTold = now()
-        try { alerts.problem("Amazon refuses the quick look for this phone (${r.why}; quiet for $h h, refusal ${listLadder.refN} in a row)") } catch (e: Exception) { }
+        try { alerts.problem("Amazon refuses the quick look for this phone (${r.why}; asked again in $h, refusal ${listLadder.refN})") } catch (e: Exception) { }
     }
     /** You had Amazon open in the app's browser and closed it: its check may be passed - the quick look and Amazon's pages are tried again now. */
     private fun amazonOpened() {
@@ -1044,7 +1118,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     private fun stamp(t: Long) = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
     private fun sidePeek(p: Product) {
         sideJoin()
-        val t0 = now(); val id = p.id; val url = ListLook.listUrl(p.asin)
+        val t0 = now(); val id = p.id; val url = ListLook.listUrl(az(p).asin)
         val t = Thread({ try { val raw = pPage.peek(url, 12_000); sideRes = Triple(id, now() - t0, ListLook.read(raw)) } catch (e: Exception) { } }, "restalker-side-look")
         t.isDaemon = true; side = t; t.start()
     }
@@ -1063,7 +1137,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             // takes it whole and checks that stopping early would have said the same
             val nth = listN.merge(p.id, 1, Int::plus) ?: 1
             val whole0 = now() < earlyOffUntil || nth % ListLook.FULL_EVERY == 1
-            val raw = meter.run("list looks") { sideJoin(); if (whole0) pPage.peek(ListLook.listUrl(p.asin), 12_000) else pPage.peekEarly(ListLook.listUrl(p.asin), 12_000, p.alertCap) }
+            val raw = meter.run("list looks") { sideJoin(); if (whole0) pPage.peek(ListLook.listUrl(az(p).asin), 12_000) else pPage.peekEarly(ListLook.listUrl(az(p).asin), 12_000, p.alertCap) }
             lastAny = now()
             val r = ListLook.read(raw)
             if (r == null) { check(p); return true }
@@ -1124,7 +1198,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
                         // has not caught up (until 1.1.10: every look, several a minute while a restock is watched closely). Gone
                         // from the list and back = a new restock = told again.
                         if (!(before.buyable) && !quietLook && listNews(p.asin, v.price)) { try { onSighting(p.asin, v.price) } catch (e: Exception) { }; ownSaw(p.asin, v.price) }
-                        lookUrl = ListLook.pinUrl(p.asin)
+                        lookUrl = ListLook.pinUrl(az(p).asin)
                     }
                     if (tipFor?.first != p.id) tipFor = p.id to "seen in Amazon's offers list"
                     // (1.1.18: seen by the watching browser - when the signed-in browser's pages do not have it, that is counted as
@@ -1208,6 +1282,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
     /** For the report: the light look, how long looks take, the turns, what was watched closely. */
     fun lightText(): String = listOf(
         listLadder.text() + (if (!pPage.canPeek()) " (this phone's browser cannot ask for it - every look is the page look)" else ""),
+        "Amazon's pages while the quick look does not work (1.1.19): one at least every ${pageFloorMs(s().dataTier, meter.of("looks"), meter.count("looks")) / 1000} s (your data limit / what a page costs here); looked at that way $pageFloorLooks time(s); the page's way now: " +
+            listOf("the watching browser as a tablet", "the watching browser as a desktop", "the signed-in browser")[amzWay.coerceIn(0, 2)] + " (changed $amzWaySteps time(s))",
         times.text(),
         sheet.text(),
         "Your phones take turns (1.1.9): " + (if (turnNow.second > 1) "this phone is number ${turnNow.first + 1} of ${turnNow.second} watching now - each looks at every product once a round, at its own moment of the round"
@@ -1225,6 +1301,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         pace.text(),
         watchText(),
         signText(),
+        SignWays.text(store),
+        "Warnings answered (1.1.19: asked once, kept): " + (Warnings.done(store).entries.joinToString("; ") { "${it.key.replace("|", " ")} -> ${it.value}" }.ifBlank { "none" }) + "; warnings open now: " + (Warnings.kept(store).joinToString("; ") { "${it.kind.ifBlank { "note" }} ${it.asin} ${it.arg}".trim() }.ifBlank { "none" }),
         routesText(),
         waysText(),
         budget.text(s().dataTier),
@@ -1291,7 +1369,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         // pages, the PC watching or not, on mobile data too. Once per reading: the look itself makes the next reading.
         if (st.buying && net != null) for (p in watched) {
             if (!p.buy || p.cap <= 0 || p.purchased || p.attempted) continue
-            for (l in Stores.links(p)) {
+            for (l in linksOf(p)) {
                 val k = "${p.id}|${l.store.key}"
                 if (l.st != "in" || l.store.key !in st.storeBuy || now() < (storeRest[l.store.key] ?: 0L) || userAt == l.store.key) continue
                 if (l.price != null && l.price > p.cap + 0.001) continue
@@ -1302,20 +1380,22 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 return true
             }
         }
-        if (!(net == "wifi" || st.storesOnData)) return false
+        // (1.1.19, owner: the other stores' own "also on mobile data" switch was "redundant or conflicting with the wifi only button" -
+        //  ONE switch decides: Wi-Fi only. Off = the stores are looked at on mobile data too, within their 3 MB an hour.)
+        if (!(net == "wifi" || !st.wifiOnly)) return false
         if (try { pcWatches() } catch (e: Exception) { false }) return false          // (your PC reads them, far more often)
         // a checkout there just failed while the product was in stock: its page is looked at again as soon as the short wait after
         // the failure is over - a restock does not wait for the link's usual turn (10 minutes) or for the gap between store pages
         val retry = storeAgain.entries.firstOrNull { it.value <= now() }?.key
         if (retry != null) {
             storeAgain.remove(retry)
-            for (p in watched) for (l in Stores.links(p)) if ("${p.id}|${l.store.key}" == retry && now() >= (storeRest[l.store.key] ?: 0L) && userAt != l.store.key) { storeLook(p, l, null); return true }
+            for (p in watched) for (l in linksOf(p)) if ("${p.id}|${l.store.key}" == retry && now() >= (storeRest[l.store.key] ?: 0L) && userAt != l.store.key) { storeLook(p, l, null); return true }
         }
         if (storeLightTurn(watched, net, bat)) return true
         val gap = storeGap(net, bat, batMs)
         if (now() - storeAny < gap) return false
         var best: Pair<Product, Stores.Link>? = null; var bestAge = -1.0
-        for (p in watched) for (l in Stores.links(p)) {
+        for (p in watched) for (l in linksOf(p)) {
             if (now() < (storeRest[l.store.key] ?: 0L) || userAt == l.store.key) continue
             if (l.st == "gone" && now() - maxOf(storeLookAt["${p.id}|${l.store.key}"] ?: 0L, l.at) < GONE_EVERY_MS) continue
             val last = maxOf(storeLookAt["${p.id}|${l.store.key}"] ?: 0L, l.at)
@@ -1372,7 +1452,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         store.update(p.id) { Stores.seen(it, s.key, "gone", null, now()) }
         if (goneTold.add(k)) {
             detail("${p.label} at ${s.name}: ${s.name} says this product page does not exist ($by) - kept as that; looked at again now and then.")
-            try { Warnings.add(store, p.asin, p.label, "${s.name} says its page for this product does not exist any more (\"Product not found\"). If ${s.name} sells it under a new page, change that link on your PC (or remove the product here and add it again). Nothing was changed by itself.", now()) } catch (e: Exception) { }
+            try { Warnings.add(store, p.asin, p.label, Warnings.words(Warnings.GONE, s.key), now(), Warnings.GONE, s.key) } catch (e: Exception) { }
         }
     }
 
@@ -1387,7 +1467,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             val all = watched + store.products().filter { p -> !p.watch && watched.none { it.id == p.id } }
             val rows = ArrayList<Triple<Product, Stores.Link, String>>()
             var learn: Pair<Product, Stores.Link>? = null
-            for (p in all) for (l in Stores.links(p)) if (l.store.key == key) {
+            for (p in all) for (l in linksOf(p)) if (l.store.key == key) {
                 val id = lightId(s, l.url)
                 if (id != null) rows.add(Triple(p, l, id))
                 else if (key == "bestbuy" && learn == null && p.watch && now() - (idTried[l.url] ?: 0L) > ID_RETRY_MS) learn = p to l
@@ -1783,10 +1863,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
         try { MiniJson.obj(store.readFile("store_buy_faces.json") ?: "")?.forEach { (k, v) -> if (v == "tablet" || v == "desktop") m[k] = v as String } } catch (e: Exception) { } }
     @Synchronized fun buyFaceFor(key: String): String = buyFaces[key] ?: faceOf(key).also { buyFaces[key] = it
         try { store.writeFile("store_buy_faces.json", MiniJson.write(buyFaces)) } catch (e: Exception) { } }
+    /** 1.1.19: you signed in at [key] in a window shown as [face] (the sign-in's third way): the buying browser is that from now on. */
+    @Synchronized fun buyFaceSet(key: String, face: String) { if (face != "tablet" && face != "desktop") return; buyFaces[key] = face
+        try { store.writeFile("store_buy_faces.json", MiniJson.write(buyFaces)) } catch (e: Exception) { } }
     private fun faceNote(key: String, read: Boolean) {
         val f = faceOf(key)
         faceStats.getOrPut("$key|$f") { IntArray(2) }[if (read) 0 else 1]++
-        if (read) { faceFails.remove(key); if (faces[key] != f) { faces[key] = f; faceSave() }; return }
+        if (read) { faceFails.remove(key); faceFlipped.remove(key); if (faces[key] != f) { faces[key] = f; faceSave() }; return }
         val n = (faceFails[key] ?: 0) + 1; faceFails[key] = n
         if (n >= FACE_FAILS) {
             faceFails.remove(key)
@@ -1794,14 +1877,19 @@ class Engine(private val store: Store, private val page: Page, private val alert
             // 1.1.15 (the owner's phone, 2026-12-05: Best Buy as "tablet" 19 read / 22 not, as "desktop" 1 read / 22 not - and the
             // app kept going back to "desktop"): a face is not left for one whose own record here is worse
             val mine = faceStats["$key|$f"]; val theirs = faceStats["$key|$other"]
-            if (mine != null && theirs != null && theirs[0] + theirs[1] >= 6 && theirs[0] * (mine[0] + mine[1]) < mine[0] * (theirs[0] + theirs[1])) return
+            fun tell() { if (now() - (unreadTold[key] ?: 0L) > 24 * 3_600_000L) { unreadTold[key] = now()
+                try { alerts.problem("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read (as \"tablet\" and as \"desktop\")") } catch (e: Exception) { } } }
+            if (mine != null && theirs != null && theirs[0] + theirs[1] >= 6 && theirs[0] * (mine[0] + mine[1]) < mine[0] * (theirs[0] + theirs[1])) { tell(); return }
             faces[key] = other; faceSave()
             detail("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read as \"$f\" - its pages are asked for as \"$other\" now.")
-            // (a report by itself, when you allowed them - at most one every 2 hours: what the pages answered is in it)
-            if (now() - (unreadTold[key] ?: 0L) > 24 * 3_600_000L) { unreadTold[key] = now()      // (1.1.17: once a day per store, not at every change)
-                try { alerts.problem("${Stores.byKey(key)?.name ?: key}: $n looks in a row could not be read") } catch (e: Exception) { } }
+            // 1.1.19 (owner, 2026-12-14: "all stores should be treated the same" - the rule Amazon's pages have: go through the ways,
+            // report only when every one failed): the first change of a store's page version is not a fault - the app helped
+            // itself. A report goes out when the OTHER version failed too (changed again with no page read in between).
+            val both = faceFlipped.contains(key); faceFlipped.add(key)
+            if (both) tell()
         }
     }
+    private val faceFlipped = HashSet<String>()
     private fun faceSave() { try { store.writeFile("store_faces.json", MiniJson.write(faces)) } catch (e: Exception) { } }
     fun facesText(): String = Stores.ALL.joinToString("; ") { st ->
         "${st.name}: " + faceOf(st.key) + (buyFaces[st.key]?.let { " [the buying browser: $it]" } ?: "") + listOf("tablet", "desktop").mapNotNull { f -> faceStats["${st.key}|$f"]?.let { " ($f: ${it[0]} read, ${it[1]} not)" } }.joinToString("") }
@@ -1911,15 +1999,15 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun storeNote(key: String): String? {
         val name = Stores.byKey(key)?.name ?: return null
         val rest = storeRest[key] ?: 0L
-        if (rest > now()) return "$name shows a human / security check to this device. Restalker never answers it: tap Sign in and pass it yourself - until then its pages rest (${(rest - now()) / 60_000 + 1} more min)."
+        if (rest > now()) return "$name: pass its human check"
         val si = s().storeSigninAt[key] ?: 0L
-        if (si > 0 && now() - si < STORE_HOLD_MS) return "$name asked you to sign in, or did not take the payment. Tap Sign in and look into it - nothing is bought at $name until you did."
+        if (si > 0 && now() - si < STORE_HOLD_MS) return "$name: sign in again"
         return null
     }
 
     fun storesText(): String {
         val st = s()
-        val head = "Other stores (1.1.11; Target, Walmart, Best Buy, GameStop): this device looks there " + (if (!st.storesWatch) "NOT (switched off)" else if (st.storesOnData) "on Wi-Fi and on mobile data" else "on Wi-Fi only") +
+        val head = "Other stores (1.1.11; Target, Walmart, Best Buy, GameStop): this device looks there " + (if (!st.storesWatch) "NOT (switched off)" else if (!st.wifiOnly) "on Wi-Fi and on mobile data" else "on Wi-Fi only") +
             "; it may buy at: " + (st.storeBuy.mapNotNull { Stores.byKey(it)?.name }.joinToString(", ").ifBlank { "none (no store switched on)" }) +
             "; a store page costs about ${(storePageBytes / 1024).toLong()} KB here (" + (if (storePagesMeasured == 0) "not measured yet - a guess" else "measured over $storePagesMeasured looks") +
             ") and the usual round spends at most ${STORE_MB_H_CHARGING.toInt()} / ${STORE_MB_H_BATTERY.toInt()} / ${STORE_MB_H_MOBILE.toInt()} MB an hour on them (charging on Wi-Fi / on battery / on mobile data): a page at most every " +
@@ -1971,8 +2059,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val tip = tipFor?.takeIf { it.first == p0.id }?.second; tipFor = null
         // 1.1.18: a ROUTINE look (the round's own page look, a first look) is made by the watching browser; the signed-in one
         // looks only when there is something to buy, when a signal came, or when you ask
-        val onWatch = watch && !manual && watchPageIn != null
-        val read = try { if (onWatch) { lookPg = wPage; try { wPage.face("tablet") } catch (e: Exception) { } }; meter.run("looks") { openAndRead(p0) } } finally { lookPg = page }
+        if (amzWay > 0 && now() - amzWayAt > AMZ_WAY_BACK_MS) { amzWay = 0; freshRow = 0; detail("Amazon's pages: the first way (the watching browser) is tried again.") }
+        val onWatch = watch && !manual && watchPageIn != null && amzWay < 2
+        val read = try { if (onWatch) { lookPg = wPage; try { wPage.face(if (amzWay == 1) "desktop" else "tablet") } catch (e: Exception) { } }; meter.run("looks") { openAndRead(p0) } } finally { lookPg = page }
         if (!read) { busyWith = "idle"; return }
         val p = store.product(p0.id) ?: return
         if (onWatch && p.buyable && canAutoBuy(p)) {
@@ -1997,6 +2086,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
             else tellRestock(p, seen, fresh)
         } else if (tip != null) {
             detail("${p.label}: not in stock when this phone looked (${p.status}).")
+            // 1.1.19 (owner, 2026-12-14: the feed "should show how many times a product was noticed so the user has confidence that
+            // the app is working"): an alert this phone acted on and found gone is an Activity line too (counted per day there)
+            log("${p.label}: alerted - gone when this phone looked ($tip).")
             // 1.1.13 (owner, 2026-12-03: Hobbit boxes announced under the cap again and again, never bought - and no report reached
             // anyone, because "gone when we looked" is not a fault of a part): a product set to Buy that a tracker, your PC or another
             // Restalker said was in stock, and that was not buyable when this device looked -> a report by itself (when automatic
@@ -2035,11 +2127,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
         for (p in store.products()) {
             if (p.cap > 0 || !p.watch) {
                 if (p.cap > 0 && noCapTold.remove(p.asin)) changed = true
-                if (p.cap > 0) Warnings.kept(store).filter { it.asin == p.asin && it.text.startsWith(Warnings.NO_CAP) }.forEach { Warnings.clear(store, it.id) }
+                if (p.cap > 0) Warnings.clearKind(store, p.asin, Warnings.NOCAP)
             } else if (noCapTold.add(p.asin)) {
                 changed = true
-                Warnings.add(store, p.asin, p.label, Warnings.NO_CAP + (if ((p.msrp ?: 0.0) > 0) " - except when it comes back at or under its MSRP (\$${money(p.msrp ?: 0.0)})." else ".") +
-                    " It is still watched and shared with the other Restalkers. Set a cap on its page to be told at your price.", now())
+                Warnings.add(store, p.asin, p.label, Warnings.words(Warnings.NOCAP, ""), now(), Warnings.NOCAP, "")
             }
         }
         if (changed) try { store.writeFile(NOCAP_FILE, MiniJson.write(mapOf("a" to noCapTold.toList().takeLast(2000)))) } catch (e: Exception) { }
@@ -2139,14 +2230,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
             val o = offerIds[p.asin]?.takeIf { now() - it.third < OFFER_FRESH_MS && it.second > 0 && it.second <= cur.cap + 0.001 }
             if (n % 2 == 0 && o != null) {
                 log("${p.label}: Amazon answered with its error page - trying again at once by the offer's own Buy Now address (\$${money(o.second)}).")
-                buyNow(cur, o.second, false, ListLook.directUrl(p.asin, o.first))
+                buyNow(cur, o.second, false, ListLook.directUrl(az(p).asin, o.first))
             } else {
-                log("${p.label}: Amazon answered with its error page - trying again at once from the product's page.")
+                log("${p.label}: Amazon stopped this checkout - trying again at once from the product's page.")
                 lastReply = null
                 val ok = try { meter.run("looks") { openAndRead(cur) } } catch (e: Exception) { false }
                 val a = store.product(p.id)
                 if (ok && a != null && a.buyable && canAutoBuy(a)) buyNow(a, a.price, false, null)
-                else if (o != null) { log("${p.label}: the page does not offer it now - trying the offer's own Buy Now address (\$${money(o.second)})."); buyNow(a ?: cur, o.second, false, ListLook.directUrl(p.asin, o.first)) }
+                else if (o != null) { log("${p.label}: the page does not offer it now - trying the offer's own Buy Now address (\$${money(o.second)})."); buyNow(a ?: cur, o.second, false, ListLook.directUrl(az(p).asin, o.first)) }
                 else break
             }
         }
@@ -2192,9 +2283,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 //  itself, as after a Buy Now press: the product, quantity one, the price against your cap, the one-order lock)
                 directTries++
                 if (!page.open(direct, 20_000)) { why = "Amazon's Buy Now address for the offer did not open"; end = End.FAILED; return }
-                page.ask(mapOf("bb" to "direct", "product" to p.forPage(), "price" to price, "hit" to now()), 10_000)
+                page.ask(mapOf("bb" to "direct", "product" to az(p).forPage(), "price" to price, "hit" to now()), 10_000)
             } else { ladder.press(lastEarly); ladderSave()
-                page.ask(mapOf("bb" to "begin", "product" to p.forPage(), "price" to price, "hit" to now()), 10_000) }
+                page.ask(mapOf("bb" to "begin", "product" to az(p).forPage(), "price" to price, "hit" to now()), 10_000) }
             if (b != null && b["ok"] == false && b["reason"] is String) { why = b["reason"] as String; return }
             var seen = 0L
             var until = now() + CHECKOUT_MS
@@ -2462,12 +2553,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
     fun readOrders() {
         busyWith = "reading your Amazon orders"
         val armed = store.products().filter { it.buy && it.watch }.map { it.asin }.distinct()
+        val asked = armed.associateWith { movedUse[it] ?: it }
         store.setSettings { it.copy(ordersReadAt = now()) }
         page.images(false)
         if (!page.goto(ORDERS_URL)) { busyWith = "idle"; return }
         val known = HashMap(s().ordersKnown)
         for (a in armed) {
-            val r = page.ask(mapOf("bb" to "orders", "asin" to a), 15_000) ?: continue
+            val r = page.ask(mapOf("bb" to "orders", "asin" to (asked[a] ?: a)), 15_000) ?: continue
             if (r["signin"] == true) {
                 store.setSettings { it.copy(signinNeededAt = now()) }
                 log("! Your Amazon order list needs a sign-in - press Amazon sign-in in the app.")
@@ -2483,7 +2575,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     /** Looks at your orders for an order of this product that was not there before. order number / null (not found or not readable). */
     private fun lookForNewOrder(p: Product, hint: String?): String? {
         if (!page.goto(ORDERS_URL)) return null
-        val r = page.ask(mapOf("bb" to "orders", "asin" to p.asin), 15_000) ?: return null
+        val r = page.ask(mapOf("bb" to "orders", "asin" to az(p).asin), 15_000) ?: return null
         if (r["signin"] == true) return null
         val ids = r["ids"].asList().mapNotNull { it.asStr() }
         if (hint != null && hint in ids) return hint
@@ -2525,6 +2617,14 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val PUBLIC_MISSES = 3                       // 1.1.18: looks by the signed-in browser that did not have the offer the watching one saw
         const val PUBLIC_ASK_MS = 30_000L
         fun floorMs(tier: String): Long = if (tier == "low") 10 * 60_000L else 5 * 60_000L      // 1.1.17: see step()
+        /** 1.1.19: how often a whole page goes out at least while the quick look does not work - what the data limit pays for.
+         *  [bytes] / [n]: what this phone's page looks have cost so far (under 3 of them: PAGE_KB). */
+        fun pageFloorMs(tier: String, bytes: Long, n: Int): Long {
+            val one = if (n >= 3 && bytes > 0) (bytes / n).coerceIn(60L * 1024, 2_000L * 1024) else PAGE_KB * 1024
+            return (one * 3_600_000.0 / DataBudget.perHour(tier)).toLong().coerceIn(30_000L, 30 * 60_000L)
+        }
+        const val PAGE_KB = 360L
+        const val AMZ_WAY_BACK_MS = 6 * 3_600_000L
         const val CHECKOUT_MS = 150_000L
         const val LOCK_AFTER = 3
         const val LOCK_MS = 300_000L             // (1.1.7: the longest wait after failed checkouts - see REST_STEPS)

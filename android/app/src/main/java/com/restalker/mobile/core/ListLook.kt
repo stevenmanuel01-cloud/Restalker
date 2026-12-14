@@ -140,6 +140,9 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         MiniJson.obj(saved ?: "")?.let { m ->
             offUntil = m["offUntil"].asLong() ?: 0L; offN = (m["offN"].asLong() ?: 0L).toInt(); refusedOff = m["refusedOff"] == true
             refN = (m["refN"].asLong() ?: 0L).toInt(); refAt = m["refAt"].asLong() ?: 0L
+            baseMs = (m["base"].asLong() ?: 0L).coerceIn(0L, REF_MAX_MS); backAt = m["backAt"].asLong() ?: 0L
+            // (a file of 1.1.17 / 1.1.18: its hours-long quiet is over - the quick look is asked once, and the quiet finds its length anew)
+            if (m["base"] == null && refusedOff && offUntil > now()) { offUntil = now(); backAt = offUntil; refN = 0 }
             good = m["good"].asLong() ?: 0L; bad = m["bad"].asLong() ?: 0L; refused = m["refused"].asLong() ?: 0L; lastWhy = m["why"].asStr() ?: ""
         }
     }
@@ -154,17 +157,33 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         if (!wasRefused && badRow < OFF_AFTER) return false
         badRow = 0; offN++
         if (wasRefused) {
-            if (refAt > 0 && now() - refAt > REF_FORGET_MS) refN = 0
-            refN++; refAt = now()
-            offUntil = now() + quietMs()
+            // 1.1.19 (the owner, 2026-12-14: "How do you just decide ... a dynamic method that can prove successful even when one
+            // thing fails"): the quiet FINDS its own length. 1.1.16 asked a refusing Amazon again every half hour to two hours for
+            // good (20 refusals a day); 1.1.17 started at two hours and only ever grew - a phone Amazon would have answered again
+            // after a short while stayed away for a day. Now: the first quiet is REF_START_MS. Asked again and refused before the
+            // quick look had worked for as long as that quiet -> twice as long (up to REF_MAX_MS). It worked for at least that
+            // long -> the next quiet is half (never under REF_START_MS). What it found is kept across restarts.
+            val t = now()
+            if (refAt > 0 && t - refAt > REF_FORGET_MS) { refN = 0; baseMs = 0L }
+            val worked = if (backAt in 1..t) t - backAt else 0L
+            baseMs = when {
+                baseMs <= 0L -> REF_START_MS
+                worked >= baseMs -> maxOf(REF_START_MS, baseMs / 2)
+                else -> minOf(REF_MAX_MS, baseMs * 2)
+            }
+            refN++; refAt = t
+            offUntil = t + baseMs; backAt = offUntil
         } else offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
         refusedOff = wasRefused
         return true
     }
     /** How long the quiet after the newest refusal is. */
-    fun quietMs(): Long = minOf(REF_MAX_MS, REF_MS shl (refN - 1).coerceIn(0, 6))
+    fun quietMs(): Long = if (baseMs > 0) baseMs else REF_START_MS
+    /** The length of the quiet after a refusal, as this phone found it (0 = none yet), and when the newest quiet ends / ended. */
+    var baseMs = 0L; private set
+    var backAt = 0L; private set
     /** 1.1.15: you looked into it yourself (Amazon's check was open in the app's browser) - the list is asked again at once. */
-    fun retryNow() { offUntil = 0L; badRow = 0; refusedOff = false }
+    fun retryNow() { offUntil = 0L; badRow = 0; refusedOff = false; backAt = now() }
     /** Amazon refuses the list right now (its robot check stands between this phone and its quick look). */
     fun refusedNow(): Boolean = !on() && refusedOff
     /** The backstop: a product's page was opened right after the list said "no offer at all" for it. The page shows it for sale ->
@@ -180,9 +199,9 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         offUntil = now() + minOf(OFF_MAX_MS, OFF_MS shl (offN - 1).coerceIn(0, 6))
         return true
     }
-    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy, "refusedOff" to refusedOff, "refN" to refN, "refAt" to refAt))
+    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("offUntil" to offUntil, "offN" to offN, "good" to good, "bad" to bad, "refused" to refused, "why" to lastWhy, "refusedOff" to refusedOff, "refN" to refN, "refAt" to refAt, "base" to baseMs, "backAt" to backAt))
     fun text(): String = "Light looks (1.1.9: Amazon's list of all offers is asked first - small and quick; the product's page only when the list shows an offer you could buy): " +
-        (if (on()) "ON" else if (refusedOff) "OFF for another ${(offUntil - now()) / 60_000 + 1} min - AMAZON REFUSES IT for this phone (its robot check: $lastWhy). 1.1.17: this phone stays quiet at Amazon meanwhile (refusal $refN in a row; the quiet doubles from ${REF_MS / 3_600_000L} h up to ${REF_MAX_MS / 3_600_000L} h); only a product set to Buy gets its page looked at, every half hour"
+        (if (on()) "ON" else if (refusedOff) "OFF for another ${(offUntil - now()) / 60_000 + 1} min - AMAZON REFUSES IT for this phone (its robot check: $lastWhy). 1.1.19: asked again when that is over (refusal $refN; this quiet ${baseMs / 60_000} min - twice as long when the next try is refused at once, half when the quick look then works that long; ${REF_START_MS / 60_000} min to ${REF_MAX_MS / 3_600_000L} h); every watched product's page is looked at meanwhile, as often as the data limit pays for"
             else "OFF for another ${(offUntil - now()) / 60_000 + 1} min (its answers could not be read: $lastWhy) - every look is the page look meanwhile") +
         "; answers read $good, not readable $bad" + (if (refused > 0) ", refused by Amazon $refused" else "") +
         (if (wrong > 0) ", the page showed an offer the list did not $wrong time(s)" else "") + (if (offN > 0) "; switched off ${offN}x in a row" else "")
@@ -192,7 +211,7 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         const val WRONG_AFTER = 3
         const val OFF_MS = 10 * 60_000L
         const val OFF_MAX_MS = 2 * 3_600_000L
-        const val REF_MS = 2 * 3_600_000L          // 1.1.17: the quiet after Amazon's first refusal; doubling ...
+        const val REF_START_MS = 30 * 60_000L      // 1.1.19: the first quiet after a refusal; it finds its own length from there
         const val REF_MAX_MS = 24 * 3_600_000L     // ... up to a day
         const val REF_FORGET_MS = 48 * 3_600_000L  // no refusal for this long: the count starts anew
     }

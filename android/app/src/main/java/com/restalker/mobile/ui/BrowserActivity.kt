@@ -41,10 +41,10 @@ class BrowserActivity : Activity() {
         note = TextView(this).apply {
             // (1.1.11: the other stores have their pages here too - the note names the store whose page was asked for)
             val other = com.restalker.mobile.core.Stores.ofUrl(url)
-            text = if (url == SIGNIN_URL) "Sign in to Amazon yourself. Tick \"Keep me signed in\" so the app stays signed in."
-                   else if (other != null && url == other.signin) "Sign in to ${other.name} yourself. Tick \"Keep me signed in\" so the app stays signed in. Nothing is typed by the app."
-                   else if (other != null) "Restalker's browser at ${other.name}. Watching goes on; only ${other.name}'s own looks pause while this is open."
-                   else "Restalker's Amazon browser - on a page of its own. Routine looks pause while it is open; a restock alert is still acted on."
+            text = if (url == SIGNIN_URL) "Sign in to Amazon. Tick \"Keep me signed in\"."
+                   else if (other != null && url == other.signin) "Sign in to ${other.name}. Tick \"Keep me signed in\"."
+                   else if (other != null) "Restalker's browser at ${other.name}."
+                   else "Restalker's Amazon browser."
             textSize = 14f; setTextColor(Color.DKGRAY); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val done = Button(this).apply { text = "Done"; setOnClickListener { finish() } }
@@ -80,8 +80,21 @@ class BrowserActivity : Activity() {
         val agent = w.settings.userAgentString
         // (the same face the watcher's page shows that site - a sign-in or a passed check belongs to the browser that made it)
         val st0 = com.restalker.mobile.core.Stores.ofUrl(url)
-        val face = if (st0 == null) "desktop" else (try { WatchService.instance?.engine?.buyFaceFor(st0.key) } catch (e: Exception) { null }) ?: "tablet"
+        val face0 = if (st0 == null) "desktop" else (try { WatchService.instance?.engine?.buyFaceFor(st0.key) } catch (e: Exception) { null }) ?: "tablet"
+        // 1.1.19 (the owner since 2026-12-04: at Target's sign-in "nothing happens when I click continue" - proven on the real store on
+        // 2026-12-14 from a test phone, in a window set up exactly like this one: Target's page asks EVERY browser "can you do
+        // passkeys?" before Continue goes on, this window could not answer at all, and the page's own script stopped with an
+        // error; with an answer - also "no" - Continue went on to the next step. No passkey is needed or set up: you sign in with
+        // your password as before). The window answers now, by one of three ways (SignWays), and it does not depend on one:
+        // when a press on a sign-in page changes nothing, the window opens again by the next way, by itself.
+        val way = if (st0 == null) 0 else com.restalker.mobile.core.SignWays.wayOf(RkApp.store(), st0.key)
+        val face = if (way == 2) (if (face0 == "tablet") "desktop" else "tablet") else face0
+        faceUsed = face; wayUsed = way
         AmazonWeb.applyFace(w.settings, agent, face)
+        // (the four stores only: Amazon's own sign-in works as it is and is left exactly as it was)
+        val how = if (st0 != null) AmazonWeb.passkeyAnswer(w, native = way != 1) else ""
+        if (st0 != null) try { RkApp.store().log("${st0.name}: its sign-in window answers passkey questions by $how (way ${way + 1} of 3, shown as $face).", quiet = true) } catch (e: Exception) { }
+        if (st0 != null) stallWatch(w, st0)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) =
@@ -94,6 +107,8 @@ class BrowserActivity : Activity() {
                 return true
             }
             override fun onPageFinished(view: WebView, u: String) {
+                if (st0 != null) try { AmazonWeb.passkeyLate(view) } catch (e: Throwable) { }
+                if (st0 != null) try { view.evaluateJavascript(STALL_JS, null) } catch (e: Throwable) { }
                 if (!targetHome || targetPressed || !Regex("^https://www\\.target\\.com/?(\\?.*)?$").matches(u)) return
                 targetPressed = true
                 // (the button is drawn a moment after the page: looked for up to 12 s; pressed once)
@@ -125,6 +140,28 @@ class BrowserActivity : Activity() {
     // pages; only the site you have open here is left alone meanwhile (its looks pause - no page of it is asked for from two sides).
     // What you do here - a sign-in, a store's check - counts for the watcher's pages too: one app, one set of sign-ins.
     private var site: String? = null
+    private var faceUsed = "tablet"; private var wayUsed = 0; private var stalls = 0
+    /** A press on a sign-in page that changed nothing (the page's own script stopped): written down, reported (when you allowed
+     *  reports), and the window is opened again by the next way - at most twice while it is open. */
+    private fun stallWatch(w: WebView, st: com.restalker.mobile.core.Stores.S) {
+        try {
+            if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER)) return
+            val sites = setOf("https://${st.host}", "https://*.${st.host}")
+            androidx.webkit.WebViewCompat.addWebMessageListener(w, "RkSign", sites) { _, message, _, isMainFrame, _ ->
+                if (!isMainFrame || message.data != "stall" || w !== own) return@addWebMessageListener
+                val next = com.restalker.mobile.core.SignWays.stalled(RkApp.store(), st.key, wayUsed)
+                RkApp.store().log("${st.name}: a press on its sign-in page changed nothing (way ${wayUsed + 1} of 3, shown as $faceUsed)" + (if (next != null && stalls < 2) " - the window opens again by way ${next + 1}." else " - every way was tried."))
+                try { com.restalker.mobile.Reporter.auto(this, "${st.name} sign-in: a press changed nothing (way ${wayUsed + 1} of 3, shown as $faceUsed)") } catch (e: Throwable) { }
+                if (next == null || stalls >= 2) return@addWebMessageListener
+                stalls++
+                box.post { try {
+                    note.text = "Trying another way - please enter it again."
+                    (w.parent as? ViewGroup)?.removeView(w); w.destroy(); own = null; targetPressed = false
+                    makeOwn()
+                } catch (e: Throwable) { } }
+            }
+        } catch (e: Throwable) { }
+    }
     /** (the tests: this screen's own page) */
     val ownPage: WebView? get() = own
     override fun onStart() {
@@ -144,6 +181,8 @@ class BrowserActivity : Activity() {
         CookieManager.getInstance().flush()
         // 1.1.14: you signed in at a store here (you left its sign-in for another page of that store) - Other stores says "Signed in"
         try { com.restalker.mobile.core.Stores.noteBrowser(RkApp.store(), url, own?.url, System.currentTimeMillis())?.let { k ->
+            com.restalker.mobile.core.SignWays.worked(RkApp.store(), k, wayUsed)
+            if (wayUsed == 2) try { WatchService.instance?.engine?.buyFaceSet(k, faceUsed) } catch (e: Exception) { }
             RkApp.store().log("${com.restalker.mobile.core.Stores.byKey(k)?.name ?: k}: signed in (seen in the app's browser)."); RkApp.changed() } } catch (e: Exception) { }
         WatchService.instance?.engine?.let { e -> if (e.userAt == site) e.userAt = null; if (site == "amazon") e.pausedFor = null }
         // you may have signed in: checkouts may try again (if Amazon still wants a sign-in, it asks again and you are told)
@@ -185,5 +224,16 @@ class BrowserActivity : Activity() {
     companion object {
         const val EXTRA_URL = "url"
         const val SIGNIN_URL = "https://www.amazon.com/gp/sign-in.html"
+        /** Put into a store's pages in the sign-in window: after a press on a button of a form that has something typed in it, is the
+         *  page still exactly as it was? 5 s later with an error of the page's own script in between, or 10 s later without one ->
+         *  "stall". Nothing typed is read: only how MANY letters the page shows, its address and how many fields and buttons it has. */
+        const val STALL_JS = "(function(){if(window.__rkStall)return;window.__rkStall=1;var err=0;" +
+            "window.addEventListener('error',function(){err++});window.addEventListener('unhandledrejection',function(){err++});" +
+            "function snap(){try{return location.href+'|'+(document.body?document.body.innerText.length:0)+'|'+document.querySelectorAll('input,button').length+'|'+document.querySelectorAll('[disabled],[aria-busy=\"true\"]').length}catch(e){return ''}}" +
+            "function typed(){return [].slice.call(document.querySelectorAll('input')).some(function(i){return /text|email|tel|password/.test(i.type||'text')&&String(i.value||'').length>1})}" +
+            "var busy=0;document.addEventListener('click',function(ev){try{var b=ev.target&&ev.target.closest&&ev.target.closest('button,input[type=submit],[role=button]');if(!b||busy||!typed())return;" +
+            "if(!/continue|sign ?in|next|log ?in|submit/i.test((b.innerText||b.value||b.getAttribute('aria-label')||'')))return;busy=1;var s0=snap(),e0=err;" +
+            "setTimeout(function(){if(snap()!==s0){busy=0;return}if(err>e0){busy=0;try{RkSign.postMessage('stall')}catch(e){}return}" +
+            "setTimeout(function(){busy=0;if(snap()===s0){try{RkSign.postMessage('stall')}catch(e){}}},5000)},5000)}catch(e){}},true)})();"
     }
 }

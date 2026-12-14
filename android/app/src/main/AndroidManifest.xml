@@ -15,6 +15,9 @@
     <!-- 1.0.6: may ask whether the ntfy app is on this phone (then ntfy shows the linked PC's alerts and this app does not repeat them) -->
     <queries>
         <package android:name="io.heckel.ntfy" />
+        <!-- 1.1.19: the tracker apps Restalker names itself (Settings shows the ones that are installed) -->
+        <package android:name="com.trackalacker.app" />
+        <package android:name="com.pricklyfish.hotstock" />
     </queries>
 
     <application

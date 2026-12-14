@@ -45,12 +45,12 @@ object DataMove {
         (ctx.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("the file could not be opened")).use { it.write(t.toByteArray(Charsets.UTF_8)) }
         RkApp.store().log("Data saved to a file (${RkApp.store().products().size} products)")
         saved()
-    } catch (e: Exception) { "The file could not be written (${e.message ?: e.javaClass.simpleName}). Nothing was changed - try again, or pick another folder." }
+    } catch (e: Exception) { "The file could not be written (${e.message ?: e.javaClass.simpleName}). Nothing was changed." }
 
     /** (The edition from the download page says how to move to Google Play; the one from Google Play is already there.) */
-    fun saved(): String = "Saved. The file holds your products, settings, purchases, Activity and the link with your other devices - keep it to yourself.\n\n" +
-        (if (BuildConfig.PLAY) "To put it back, on this phone or a new one: Settings, Help and about, Load my data."
-         else "To move to the app from Google Play: remove this app, install Restalker from Google Play, then Settings, Help and about, Load my data.")
+    fun saved(): String = "Saved - keep it to yourself.\n\n" +
+        (if (BuildConfig.PLAY) "To put it back: Settings, Help and about, Load my data."
+         else "To move to Google Play's app: install it, then Settings, Help and about, Load my data.")
 
     /** Reads a chosen file (never more than a saved file can be). */
     fun readFrom(ctx: Context, uri: Uri): Backup.Info = try {
@@ -100,7 +100,7 @@ fun DataMoveRows() {
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Save my data", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text("Products, caps, settings, purchases and Activity in one file you keep - for a new phone, or before moving to the app from Google Play",
+            Text("Everything in one file you keep - for a new phone",
                 fontSize = 13.sp, color = Look.Muted)
         }
         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
