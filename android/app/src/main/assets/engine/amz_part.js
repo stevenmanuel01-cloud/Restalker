@@ -27,7 +27,8 @@
                   fees: m.fees || null, at: Date.now(), page: location.pathname.slice(0, 60),
                   step: m.page || null, label: m.label || null, headings: m.headings || null, notes: m.notes || null,
                   limitSeller: m.limitSeller || null, limitSellerName: m.limitSellerName || null,    // v91; v155: which seller Amazon's purchase limit is for
-                  routeFailed: m.routeFailed || null};                                                // v164: Amazon did not open its checkout from the offers list
+                  routeFailed: m.routeFailed || null,
+                  errorPage: m.errorPage || null};                                                    // v172: Amazon answered with its error page                                                // v164: Amazon did not open its checkout from the offers list
     if (t === 'STATUS' || t === 'CHECKOUT_PRICE_EVIDENCE') { if (t === 'CHECKOUT_PRICE_EVIDENCE') push(keep); return {ok: true}; }
     const n = push(keep);
     if (t === 'SUBMITTING') {                 // the ONE-order latch: Restalker answers (ok = this browser presses Place your order)

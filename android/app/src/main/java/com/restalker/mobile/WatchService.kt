@@ -19,6 +19,9 @@ class WatchService : Service() {
     /** 1.1.14: the other stores' own page, and the small page Amazon's offers list is asked from - each apart from Amazon's page. */
     lateinit var storeWeb: AmazonWeb; private set
     lateinit var peekWeb: AmazonWeb; private set
+    /** 1.1.18: the watching identity's page for whole-page looks (Amazon's routine looks, the other stores' looks) - null on a phone
+     *  whose browser part cannot keep a second identity (web/WatchProfile.kt). */
+    var watchWeb: AmazonWeb? = null; private set
     lateinit var engine: Engine; private set
     lateinit var notifier: Notifier; private set
     private var thread: Thread? = null
@@ -39,7 +42,18 @@ class WatchService : Service() {
         instance = this
         web = AmazonWeb(this); web.create()
         storeWeb = AmazonWeb(this); storeWeb.create()
-        peekWeb = AmazonWeb(this); peekWeb.create()
+        // 1.1.18: the WATCHING lives in an identity of its own (not signed in anywhere; web/WatchProfile.kt). "web" and "storeWeb"
+        // stay in the browser you signed in with - they look when there is something to buy, check out, read your orders.
+        val wname = try { com.restalker.mobile.web.WatchProfile.clear()
+            com.restalker.mobile.web.WatchProfile.start(RkApp.store().readFile("watch_identity.txt")?.trim()?.toIntOrNull() ?: 0) } catch (e: Throwable) { null }
+        if (wname != null) try { RkApp.store().writeFile("watch_identity.txt", com.restalker.mobile.web.WatchProfile.counter().toString()) } catch (e: Throwable) { }
+        peekWeb = AmazonWeb(this); peekWeb.profile = wname; peekWeb.create()
+        watchWeb = if (wname != null) AmazonWeb(this).also { it.profile = wname; it.create() } else null
+        if (wname != null) {
+            com.restalker.mobile.web.WatchProfile.add(peekWeb); watchWeb?.let { com.restalker.mobile.web.WatchProfile.add(it) }
+            try { peekWeb.face("tablet") } catch (e: Throwable) { }          // (the watching says what the device is - as at Walmart and Target since 1.1.14)
+            try { com.restalker.mobile.web.WatchProfile.sweep() } catch (e: Throwable) { }
+        }
         // (1.1.15: a hidden window for the three pages - web/PageHost.kt - was built and MEASURED on a test phone against the real stores
         //  on 2026-12-06: a page without a window is "visible" to its site and its timers run at full speed either way; only its
         //  animation frames come slower (12 a second against 55), and no store page read differently for it. It would cost the battery
@@ -60,7 +74,10 @@ class WatchService : Service() {
             rxBytes = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) },      // 2.14: Data by activity (diagnostics)
             // 2.15: the race to checkout between your devices (the shared lock on the relay; only when every linked device knows it)
             raceOn = { Relay.enabled && DeskLink.get().raceReady() }, raceLock = { a -> Relay.lock(a) }, raceRelease = { a, r -> Relay.release(a, r) },
-            storePageIn = storeWeb, peekPageIn = peekWeb,        // 2.7: at most 3 purchases of a product
+            storePageIn = watchWeb ?: storeWeb, peekPageIn = peekWeb, watchPageIn = watchWeb, storeBuyPageIn = if (watchWeb != null) storeWeb else null,
+            renewWatch = { val ok = try { com.restalker.mobile.web.WatchProfile.renew() } catch (e: Throwable) { false }
+                if (ok) try { RkApp.store().writeFile("watch_identity.txt", com.restalker.mobile.web.WatchProfile.counter().toString()); peekWeb.face("tablet") } catch (e: Throwable) { }
+                ok },        // 2.7: at most 3 purchases of a product
             pcSignals = { DeskLink.get().pcSignalsNow() })       // 1.1.15: the linked PC is running and heard lately
         // 1.1.15: every product gets its first look from the watcher itself (the test build only when a test asks for it)
         engine.firstLooksOn = { !BuildConfig.DEBUG || com.restalker.mobile.ui.MainActivity.startLookInTests }
@@ -135,7 +152,7 @@ class WatchService : Service() {
         Relay.wsStop()
         engine.send(Engine.Cmd.Quit)
         thread?.interrupt()
-        web.destroy(); try { storeWeb.destroy(); peekWeb.destroy() } catch (e: Exception) { }
+        web.destroy(); try { storeWeb.destroy(); peekWeb.destroy(); watchWeb?.destroy() } catch (e: Exception) { }
         try { com.restalker.mobile.web.PageHost.stop() } catch (e: Throwable) { }
         try { wake?.release() } catch (e: Exception) {}
         super.onDestroy()

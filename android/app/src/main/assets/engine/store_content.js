@@ -641,6 +641,34 @@
         if (document.readyState === 'loading' && m.bb !== 'ping') await new Promise(r => { document.addEventListener('DOMContentLoaded', r, {once: true}); setTimeout(r, 15000); });
         const want = m.want || {};
         if (m.bb === 'ping') return respond({ok: true, url: location.href, ready: document.readyState, check: m.check ? challenge() : undefined});
+        // 1.1.18: is this browser signed in here? The PC's own rule (v90 / v170, multibuy.py _GREET and account_page_verdict): the
+        // greeting at the top of the store's HOME page ("Hi, <name>") = signed in; "Sign in" offered and nobody greeted = not signed
+        // in; anything else = not known. Only yes / no leave the page - never its words (they carry your name).
+        if (m.bb === 'greet') {
+          const G = {bestbuy: [/\bhi,\s*[a-z][a-z'-]{1,}/, /\bsign in\b(?!.*\bhi,)/], target: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, /\bsign in\b(?!.*\bhi,)/],
+            walmart: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, /\bsign in or create account\b(?!.*\bhi,)/], gamestop: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, null]};
+          const key = /bestbuy\.com$/.test(location.hostname) ? 'bestbuy' : /target\.com$/.test(location.hostname) ? 'target' : /walmart\.com$/.test(location.hostname) ? 'walmart' : 'gamestop';
+          const read = () => { const h = document.querySelector('header, #nav-belt, #navbar, .shop-header, [data-testid*="header" i]');
+            return String((h && h.innerText) || (document.body && document.body.innerText) || '').slice(0, 6000).toLowerCase(); };
+          let t = '', yes = false, no = false;
+          for (let i = 0; i < 12 && !yes && !no; i++) {
+            t = read(); yes = G[key][0].test(t); no = !yes && !!G[key][1] && G[key][1].test(t) && t.length > 200;
+            if (!yes && !no) await sleep(1000);
+          }
+          return respond({ok: true, yes, no, len: t.length, check: !!challenge()});
+        }
+        if (m.bb === 'acct') {
+          let v = null, why = 'its account page gave no clear sign';
+          for (let i = 0; i < 10 && v === null; i++) {
+            const t = String((document.title || '') + ' ' + ((document.body && document.body.innerText) || '')).slice(0, 8000).toLowerCase(); const u = location.href.toLowerCase();
+            if (/robot or human|press (and|&) hold|verify (that )?you('re| are) (a )?human|are you a human|access denied|unusual activity|\/blocked\b/.test(t + ' ' + u)) { why = 'the store showed this browser a robot check'; break; }
+            if (t.trim().length < 40) why = 'its account page was still empty';
+            else if ((/\/(login|signin|sign-in|account\/login|identity)/.test(u) || /sign in or create (an )?account|returning customers?|forgot (your )?password|create (an |your )?account|sign in to your account|log in to your account/.test(t)) && !/\bsign out\b|\blog ?out\b/.test(t)) { v = false; why = 'its account page asks to sign in'; }
+            else if (/\bsign out\b|\blog ?out\b|purchase history|order history|account (home|overview|settings|details)|personal info|payment methods|my addresses|manage account|welcome back/.test(t)) { v = true; why = 'its account page opened without asking to sign in'; }
+            if (v === null) await sleep(1000);
+          }
+          return respond({ok: true, signed: v, why});
+        }
         if (m.bb === 'pdp') {
           const pdpT0 = Date.now();
           await until(() => { const h = heading(); return h && (pdpButton(h) || becameStepper(h)) || challenge() || goneWords(); }, m.wait || 20000);

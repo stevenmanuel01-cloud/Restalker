@@ -22,13 +22,17 @@ package com.restalker.mobile.core
  * (ListLadder: back by itself, a longer pause each time it fails again).
  */
 object ListLook {
-    data class Offer(val seller: String, val price: Double?, val isNew: Boolean?, val pinned: Boolean)
+    data class Offer(val seller: String, val price: Double?, val isNew: Boolean?, val pinned: Boolean,
+                     /** 1.1.18: the offer's own number in Amazon's list (null = the answer did not carry one). */
+                     val oid: String? = null)
     /** ok false = not an offers list (nothing is concluded from it). refused = Amazon said "slow down" / showed a robot check. */
     /** [ms] = how long Amazon took to answer (measured inside the page); [baseMs] = how long getting the small page ready took before
      *  the question could be put (0 = it was open already); [wallMs] = the whole look as the app's browser part saw it. */
     data class Read(val ok: Boolean, val offers: List<Offer>, val why: String, val ms: Long, val refused: Boolean, val bytes: Long, val baseMs: Long = 0, val wallMs: Long = 0,
                     /** 1.1.16: the answer was not received whole - reading stopped once what was needed had arrived. */
-                    val cut: Boolean = false)
+                    val cut: Boolean = false,
+                    /** 1.1.18: Amazon answered "busy" (429 / 503) - not its robot check ([refused]). */
+                    val busy: Boolean = false)
 
     enum class Kind { AMAZON, OTHER, OVER, NONE }
     /** What the list says for a product with this cap: Amazon's own new offer at or under it; another seller's; only dearer ones; none. */
@@ -50,11 +54,14 @@ object ListLook {
         val status = (m["status"].asLong() ?: 0L).toInt()
         val out = m["out"].asMap()
         val why0 = out?.get("why").asStr() ?: m["err"].asStr()
-        val refused = status == 429 || status == 503 || (why0 ?: "").contains("robot check")
+        // (1.1.18: Amazon's "busy" - 429 / 503 - is told apart from its robot check: the pace goes by the first, a fresh identity answers the second)
+        val robot = (why0 ?: "").contains("robot check")
+        val busy = !robot && (status == 429 || status == 503)
         if (out == null || out["ok"] != true)
-            return Read(false, emptyList(), (why0 ?: if (status != 0 && status != 200) "Amazon answered $status" else "no answer").take(80), ms, refused, bytes, baseMs, wallMs)
+            return Read(false, emptyList(), (why0 ?: if (status != 0 && status != 200) "Amazon answered $status" else "no answer").take(80), ms, robot, bytes, baseMs, wallMs, busy = busy)
         val offers = out["offers"].asList().mapNotNull { it.asMap() }.take(30).map { o ->
-            Offer((o["seller"].asStr() ?: "").trim().take(60), o["price"].asDouble()?.takeIf { it > 0 && it < 100000 }, o["new"] as? Boolean, o["pinned"] == true)
+            Offer((o["seller"].asStr() ?: "").trim().take(60), o["price"].asDouble()?.takeIf { it > 0 && it < 100000 }, o["new"] as? Boolean, o["pinned"] == true,
+                o["oid"].asStr()?.takeIf { it.length in 21..599 && !it.contains(' ') && !it.contains('"') && !it.contains('<') })
         }
         return Read(true, offers, "", ms, false, bytes, baseMs, wallMs, m["cut"] == true)
     }
@@ -94,6 +101,13 @@ object ListLook {
         val low = listOfNotNull(amz, other?.price).minOrNull()
         return if (low != null) Verdict(Kind.OVER, low) else Verdict(Kind.NONE, null)
     }
+
+    /** 1.1.18: the number of Amazon's OWN new offer at [price] in the list (the PC's sweep._aod_amazon_oid), or null. */
+    fun amazonOid(offers: List<Offer>, price: Double?): String? = if (price == null) null else
+        offers.firstOrNull { AMZ.matches(it.seller.trim()) && it.isNew != false && it.price != null && Math.abs(it.price - price) < 0.005 && it.oid != null }?.oid
+    /** Amazon's own Buy Now address for one offer (the PC's amazon_buy.direct_url): quantity one, no cart. */
+    fun directUrl(asin: String, oid: String): String = "https://www.amazon.com/checkout/entry/buynow?asin=" + asin.uppercase().filter { it.isLetterOrDigit() }.take(10) +
+        "&offeringID=" + java.net.URLEncoder.encode(try { java.net.URLDecoder.decode(oid, "UTF-8") } catch (e: Exception) { oid }, "UTF-8") + "&pipelineType=Chewbacca&d=tempo&quantity=1&buyNow=1"
 
     /** A tracker's alert names a price ("in stock for $455.88 (MSRP)") -> that price, or null. */
     private val MONEY = Regex("\\$\\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]{2})?|[0-9]{1,6}(?:\\.[0-9]{2})?)")

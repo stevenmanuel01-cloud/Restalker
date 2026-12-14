@@ -22,7 +22,11 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
               /** 1.1.15: the price the store's quick check gave (a page that shows none is then still checked BEFORE adding). */
               val knownPrice: Double? = null,
               /** 1.1.15: cart lines ("sku" / "title") an earlier checkout of THIS app added and could not take out again. */
-              val left: List<Map<String, String>> = emptyList())
+              val left: List<Map<String, String>> = emptyList(),
+              /** 1.1.18: this store's Buy now led nowhere the last times here - Add to cart is pressed straight away. */
+              val skipBuyNow: Boolean = false)
+    /** 1.1.18: what Buy now did in this run: true = it opened the checkout, false = it was pressed and led nowhere, null = not pressed. */
+    @Volatile var buyNowLed: Boolean? = null
 
     /** kind: bought | unclear | failed (the store said the order was not placed) | check | signin | needyou | soldout | overcap |
      *  identity | cart | page | other | cancelled. submitted = Place order was pressed (or may have been). */
@@ -120,17 +124,26 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
         try {
             if (!stillWanted()) throw Stop("cancelled", "not set to buy any more")
             // 1) the product page
+            // 1.1.18 (read on the real store from a test phone, 2026-12-13: Best Buy refuses its product pages to an app's browser
+            // every time - as what the device is, as a PC, and as a small request; its own add-to-cart request answered 200 with
+            // the product in the cart): at Best Buy the checkout starts with that request - the three page tries before it cost
+            // up to 75 s. The product page is still the way when the request cannot be made or is not answered.
+            val reqNum = (listOfNotNull(want["sku"]?.toString()) + job.skuAlt).firstOrNull { Regex("[0-9]{5,9}").matches(it) }
+            val reqFirst = s.key == "bestbuy" && reqNum != null && job.knownPrice != null && job.knownPrice <= cap + 0.001
+            var info: Map<String, Any?> = emptyMap()
+            if (!reqFirst) {
             step("opening the product page")
             if (!page.open(job.url, 25_000)) throw Stop("page", "the product page did not open")
-            var info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
+            info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
             // 1.1.15: a page the browser could not LOAD ("Webpage not available" - Best Buy cuts about every second connection) is not
             // the store's answer: it is opened again at once, twice at most (the PC's driver does the same)
-            for (i in 0 until 2) {
+            for (i in 0 until (if (reqFirst) 0 else 2)) {
                 if (info["ok"] == true || truthy(info["check"])) break
                 if (!Regex("Webpage not available|chrome-error", RegexOption.IGNORE_CASE).containsMatchIn(try { page.facts() } catch (e: Exception) { "" })) break
                 step("the page did not load (the connection was cut) - opening it again")
                 if (!page.open(job.url, 25_000)) break
                 info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
+            }
             }
             // 1.1.15 (read on a test phone against the real store, 2026-12-06: Best Buy cuts the connection of its PRODUCT pages
             // ("Webpage not available" - on this phone about every second one, and on the PC's browsers too) while its cart page
@@ -143,9 +156,16 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 val num = (listOfNotNull(want["sku"]?.toString()) + job.skuAlt).firstOrNull { Regex("[0-9]{5,9}").matches(it) }
                 val kp = job.knownPrice
                 if (num != null && kp != null && kp <= cap + 0.001) {
-                    step("the product page does not load (the connection is cut) - adding it with Best Buy's own add-to-cart request")
-                    val r = try { page.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"$num\"}]}") } catch (e: Exception) { null }
-                        ?: throw Stop("page", "the product page did not load, and Best Buy's add-to-cart request got no answer")
+                    step(if (reqFirst) "adding it with Best Buy's own add-to-cart request" else "the product page does not load (the connection is cut) - adding it with Best Buy's own add-to-cart request")
+                    val r0 = try { page.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"$num\"}]}") } catch (e: Exception) { null }
+                    if (r0 == null && reqFirst) {
+                        // (the request was not answered: the product's page, as until 1.1.17)
+                        step("Best Buy's add-to-cart request got no answer - opening the product page instead")
+                        if (!page.open(job.url, 25_000)) throw Stop("page", "Best Buy's add-to-cart request got no answer and the product page did not open")
+                        info = ask(mapOf("bb" to "pdp", "want" to want, "ship" to true, "wait" to 10_000), 25)
+                    }
+                    val r = r0 ?: if (info["ok"] == true || truthy(info["check"])) null else throw Stop("page", "the product page did not load, and Best Buy's add-to-cart request got no answer")
+                    if (r != null) {
                     if (r.first !in 200..299) {
                         val msg = Regex("\"message\"\\s*:\\s*\"([^\"]{0,140})").find(r.second)?.groupValues?.get(1) ?: "it answered ${r.first}"
                         throw Stop(if (Regex("unavailable|not sellable|sold out|out of stock", RegexOption.IGNORE_CASE).containsMatchIn(r.second)) "soldout" else "page", "Best Buy did not add it: $msg")
@@ -153,6 +173,20 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                     byRequest = true; addPressed = true
                     want["sku"] = num
                     want["tokens"] = Regex("[a-z0-9]{3,}").findAll(job.name.lowercase().replace(Regex("[\u2122\u00ae\u00a9]"), "")).map { it.value }.filter { it !in NOISE }.distinct().take(4).toList()
+                    // 1.1.18: what Best Buy itself says it put into the cart (its answer names the product number, how many, the
+                    // price) is read: it must be THIS number, and its price must not be over the cap - before any page is opened
+                    if (r.first in 200..299) {
+                        val line = Regex("\\{[^{}]*\"skuId\"\\s*:\\s*\"$num\"[^{}]*").find(r.second)?.value
+                        val added = line?.let { Regex("\"price\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)").find(it)?.groupValues?.get(1)?.toDoubleOrNull() }
+                        if (added != null && added > cap + 0.001) { cartMine = true; throw Stop("overcap", "Best Buy put it into the cart at \$${money(added)} - over the cap \$${money(cap)}") }
+                        if (line != null) step("Best Buy's own answer: product $num is in the cart" + (added?.let { " at \$${money(it)}" } ?: ""))
+                        // (one item in the cart, and it is this product, one piece: the one line the cart page shows is it - also when
+                        //  the page shows that line without a name or a number, as read on the real store on 2026-12-13)
+                        val inCart = Regex("\"cartCount\"\\s*:\\s*([0-9]+)").find(r.second)?.groupValues?.get(1)?.toIntOrNull()
+                        val qty = line?.let { Regex("\"quantity\"\\s*:\\s*([0-9]+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+                        if (line != null && inCart == 1 && qty == 1) { want["sole"] = true; if (added != null) want["solePrice"] = added }
+                    }
+                    }
                 }
             }
             if (!byRequest) {
@@ -184,7 +218,7 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
             // 2) the cart
             cartMine = true
             var viaBuyNow = false
-            if (!byRequest && truthy(info["buyNow"]) && s.key != "target") {            // (Target's Buy now is a pop-up, not a way to the checkout)
+            if (!byRequest && truthy(info["buyNow"]) && s.key != "target" && !job.skipBuyNow) {            // (Target's Buy now is a pop-up, not a way to the checkout)
                 step("pressing Buy now (straight to the checkout)")
                 val bn = press(mapOf("bb" to "buynow"), 8)
                 check(bn)
@@ -193,6 +227,7 @@ class StoreRun(private val page: Page, private val clock: Clock, private val s: 
                 // is written down (its kind and the button's label - never a pop-up's own words), so the record says why.
                 val u = if (bn["ok"] == true || bn["lost"] == true) waitUrl({ s.isCheckout(it) || s.isSignin(it) || s.onCart(it) }, BUY_NOW_MS, 3_000) else null
                 if (u != null && s.isSignin(u)) throw Stop("signin", "${s.name} wants you to sign in again before checking out")
+                buyNowLed = u != null && s.isCheckout(u)
                 if (u != null && s.isCheckout(u)) viaBuyNow = true
                 else if (u == null || !s.onCart(u)) {
                     val why = try { ask(mapOf("bb" to "why"), 4) } catch (e: Exception) { emptyMap<String, Any?>() }

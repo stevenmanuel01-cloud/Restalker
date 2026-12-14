@@ -333,6 +333,47 @@ class PhoneTests {
         assertTrue("never linked to a PC in this test", !DeskLink.get().linked())
     }
 
+    /** 1.1.18 (the owner, 2026-12-13: "figure out a way to prevent the issue from ever happening. Find another way"): the watching
+     *  has a browser identity of its own - not signed in anywhere, its own cookies - and when Amazon refuses it, a fresh one takes
+     *  over at once. The browser you signed in with keeps its sign-in through all of it. (On a phone whose browser part cannot
+     *  keep a second identity there is one browser, as before - the test says which kind this phone is.) */
+    @Test fun t8j_theWatching_hasItsOwnIdentity_andAFreshOneWhenAmazonRefusesIt() {
+        val cm = android.webkit.CookieManager.getInstance()
+        cm.setAcceptCookie(true); cm.setCookie("https://www.amazon.com", "x-rk-test=signed-in-here; Path=/; Secure"); cm.flush()
+        site.items["B0TEST0001"] = FakeAmazonSite.Item(true, 698.0, FakeAmazonSite.TITLE)
+        site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true))
+        start(false, true, Product(id = "a1", asin = "B0TEST0001", cap = 120.0, buy = false, watch = true))
+        assertTrue("the first look is done", waitFor(60_000) { p("B0TEST0001").lastCheck > 0 })
+        val svc = WatchService.instance!!; val eng = svc.engine
+        val wp = com.restalker.mobile.web.WatchProfile
+        val own = wp.supported()
+        println("=== t8j: this phone's browser part " + (if (own) "KEEPS" else "CANNOT keep") + " a second identity. " + wp.text())
+        fun asked() = site.requests.count { it.contains("/gp/product/ajax/aodAjaxMain/?asin=B0TEST0001") }
+        assertTrue("the list is asked", waitFor(60_000) { asked() >= 1 })
+        if (!own) {
+            assertTrue("one browser for everything, as before", svc.watchWeb == null && !svc.peekWeb.ownIdentity)
+            return
+        }
+        assertTrue("the watching pages live in their own identity (${wp.text()})", svc.watchWeb != null && svc.peekWeb.ownIdentity && svc.watchWeb!!.ownIdentity)
+        assertTrue("the watching browser does not carry your sign-in", !svc.peekWeb.cookies("https://www.amazon.com").contains("signed-in-here"))
+        assertTrue("the browser you signed in with has it", svc.web.cookies("https://www.amazon.com").contains("signed-in-here"))
+        // Amazon shows the watching browser its robot page: a fresh identity, and the next look is answered
+        val name0 = wp.name
+        site.lists["B0TEST0001"] = "<!doctype html><html><body><p>To discuss automated access to Amazon data please contact api-services-support@amazon.com.</p></body></html>"
+        eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
+        val renewed = waitFor(90_000) { wp.name != name0 }
+        site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true))
+        assertTrue("a fresh watching identity was made when Amazon refused the old one (${eng.watchText()} | ${wp.text()})", renewed)
+        val n0 = asked()
+        eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
+        val again = waitFor(90_000) { asked() > n0 && eng.watchText().contains("answered again after a fresh one 1") }
+        println("=== t8j: " + eng.watchText().take(400) + " || " + wp.text())
+        assertTrue("the fresh identity is answered again (${eng.watchText()} | ${eng.listLadder.text()})", again && eng.listLadder.on() && !eng.listLadder.refusedNow())
+        assertTrue("the fresh pages are in the new identity", svc.peekWeb.ownIdentity && svc.watchWeb!!.ownIdentity && wp.name != name0)
+        assertTrue("your sign-in is untouched", svc.web.cookies("https://www.amazon.com").contains("signed-in-here") && !svc.peekWeb.cookies("https://www.amazon.com").contains("signed-in-here"))
+        assertTrue("nothing was asked of you", RkApp.store().log().none { it.contains("Amazon is not answering") || it.contains("prove it's a person") })
+    }
+
     /** 1.1.10 (the owner's phone, 2026-11-29: after a reported Hobbit restock the phone looked 5 times in 4 minutes - it should be
      *  about 30; both times the phone lay unused, its screen off). The same with the screen OFF here: a tracker alerts, and the list
      *  must be asked every few seconds all the same. The times of every look are printed for the record. */
@@ -723,6 +764,26 @@ class PhoneTests {
         tokens = Tokens.fromTitle("The Hobbit Collector Booster Box"), cap = 100.0, watch = true, buy = buy,
         others = listOf(linkedMapOf<String, Any?>("s" to "Target", "st" to "", "pr" to null, "at" to 0L, "u" to shop.url)))
     private fun tail() = RkApp.store().log().takeLast(14).joinToString(" | ")
+
+    /** 1.1.18 (the owner, 2026-12-13: "Verify that the buying browsers will stay signed in and not be required to sign in right at
+     *  checkout time"): a store that is switched on for buying is checked AHEAD - the greeting on its home page, read in the
+     *  browser you signed in with. Not signed in: said once, before any restock. Signed in again: seen at the next check. */
+    @Test fun t20s_otherStore_theSignIn_isCheckedAhead_notAtTheCheckout() {
+        val shop = withStore(storeOn = true) { it.stock = false; it.signedIn = false }
+        start(false, true, atTarget(shop, buy = true))
+        val eng = WatchService.instance!!.engine
+        val told = waitFor(300_000) { RkApp.store().log().any { it.contains("Target: you are not signed in there in the app") } }
+        println("=== t20s: " + eng.signText())
+        assertTrue("said ahead of any checkout that Target is not signed in (${eng.signText()}) - ${tail()}", told)
+        assertTrue("its home page was read: ${shop.requests.takeLast(6)}", shop.requests.any { it == "GET https://www.target.com/" })
+        assertTrue("the report says so: ${eng.signText()}", eng.signText().contains("NOT signed in"))
+        assertEquals("nothing was ordered", 0, shop.places)
+        shop.signedIn = true
+        eng.send(Engine.Cmd.StoreOpened("target"))                      // (you had Target open in the app's browser and closed it)
+        val seen = waitFor(180_000) { eng.signText().contains("signed in - greeted by name") }
+        println("=== t20s: " + eng.signText())
+        assertTrue("signed in again: seen at once (${eng.signText()})", seen)
+    }
 
     @Test fun t21_otherStore_boughtAtTheStore_withTheDesktopsOwnPagePart() {
         val shop = withStore(storeOn = true)

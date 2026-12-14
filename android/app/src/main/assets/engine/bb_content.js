@@ -192,7 +192,11 @@
       if (!qty) { const m = t.match(/\b(?:qty|quantity):?\s*(\d+)\b/i); qty = m ? Number(m[1]) : null; }
       const sku = (t.match(/\bSKU:?\s*(\d{6,9})\b/i) || [])[1] || null;
       const prices = allMoney(t);
-      out.push({box, remove: b, title: norm(link.innerText) || norm(link.getAttribute('aria-label')), href: link.getAttribute('href'), sku, qty,
+      // 1.1.18 (read on the real store, 2026-12-13: the first product link of a cart line is its PICTURE - no words in it, so the
+      // line came back without a name): the name is the first product link that has words, else the picture's own description
+      const named = [...box.querySelectorAll('a[href*="/product/"], a[href*="/site/"]')].find(a => norm(a.innerText));
+      const pic = box.querySelector('img[alt]');
+      out.push({box, remove: b, title: norm((named || link).innerText) || norm(link.getAttribute('aria-label')) || (pic ? norm(pic.getAttribute('alt')) : ''), href: (named || link).getAttribute('href'), sku, qty,
                 price: prices.length ? Math.max(...prices.filter(x => x > 0.5).slice(0, 3).concat([0])) || null : null});
     }
     return out;
@@ -204,11 +208,19 @@
     if ((want.forbid || []).some(w => t.includes(low(w)))) return false;
     return toks.length > 0 && toks.every(k => k.split('|').some(x => t.includes(x) || t.includes(x.replace(/\s+/g, '-'))));
   }
+  // 1.1.18: Best Buy's own answer to the add-to-cart request said "one item in the cart: this product, one piece, at this price"
+  // (want.sole) - then the one line the cart page shows IS that product, also when the page shows it without a name or number.
+  function mineOf(want, items) {
+    items = items || lineItems();
+    const m = items.filter(i => matches(i, want));
+    if (!m.length && want && want.sole && items.length === 1 && (want.solePrice == null || items[0].price == null || Math.abs(items[0].price - Number(want.solePrice)) < 0.011)) return items;
+    return m;
+  }
   function cart(want) {
     const items = lineItems();
-    const mine = items.filter(i => matches(i, want));
+    const mine = mineOf(want, items);
     const ship = fulfillment(mine[0] ? mine[0].box : document.body);
-    return {page: 'cart', url: location.href, count: items.length, items: items.map(i => ({title: i.title.slice(0, 120), sku: i.sku, qty: i.qty, price: i.price, mine: matches(i, want)})),
+    return {page: 'cart', url: location.href, count: items.length, items: items.map(i => ({title: i.title.slice(0, 120), sku: i.sku, qty: i.qty, price: i.price, mine: mine.includes(i)})),
             target: mine.length === 1 ? {title: mine[0].title.slice(0, 120), sku: mine[0].sku, qty: mine[0].qty, price: mine[0].price} : null,
             fulfillment: ship, checkout: !!button(/^(checkout|continue to checkout|proceed to checkout)$/), empty: /your cart is empty|cart is empty/.test(low(bodyText()).slice(0, 20000)),
             subtotal: rowAmount(/^(subtotal|item subtotal|items? subtotal|order subtotal)/), check: challenge()};
@@ -222,7 +234,7 @@
     return {ship: !!ship, shipChecked: !!(ship && ship.r.checked), pickup: !!pick, pickupChecked: !!(pick && pick.r.checked)};
   }
   async function chooseShipping(want, allowPickup) {
-    const mine = lineItems().filter(i => matches(i, want))[0];
+    const mine = mineOf(want)[0];
     const box = mine ? mine.box : document.body;
     const opts = [...box.querySelectorAll('input[type="radio"]')];
     const word = r => { const l = r.closest('label') || document.querySelector('label[for="' + CSS.escape(r.id || '_') + '"]'); return low(l ? l.innerText : r.id); };
@@ -238,10 +250,10 @@
     return {ok: true, how: 'the page shows no choice (Best Buy\'s default)'};
   }
   async function removeMine(want) {
-    const mine = lineItems().filter(i => matches(i, want))[0];
+    const mine = mineOf(want)[0];
     if (!mine) return {ok: true, already: true};
     mine.remove.click();
-    const gone = await until(() => !lineItems().some(i => matches(i, want)), 10000);
+    const gone = await until(() => !mineOf(want).length, 10000);
     return {ok: !!gone};
   }
   // ---- money rows (cart summary / checkout summary): find the label, read the amount on the same row
@@ -342,6 +354,34 @@
         if (document.readyState === 'loading' && m.bb !== 'ping') await new Promise(r => { document.addEventListener('DOMContentLoaded', r, {once: true}); setTimeout(r, 15000); });
         const want = m.want || {};
         if (m.bb === 'ping') return respond({ok: true, url: location.href, ready: document.readyState});
+        // 1.1.18: is this browser signed in here? The PC's own rule (v90 / v170, multibuy.py _GREET and account_page_verdict): the
+        // greeting at the top of the store's HOME page ("Hi, <name>") = signed in; "Sign in" offered and nobody greeted = not signed
+        // in; anything else = not known. Only yes / no leave the page - never its words (they carry your name).
+        if (m.bb === 'greet') {
+          const G = {bestbuy: [/\bhi,\s*[a-z][a-z'-]{1,}/, /\bsign in\b(?!.*\bhi,)/], target: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, /\bsign in\b(?!.*\bhi,)/],
+            walmart: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, /\bsign in or create account\b(?!.*\bhi,)/], gamestop: [/\bhi,\s*(?!there\b)[a-z][a-z'-]{1,}/, null]};
+          const key = /bestbuy\.com$/.test(location.hostname) ? 'bestbuy' : /target\.com$/.test(location.hostname) ? 'target' : /walmart\.com$/.test(location.hostname) ? 'walmart' : 'gamestop';
+          const read = () => { const h = document.querySelector('header, #nav-belt, #navbar, .shop-header, [data-testid*="header" i]');
+            return String((h && h.innerText) || (document.body && document.body.innerText) || '').slice(0, 6000).toLowerCase(); };
+          let t = '', yes = false, no = false;
+          for (let i = 0; i < 12 && !yes && !no; i++) {
+            t = read(); yes = G[key][0].test(t); no = !yes && !!G[key][1] && G[key][1].test(t) && t.length > 200;
+            if (!yes && !no) await sleep(1000);
+          }
+          return respond({ok: true, yes, no, len: t.length, check: !!challenge()});
+        }
+        if (m.bb === 'acct') {
+          let v = null, why = 'its account page gave no clear sign';
+          for (let i = 0; i < 10 && v === null; i++) {
+            const t = String((document.title || '') + ' ' + ((document.body && document.body.innerText) || '')).slice(0, 8000).toLowerCase(); const u = location.href.toLowerCase();
+            if (/robot or human|press (and|&) hold|verify (that )?you('re| are) (a )?human|are you a human|access denied|unusual activity|\/blocked\b/.test(t + ' ' + u)) { why = 'the store showed this browser a robot check'; break; }
+            if (t.trim().length < 40) why = 'its account page was still empty';
+            else if ((/\/(login|signin|sign-in|account\/login|identity)/.test(u) || /sign in or create (an )?account|returning customers?|forgot (your )?password|create (an |your )?account|sign in to your account|log in to your account/.test(t)) && !/\bsign out\b|\blog ?out\b/.test(t)) { v = false; why = 'its account page asks to sign in'; }
+            else if (/\bsign out\b|\blog ?out\b|purchase history|order history|account (home|overview|settings|details)|personal info|payment methods|my addresses|manage account|welcome back/.test(t)) { v = true; why = 'its account page opened without asking to sign in'; }
+            if (v === null) await sleep(1000);
+          }
+          return respond({ok: true, signed: v, why});
+        }
         if (m.bb === 'pdp') {
           await until(() => document.querySelector('h1') && pdpButton(document.querySelector('h1')) || challenge(), m.wait || 10000);
           let shipTile = null;
@@ -378,11 +418,11 @@
         if (m.bb === 'ship') return respond(await chooseShipping(want, !!m.allowPickup));
         if (m.bb === 'remove') return respond(await removeMine(want));
         if (m.bb === 'qty1') {
-          const mine = lineItems().filter(i => matches(i, want))[0];
+          const mine = mineOf(want)[0];
           const q = mine && mine.box.querySelector('select[id*="quantity" i], select[aria-label*="quantity" i], select[name*="quantity" i]');
           if (!q) return respond({ok: false, error: 'no quantity choice in the cart'});
           setValue(q, '1'); await sleep(2500);
-          const again = lineItems().filter(i => matches(i, want))[0];
+          const again = mineOf(want)[0];
           return respond({ok: !!again && (again.qty === 1 || again.qty === null)});
         }
         if (m.bb === 'tocheckout') {
