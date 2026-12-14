@@ -424,6 +424,84 @@ class ProbeTests {
                 main { try { w?.destroy() } catch (e: Throwable) { } }
             } catch (e: Throwable) { say("ZIPS FAILED: $e") }
         }
+        if (only.split(",").contains("g18")) {
+            // ---- 1.1.18's sign-in check, as a visitor who is signed in nowhere: every store must come out "not signed in" or "not known" - never "signed in"
+            for (st in com.restalker.mobile.core.Stores.ALL) for (face in (if (st.key == "gamestop") listOf("desktop", "tablet") else listOf("tablet", "desktop"))) {
+                try {
+                    drawn.face(face); drawn.images(false)
+                    val t0 = System.currentTimeMillis(); val ok = drawn.open("https://www.${st.host}/", 35_000)
+                    val g = try { drawn.ask(mapOf("bb" to "greet"), 20_000) } catch (e: Throwable) { null }
+                    var line = "G18 SIGN ${st.name} [$face] home open=$ok in ${System.currentTimeMillis() - t0} ms: " + (g?.let { MiniJson.write(it) } ?: "(no answer)") + " facts: " + drawn.facts().take(160)
+                    com.restalker.mobile.core.Engine.SIGN_ACCOUNT[st.key]?.let { acct ->
+                        val ok2 = drawn.open(acct, 35_000)
+                        val a = try { drawn.ask(mapOf("bb" to "acct"), 16_000) } catch (e: Throwable) { null }
+                        line += " || account open=$ok2 url=${drawn.url().take(90)}: " + (a?.let { MiniJson.write(it) } ?: "(no answer)")
+                    }
+                    say(line)
+                } catch (e: Throwable) { say("G18 SIGN ${st.name} [$face] FAILED: $e") }
+            }
+            // ---- Best Buy: the add request, Best Buy's own cart data (its shape), the app's cart reading with the new rules, and the taking out
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                val skus = (6620400..6620419).map { it.toString() }
+                val pb = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/api/3.0/priceBlocks?skus=" + skus.joinToString(","), 20_000) } catch (e: Throwable) { null }
+                val read = com.restalker.mobile.core.StoreLight.read("bestbuy", pb?.second)
+                val pick = read.entries.filter { it.value.state == "in" && (it.value.price ?: 9999.0) < 400.0 }.minByOrNull { it.value.price ?: 9999.0 }
+                if (pick == null) say("G18 Best Buy: nothing in stock among the numbers tried") else {
+                    val r = try { drawn.postJson("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/api/v1/addToCart", "{\"items\":[{\"skuId\":\"${pick.key}\"}]}") } catch (e: Throwable) { null }
+                    say("G18 Best Buy add ${pick.key}: " + (if (r == null) "no answer" else "HTTP ${r.first}: " + r.second.replace(Regex("\\s+"), " ").take(330)))
+                    fun cartJson(tag: String) {
+                        val j = try { drawn.fetchText("https://www.bestbuy.com/robots.txt", "https://www.bestbuy.com/cart/json", 15_000) } catch (e: Throwable) { null }
+                        if (j == null) { say("G18 Best Buy cart/json $tag: no answer"); return }
+                        val t = j.second.replace(Regex("\\s+"), " ")
+                        val keys = Regex("\"([A-Za-z][A-Za-z0-9_]{1,30})\"\\s*:").findAll(t).map { it.groupValues[1] }.distinct().take(160).joinToString(",")
+                        val i = t.indexOf("\"lineItems\"")
+                        say("G18 Best Buy cart/json $tag: HTTP ${j.first}, ${t.length} letters; has the number ${pick.key}: ${t.contains(pick.key)}; keys: $keys")
+                        say("G18 Best Buy cart/json $tag lineItems at $i: " + (if (i < 0) "(none)" else t.substring(i, minOf(t.length, i + 2600))))
+                        val k = t.indexOf("\"orderSummary\""); if (k >= 0) say("G18 Best Buy cart/json $tag orderSummary: " + t.substring(k, minOf(t.length, k + 500)))
+                    }
+                    cartJson("after the add")
+                    drawn.images(true)
+                    val okc = drawn.open("https://www.bestbuy.com/cart", 30_000); Thread.sleep(9_000)
+                    val added = Regex("\"price\"\\s*:\\s*([0-9.]+)").find(r?.second ?: "")?.groupValues?.get(1)?.toDoubleOrNull()
+                    val wantBare = mapOf("sku" to pick.key, "skuAlt" to emptyList<String>(), "tokens" to listOf("zzzznotthere"), "forbid" to emptyList<String>())
+                    val wantSole = wantBare + mapOf("sole" to true, "solePrice" to added)
+                    val c0 = try { drawn.ask(mapOf("bb" to "cart", "want" to wantBare), 25_000) } catch (e: Exception) { null }
+                    say("G18 Best Buy cart open=$okc, the app's reading without Best Buy's own answer: " + (c0?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+                    val c1 = try { drawn.ask(mapOf("bb" to "cart", "want" to wantSole), 25_000) } catch (e: Exception) { null }
+                    say("G18 Best Buy the app's reading WITH Best Buy's own one-item answer (price $added): " + (c1?.let { MiniJson.write(it).take(700) } ?: "(no answer)"))
+                    val DUMP = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2};var lab=function(e){return ((e.innerText||'')+' | '+(e.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim().slice(0,60)};" +
+                        "var rm=[].slice.call(document.querySelectorAll('button,a,[role=button]')).filter(function(e){return vis(e)&&/remove/i.test(lab(e))});" +
+                        "var out=rm.slice(0,2).map(function(b){var box=b;for(var i=0;i<10&&box&&box!==document.body;i++){box=box.parentElement;if(box&&box.querySelector('a[href*=\"/product/\"], a[href*=\"/site/\"]'))break}" +
+                        "return {remove:lab(b),links:box?[].slice.call(box.querySelectorAll('a[href]')).slice(0,6).map(function(a){return {href:String(a.getAttribute('href')).slice(0,120),text:lab(a)}}):[],imgs:box?[].slice.call(box.querySelectorAll('img')).slice(0,2).map(function(i){return String(i.alt||'').slice(0,70)}):[]," +
+                        "radios:box?[].slice.call(box.querySelectorAll('input[type=radio]')).slice(0,6).map(function(r){var l=r.closest('label')||document.querySelector('label[for=\"'+r.id+'\"]');return (r.checked?'*':'')+(l?l.innerText:r.id).replace(/\\s+/g,' ').slice(0,50)}):[],text:box?String(box.innerText||'').replace(/\\s+/g,' ').slice(0,300):''}});" +
+                        "return JSON.stringify({w:innerWidth,n:rm.length,lines:out,buttons:[].slice.call(document.querySelectorAll('button,a')).filter(vis).map(lab).filter(function(t){return /checkout|paypal/i.test(t)}).slice(0,5)})}catch(e){return 'ERR '+e}})()"
+                    say("G18 Best Buy cart as drawn: " + (drawn.eval(DUMP, 8_000) ?: "(none)").take(3000))
+                    val rm = try { drawn.askOnce(mapOf("bb" to "remove", "want" to wantSole), 20_000) } catch (e: Exception) { null }
+                    Thread.sleep(3_000)
+                    val c2 = try { drawn.ask(mapOf("bb" to "cart", "want" to wantSole), 15_000) } catch (e: Exception) { null }
+                    say("G18 Best Buy taking it out: " + (rm?.let { MiniJson.write(it) } ?: "(no answer)") + " -> the cart then: " + (c2?.let { MiniJson.write(it).take(300) } ?: "(no answer)"))
+                    cartJson("after the taking out")
+                }
+            } catch (e: Throwable) { say("G18 Best Buy FAILED: $e") }
+            // ---- Amazon: does the offers list carry each offer's own number where the app reads it, and where does the offer's own Buy Now address lead a visitor
+            try {
+                drawn.face("tablet"); drawn.images(false)
+                var first: Pair<String, String>? = null
+                for (a2 in listOf("B0H6H2VXJB", "B0BVT771M5", "B0GXC89N66", "B0CHX1W1XY")) {
+                    val m = try { drawn.peek(com.restalker.mobile.core.ListLook.listUrl(a2), 15_000) } catch (e: Throwable) { null }
+                    val rd = com.restalker.mobile.core.ListLook.read(m)
+                    say("G18 AMZ list $a2: " + (if (rd == null) "cannot be asked" else if (!rd.ok) "not read (${rd.why})" else rd.offers.take(5).joinToString(" | ") { o -> "${o.seller} \$${o.price} new=${o.isNew} number=" + (o.oid?.let { "yes (${it.length} letters)" } ?: "NONE") }))
+                    if (first == null && rd != null && rd.ok) rd.offers.firstOrNull { it.oid != null && Regex("^amazon", RegexOption.IGNORE_CASE).containsMatchIn(it.seller) }?.let { first = a2 to it.oid!! }
+                }
+                val f = first
+                if (f == null) say("G18 AMZ direct: no Amazon offer with a number among the lists tried") else {
+                    val u = com.restalker.mobile.core.ListLook.directUrl(f.first, f.second)
+                    val ok = drawn.open(u, 30_000); Thread.sleep(5_000)
+                    say("G18 AMZ direct ${f.first} open=$ok -> " + drawn.url().take(120) + " | " + drawn.facts().take(200))
+                }
+            } catch (e: Throwable) { say("G18 AMZ FAILED: $e") }
+        }
         if (only.split(",").contains("b18")) {
             // ---- Best Buy: what its cart really carries for a line (so the app can tell "this is the product" from Best Buy's own data)
             try {
