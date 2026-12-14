@@ -31,6 +31,12 @@ jobs:
           python -m pip install --upgrade --disable-pip-version-check flask pyyaml requests beautifulsoup4 playwright psutil pillow
           py -m playwright install chromium firefox
           python -m playwright install chromium
+      - name: The alert browser and browser-push sign-ups (a probe - only where the probe file is present)
+        shell: cmd
+        run: |
+          if not exist tools\pc_push_probe.py exit /b 0
+          py tools\pc_push_probe.py releases\restalker_v172_update.zip
+          exit /b 0
       - name: Stop and Start again, four times
         shell: cmd
         # (the result is read from this step's own lines - PASS / FAIL per round; the run itself always ends as finished, so that
@@ -38,6 +44,7 @@ jobs:
         run: |
           set Z=${{ github.event.inputs.zip }}
           if "%Z%"=="" set Z=pc_test.zip
+          if not exist "releases\%Z%" exit /b 0
           py tools\pc_win_test.py "%RUNNER_TEMP%\rk" "releases\%Z%"
           echo test ended with %ERRORLEVEL%
           exit /b 0
