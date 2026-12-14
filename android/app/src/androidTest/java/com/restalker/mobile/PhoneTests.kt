@@ -364,7 +364,8 @@ class PhoneTests {
         eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
         val renewed = waitFor(120_000) { wp.name != name0 }
         site.lists["B0TEST0001"] = site.aod(Triple("NNU Store", 698.0, true))
-        assertTrue("a fresh watching identity was made when Amazon refused the old one (${eng.watchText()} | ${wp.text()})", renewed)
+        dumpLog("t8j")
+        assertTrue("a fresh watching identity was made when Amazon refused the old one (${eng.watchText()} | ${wp.text()} | ${eng.listLadder.text().takeLast(260)})", renewed)
         val n0 = asked()
         eng.send(Engine.Cmd.Tracker("B0TEST0001", "TrackaLacker", 99.99))
         val again = waitFor(150_000) { asked() > n0 && Regex("answered again after a fresh one [1-9]").containsMatchIn(eng.watchText()) }

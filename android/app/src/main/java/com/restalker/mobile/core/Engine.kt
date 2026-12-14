@@ -838,7 +838,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             if (side) sideJoin()
             val sr = if (side) sideRes?.takeIf { it.first == p.id } else null; sideRes = null
             // (the list's answer counts for the light looks as every other one does: read, or not readable)
-            sr?.third?.let { r -> if (r.ok) { listLadder.ok(); if (listLadder.good % 50L == 1L) listSave() } else { if (listLadder.fail(r.why, r.refused)) listRefused(p, r); listSave() } }
+            sr?.third?.let { r -> if (r.ok) { listRead(); if (listLadder.good % 50L == 1L) listSave() } else listUnread(p, r) }
             val listWords = when {
                 !side -> "was not asked (Amazon refuses it for this phone right now)"
                 sr == null -> "did not answer"
@@ -1080,26 +1080,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // phone: 41 such answers in 520 questions 3 s apart). Its ROBOT answer is not a matter of pace (your PC asks 63 times
                 // a minute from the same internet address and gets none; a fresh browser on the test phone got none in 572): the
                 // watching identity is thrown away and a fresh one carries on at once - nothing waits, nothing is asked of you.
-                if (r.busy) { busyAnswers++; pace.refused(); paceSave(); listLadder.fail(r.why, false); listSave(); return false }
-                if (r.refused) {
-                    robotAnswers++
-                    if (fresh()) { detail("Amazon refused the watching browser's quick look (${r.why}) - it carries on with a fresh identity."); return false }
-                    // (no fresh identity helped, or this device has one browser only: the pace goes one step slower, as since 1.1.16)
-                    pace.refused(); paceSave()
-                }
-                if (listLadder.fail(r.why, r.refused)) {
-                    if (r.refused) listRefused(p, r)
-                    else log("Light looks: Amazon's offers list could not be read (${r.why}) - every look is the page look for a while; the list is tried again by itself.")
-                }
-                listSave()
+                if (listUnread(p, r)) return false               // ("busy", or a fresh watching identity took over: nothing more this turn)
                 // (1.1.16: a refusal is waited out - no whole page right behind it, unless this product is set to Buy)
                 if (r.refused && !(p.buy && p.cap > 0)) return false
                 check(p)                                         // this turn: the page look, as before
                 return true
             }
-            listLadder.ok()
-            if (freshPending) { freshPending = false; freshWorked++ }
-            freshRow = 0
+            listRead()
             if (pace.ok()) { paceSave(); log("Amazon accepted this phone's pace for a day - trying a look every ${pace.gapMs / 1000} s now.") }
             if (listLadder.good % 50L == 1L) { listSave(); paceSave() }
             if (r.cut) cutLooks++ else { fullLooks++
@@ -1160,6 +1147,32 @@ class Engine(private val store: Store, private val page: Page, private val alert
             }
             return false
         } finally { busyWith = "idle" }
+    }
+
+    /** An answer of Amazon's offers list that could not be read - from the product's own turn AND from the list asked beside the page
+     *  when an alert comes in (hinted). 1.1.18 (found by the phone test t8j on the test phones that keep two browsers: a tracker's
+     *  alert asked the list beside the page, and a robot answer there still went the old way - quiet for hours - past the fresh
+     *  identity): ONE rule for both. -> true when nothing more is to be done for it this turn ("busy", or a fresh identity took over). */
+    private fun listUnread(p: Product, r: ListLook.Read): Boolean {
+        if (r.busy) { busyAnswers++; pace.refused(); paceSave(); listLadder.fail(r.why, false); listSave(); return true }
+        if (r.refused) {
+            robotAnswers++
+            if (fresh()) { detail("Amazon refused the watching browser's quick look (${r.why}) - it carries on with a fresh identity."); return true }
+            // (no fresh identity helped, or this device has one browser only: the pace goes one step slower, as since 1.1.16)
+            pace.refused(); paceSave()
+        }
+        if (listLadder.fail(r.why, r.refused)) {
+            if (r.refused) listRefused(p, r)
+            else log("Light looks: Amazon's offers list could not be read (${r.why}) - every look is the page look for a while; the list is tried again by itself.")
+        }
+        listSave()
+        return false
+    }
+    /** ... and one that was read (from either way): the list works; a fresh identity that is answered has done its job. */
+    private fun listRead() {
+        listLadder.ok()
+        if (freshPending) { freshPending = false; freshWorked++ }
+        freshRow = 0
     }
 
     private fun seenLight(p: Product, text: String, price: Double?, over: Boolean) {

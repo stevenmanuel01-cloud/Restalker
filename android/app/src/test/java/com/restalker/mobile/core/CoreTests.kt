@@ -4550,8 +4550,22 @@ object CoreTests {
             o.pub.lists[A] = robot(); o.run(3 * 60_000L)
             val sessionless = o.pub.sessionlessSet == listOf(true) && o.renews == 0 && o.e.watchText().contains("WITHOUT a session")
             o.run(20 * 60_000L); val thenQuiet = o.e.listLadder.refusedNow() && o.pub.sessionlessSet.size == 1
+            // a tracker's alert: the watching browser looks at once and watches the list closely - and a robot answer during that is met the same way
+            val k = Dual(); k.add(A, 120.0, false, stock = true, price = 698.0); k.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)); k.run(2 * 60_000L)
+            val kp = k.pub.peeks; k.e.send(Engine.Cmd.Tracker(A, "TrackaLacker", 99.99)); k.e.step(); k.run(30_000L)
+            val closeLooks = k.pub.peeks - kp
+            k.pub.lists[A] = robot(); k.onRenew = { k.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)) }; k.run(30_000L)
+            val alerted = closeLooks >= 4 && k.renews == 1 && k.e.listLadder.on() && k.w.amz.peeks == 0
+            // ... and when the alert ITSELF meets the robot answer (the list is asked beside the page then - found on the test phones
+            // by t8j: that way still went quiet for hours): the same rule - a fresh identity, the list stays in use
+            val j = Dual(); j.add(A, 120.0, false, stock = true, price = 698.0); j.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)); j.run(2 * 60_000L)
+            j.pub.lists[A] = robot(); j.onRenew = { j.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)) }
+            j.e.send(Engine.Cmd.Tracker(A, "TrackaLacker", 99.99)); j.e.step(); j.run(40_000L)
+            val alertRobot = j.renews == 1 && j.e.listLadder.on() && !j.e.listLadder.refusedNow() && j.logs("Amazon is not answering") == 0 && j.e.watchText().contains("answered again after a fresh one 1")
+            println("    306c: alertRobot=$alertRobot (renews ${j.renews}) | ${j.e.watchText().take(200)} | ${j.e.listLadder.text().takeLast(120)}")
+            println("    306b: alerted=$alerted (close looks $closeLooks in 30 s, renews ${k.renews}) | ${k.e.watchText().take(220)}")
             println("    306: apart=$apart freshOne=$freshOne (renews ${d.renews}) again=$again spent=$spent busy=$busy (gap ${b.e.pace.gapMs}) sessionless=$sessionless thenQuiet=$thenQuiet")
-            apart && freshOne && again && spent && busy && sessionless && thenQuiet
+            apart && freshOne && again && spent && busy && sessionless && thenQuiet && alerted && alertRobot
         }
         t("307_an_offer_amazon_shows_to_visitors_but_not_to_the_account_is_waited_for_on_the_accounts_own_list_and_bought_when_it_comes") {
             // (a test phone that was not signed in, 2026-12-13: the Hobbit box at $455.88 with Buy Now for hours - the owner's signed-in tablet never got it)
