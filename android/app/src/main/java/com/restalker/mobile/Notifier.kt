@@ -110,7 +110,7 @@ class Notifier(private val ctx: Context) : Alerts {
 
     override fun problem(what: String) { Reporter.auto(ctx, what) }
 
-    override fun practice(p: Product, text: String) { if (wants("practice")) post(idFor("p", p.id), base(CH_BUY, "PRACTICE: ${p.label}", text).setContentIntent(go(ctx, "product:${p.id}")).build()) }
+    override fun practice(p: Product, text: String) { if (wants("practice")) post(idFor("p", p.id), base(CH_BUY, Brief.line("Practice checkout: " + text), p.label).setContentIntent(go(ctx, "product:${p.id}")).build()) }
 
     /** 2.12: a price drop - clearly cheaper than before (PriceDrop). 1.0.4: also at or under your cap while the product is not set to
      *  Buy (owner: "watched but not armed and the user might want to know there is a price drop so they can manually go in and

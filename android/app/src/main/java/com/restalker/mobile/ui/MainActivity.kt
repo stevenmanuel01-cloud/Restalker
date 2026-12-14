@@ -545,6 +545,9 @@ class MainActivity : ComponentActivity() {
         // 2.9 (owner: "purchased x times adjacent to each product picture for quick reference"): every linked device's purchases
         val allBuys = remember(r) { try { DeskLink.get().buys(DeskLink.name()) } catch (e: Exception) { emptyList() } }
         val boughtN = { p: Product -> try { Buys.of(allBuys, p.asin, p.label).size } catch (e: Exception) { 0 } }
+        // 1.1.19 (found by the screen test on a small screen with big text): the "Watch all / Buy all" windows were part of the
+        // list's first block - with that block scrolled out of sight, Buy all opened nothing. They belong to the tab, not to a row.
+        AllDialogs()
         LazyColumn(Modifier.fillMaxSize().testTag("list"), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().background(Look.Navy).padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 20.dp)) {
@@ -718,7 +721,6 @@ class MainActivity : ComponentActivity() {
                     // 1.1.3: notifications are allowed, but the "Restocks" kind is switched off in the device's settings (nothing would show)
                     else if (st.nRestock && remember(r) { Notifier.whyNot(this@MainActivity, "restock") } != null)
                         Banner("Restock notifications are switched off for Restalker.", "Fix", "restock-note-banner") { openNotifSettings() }
-                    AllDialogs()
                     if (svc != null && !svc.web.available) Banner("This phone's \"Android System WebView\" is too old - update it in the Play Store.", "Update", "webview-banner") {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) } catch (e: Exception) { } }
                     if (st.cooldownUntil > now) Banner("Amazon shows its robot check - pass it yourself.", "Open", "rest-banner") { openBrowser(null) }
@@ -1427,7 +1429,8 @@ class MainActivity : ComponentActivity() {
         // 1.1.19: how often it was noticed today (the same count as on the Activity tab)
         val today = remember(r) { try { val L = com.restalker.mobile.core.ActivityLog
             val d = java.text.SimpleDateFormat("MM-dd", java.util.Locale.US).format(java.util.Date())
-            L.grouped(L.events(RkApp.store().activity())).filter { it.day == d && it.product == p.label && it.src.isNotEmpty() }
+            // (only today's lines of this product are read - the whole 90-day record is not gone through for one line of words)
+            L.grouped(L.events(RkApp.store().activity().filter { it.startsWith(d) && it.contains(p.label) })).filter { it.day == d && it.product == p.label && it.src.isNotEmpty() }
                 .joinToString(" · ") { e -> (if (e.text.startsWith(L.GONE)) "alerted, gone" else "in stock") + " ${e.count}× (${e.src})" } } catch (e: Exception) { "" } }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("product-screen")) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

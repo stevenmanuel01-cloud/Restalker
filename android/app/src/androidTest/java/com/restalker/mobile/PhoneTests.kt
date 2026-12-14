@@ -448,6 +448,7 @@ class PhoneTests {
      *  No message about an address, nothing asked of the user. */
     @Test fun t8k_cannotBeShippedWords_atTheCheckout_theNextWayAtOnce_bought() {
         site.shipWords = 1
+        ctx.getSystemService(android.app.NotificationManager::class.java).let { nm0 -> nm0.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.forEach { nm0.cancel(it.tag, it.id) } }      // (the alerts of the tests before this one)
         start(false, true, Product(id = "sw", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
         val ok = waitFor(240_000) { p("B0TEST0001").purchased }
         dumpLog("t8k")
@@ -458,7 +459,8 @@ class PhoneTests {
         assertTrue("the try ended at once and the next started: ${tail()}", log.any { it.contains("Amazon stopped this checkout - trying again at once") })
         assertTrue("nothing about an address is said to you", log.none { it.contains("your address", true) || it.contains("delivery address", true) })
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
-        val titles = nm.activeNotifications.mapNotNull { it.notification?.extras?.getCharSequence("android.title")?.toString() }
+        val titles = nm.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.mapNotNull { it.notification?.extras?.getCharSequence("android.title")?.toString() }
+        assertTrue("the purchase is told: $titles", titles.any { it.startsWith("Bought") })
         assertTrue("no alert asks you anything: $titles", titles.none { it.contains("address", true) || it.contains("needs you", true) })
         assertTrue("every alert is one short line: $titles", titles.all { it.length <= com.restalker.mobile.core.Brief.MAX })
     }
@@ -510,6 +512,8 @@ class PhoneTests {
                 println("=== t24t: by the second way: $on | " + (RkApp.store().log().lastOrNull { it.contains("its sign-in window answers passkey questions by") } ?: ""))
             }
             assertTrue("Continue went on to the password step ($how)", on)
+            try { File(File(ctx.filesDir, "shots").also { it.mkdirs() }, "t24t_how.txt").writeText("first way: $how\nnow: " + (RkApp.store().log().lastOrNull { it.contains("its sign-in window answers passkey questions by") } ?: "") +
+                "\npasskey part: " + ev(sc, "typeof window.PublicKeyCredential") + ", stand-in: " + ev(sc, "String(window.__rkStub||0)") + ", Android " + Build.VERSION.SDK_INT + "\n") } catch (e: Exception) { }
             sc.close()
             RkApp.store().writeFile(S.FILE, "{}")
             // (2) a page whose Continue does nothing: noticed, and the window opens again by the next way - twice

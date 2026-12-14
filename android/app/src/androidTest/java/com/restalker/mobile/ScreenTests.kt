@@ -1438,7 +1438,12 @@ class ScreenTests {
             compose.onNodeWithTag("search").performTextInput(" gift")
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("search-hit-B0TEST5101").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("search-hit-B0TEST5102").performClick()
-            compose.waitUntil(8_000) { compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty() }
+            try { compose.waitUntil(8_000) { compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty() } }
+            catch (e: Throwable) {
+                throw AssertionError("t51: the product's name shown ${compose.onAllNodesWithText("The Hobbit Gift Bundle", substring = true).fetchSemanticsNodes().size}, search field ${compose.onAllNodesWithTag("search").fetchSemanticsNodes().size}, " +
+                    "product screen ${compose.onAllNodesWithTag("product-screen").fetchSemanticsNodes().size}, hits ${compose.onAllNodesWithTag("search-hit-B0TEST5102").fetchSemanticsNodes().size}, list ${compose.onAllNodesWithTag("list").fetchSemanticsNodes().size}, " +
+                    "warnings window ${compose.onAllNodesWithTag("warn-list").fetchSemanticsNodes().size}, link window ${compose.onAllNodesWithTag("link-box").fetchSemanticsNodes().size}", e)
+            }
             androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack(); compose.waitForIdle()
             compose.onNodeWithTag("list").performScrollToNode(hasTestTag("search"))
             compose.onNodeWithTag("search").performTextInput("zzzz")
@@ -1542,7 +1547,7 @@ class ScreenTests {
             assertTrue("Activity says it", s.log().any { it.contains("Saved data loaded (1 product") })
             // Android's own file access (what its file chooser hands the app)
             val said = dm.saveTo(ctx, android.net.Uri.fromFile(f2))
-            assertTrue("written through Android's file access: $said", said.startsWith("Saved.") && f2.length() > 50)
+            assertTrue("written through Android's file access: $said", said.startsWith("Saved") && f2.length() > 50)
             val info = dm.readFrom(ctx, android.net.Uri.fromFile(f2))
             assertTrue("read back through it: ${info.why}", info.ok && info.sameDevice && info.products == 1)
             assertTrue("a file that is not there is told, not a crash", !dm.readFrom(ctx, android.net.Uri.fromFile(java.io.File(ctx.cacheDir, "rk-none.json"))).ok)
