@@ -157,6 +157,44 @@ export function moversText(m, days = 7) {
   return `**TCG price movers, last ${days} days**\n` + [...m.drops, ...m.rises].map(line).join("\n");
 }
 
+/** The price-movers post is WEEKLY (owner, 2026-12-08: "discord alerts on the price movers channel are too often" - it was the
+ *  last 7 days, posted again every day): once a week, on Monday (Pacific time), and never twice within six days. [lastAt] = when
+ *  it was posted last (0 = never). */
+export function moversDue(now, lastAt) {
+  const day = new Date(new Date(now).toLocaleString("en-US", { timeZone: "America/Los_Angeles" })).getDay();
+  return day === 1 && now - (Number(lastAt) || 0) > 6 * 86400_000;
+}
+
+/** A newly approved product's MSRP, by itself (owner, 2026-12-07: "MSRP should be added automatically by the program") - only from
+ *  what the central list already publishes for the SAME set, never a guess: the same product under another listing -> its MSRP;
+ *  a Collector Booster Box -> 12 x that set's Collector Booster pack; a Collector Booster pack -> that set's box / 12. Anything
+ *  else stays without an MSRP (a wrong one would call a real restock "overpriced"). -> {ms, gs} or null. */
+export function msrpFor(name, products) {
+  const norm = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const n = norm(name);
+  if (!n) return null;
+  const sets = [...new Set((products || []).map(p => p.gs).filter(Boolean))].map(g => [g, norm(g)]).filter(x => x[1].length >= 4 && (" " + n + " ").includes(" " + x[1] + " "))
+    .sort((x, y) => y[1].length - x[1].length);
+  if (!sets.length) return null;
+  const [gs, gn] = sets[0];
+  const same = (products || []).filter(p => p.gs === gs && Number(p.ms) > 0);
+  const type = t => (" " + norm(t) + " ").replace(" " + gn + " ", " ").replace(/\bmagic the gathering\b|\bmtg\b/g, " ").replace(/\s+/g, " ").trim();
+  const mine = type(name);
+  const twin = same.find(p => type(p.n) === mine);
+  if (twin) return { ms: Number(twin.ms), gs };
+  const cents = v => Math.round(v * 100) / 100;
+  if (mine === "collector booster box") { const pk = same.find(p => /^collector booster( pack)?$/.test(type(p.n))); if (pk) return { ms: cents(Number(pk.ms) * 12), gs }; }
+  if (/^collector booster( pack)?$/.test(mine)) { const bx = same.find(p => type(p.n) === "collector booster box"); if (bx) return { ms: cents(Number(bx.ms) / 12), gs }; }
+  return { ms: null, gs };
+}
+
+/** The permanent download addresses (owner, 2026-12-12: links and QR codes must survive a move of the project's home): the relay's
+ *  own address forwards to wherever the current file lives. -> the file's place in the project, or null. */
+export function dlTarget(path) {
+  return ({ "/dl/pc": "releases/Restalker-PC.zip", "/dl/pc/latest.json": "latest.json", "/dl/pc/beta.json": "beta.json",
+            "/dl/app/latest.json": "mobile/latest.json", "/dl/app/beta.json": "mobile/beta.json" })[String(path || "").replace(/\/+$/, "")] || null;
+}
+
 /** A release-notes message: the newest section of a notes file ("# Title ... " until the next "# "), at most ~1800 characters. */
 export function newestSection(md) {
   const lines = String(md || "").split("\n");

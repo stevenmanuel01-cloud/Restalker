@@ -76,6 +76,41 @@ test("restock message: name, store, price vs MSRP and TCG, devices, link, pictur
   assert.deepEqual(L.paidLink(null, "Target", { Target: { on: true, params: "x=1" } }), { url: null, paid: false });
 });
 
+test("the price-movers post is weekly: Mondays (Pacific), never twice in six days", () => {
+  const mon = Date.UTC(2026, 11, 14, 16, 7);          // Monday 2026-12-14 08:07 Pacific
+  assert.equal(L.moversDue(mon, 0), true);
+  assert.equal(L.moversDue(mon, null), true);
+  assert.equal(L.moversDue(mon, mon - 7 * 86400_000), true);
+  assert.equal(L.moversDue(mon, mon - 3600_000), false);                 // already posted this morning
+  for (let d = 1; d <= 6; d++) assert.equal(L.moversDue(mon + d * 86400_000, 0), false, "day +" + d);   // Tuesday ... Sunday: never
+  assert.equal(L.moversDue(mon + 7 * 86400_000, mon), true);            // the next Monday
+  assert.equal(L.moversDue(Date.UTC(2026, 11, 14, 7, 30), 0), false);   // 23:30 on SUNDAY in Pacific time is not Monday yet
+});
+
+test("a newly approved product gets its MSRP by itself only from what the list publishes for the same set", () => {
+  const cat = [{ a: "B1", n: "The Hobbit Collector Booster", k: "pack", gs: "The Hobbit", ms: 37.99 }, { a: "B2", n: "The Hobbit Collector Booster Box", k: "box", gs: "The Hobbit", ms: 455.88 },
+    { a: "B3", n: "The Hobbit Gift Bundle", k: "bundle", gs: "The Hobbit", ms: 89.99 }, { a: "B4", n: "Lorwyn Eclipsed Collector Booster Box", k: "box", gs: "Lorwyn Eclipsed", ms: 323.88 },
+    { a: "B5", n: "Reality Fracture Collector Booster", k: "pack", gs: "Reality Fracture", ms: 26.99 }, { a: "B6", n: "Nauctis Collector Booster Box", k: "box", gs: "Nauctis" },
+    { a: "B7", n: "Wilds of Eldraine Collector Booster Box", k: "box", gs: "Wilds of Eldraine", ms: 259.99 }, { a: "B8", n: "Throne of Eldraine Collector Booster Box", k: "box", gs: "Throne of Eldraine" }];
+  assert.deepEqual(L.msrpFor("Magic: The Gathering - The Hobbit Collector Booster Box", cat), { ms: 455.88, gs: "The Hobbit" });   // the same product, another listing
+  assert.deepEqual(L.msrpFor("The Hobbit Gift Bundle", cat), { ms: 89.99, gs: "The Hobbit" });
+  assert.deepEqual(L.msrpFor("Reality Fracture Collector Booster Box", cat), { ms: 323.88, gs: "Reality Fracture" });              // 12 x its pack
+  assert.deepEqual(L.msrpFor("Lorwyn Eclipsed Collector Booster Pack", cat), { ms: 26.99, gs: "Lorwyn Eclipsed" });                // its box / 12
+  assert.deepEqual(L.msrpFor("The Hobbit Play Booster Box", cat), { ms: null, gs: "The Hobbit" });       // another product of the set: the set is known, no MSRP is made up
+  assert.deepEqual(L.msrpFor("Nauctis Collector Booster Box", cat), { ms: null, gs: "Nauctis" });       // the list has no MSRP for that set
+  assert.equal(L.msrpFor("Some Other Game Booster Box", cat), null);                                    // a set the list does not know
+  assert.equal(L.msrpFor("", cat), null); assert.equal(L.msrpFor("The Hobbit Collector Booster Box", []), null);
+  assert.deepEqual(L.msrpFor("Throne of Eldraine Collector Booster Box", cat), { ms: null, gs: "Throne of Eldraine" });   // never the other "... of Eldraine" set's price
+});
+
+test("the permanent download addresses forward to the current files, and to nothing else", () => {
+  assert.equal(L.dlTarget("/dl/pc"), "releases/Restalker-PC.zip");
+  assert.equal(L.dlTarget("/dl/pc/"), "releases/Restalker-PC.zip");
+  assert.equal(L.dlTarget("/dl/pc/latest.json"), "latest.json");
+  assert.equal(L.dlTarget("/dl/app/beta.json"), "mobile/beta.json");
+  for (const bad of ["/dl/", "/dl/pc/../secret", "/dl/x", "/dl/pc/update", "", null, "/dl/pc?u=https://evil.example"]) assert.equal(L.dlTarget(bad), null, String(bad));
+});
+
 test("daily summary and price movers", () => {
   const evs = [{ s: "Amazon", n: 2, first_at: now - 3600_000 }, { s: "Amazon", n: 1, first_at: now - 7200_000 },
     { s: "Walmart", n: 3, first_at: now - 10 * 3600_000 }, { s: "Target", n: 5, first_at: now - 30 * 3600_000 }];
