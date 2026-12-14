@@ -824,6 +824,12 @@ async function resume(){
   const CHECKOUT_WAIT_MS=15000,CHECKOUT_MAX_MS=40000,loopT0=Date.now();let lastContinue=0,stepT0=Date.now(),stepKey='',presses=0,stepNotes='',stepSends=0;
   for(let i=0;Date.now()-stepT0<CHECKOUT_WAIT_MS&&Date.now()-loopT0<CHECKOUT_MAX_MS;i++){
     if(L.challenge(body()))return send('ACTION_REQUIRED',p.id,{reason:'Amazon verification challenge at checkout'});
+    // v172 / app 1.1.18 (the owner's tablet, 2026-12-11 10:48: Buy Now was answered with Amazon's ERROR page - /errors/500, "Sorry!
+    // Something went wrong!" - and the checkout waited out its 30 s on it before it said so; Amazon's offer was listed for two more
+    // minutes): Amazon's error page is not a checkout step. It is said at once (errorPage), so the next try starts while the offer
+    // is still there.
+    if(document.readyState!=='loading'&&(/^\/errors\//i.test(location.pathname)||/^sorry! something went wrong/i.test(String(document.title||'').trim())))
+      return send('FLOW_BLOCKED',p.id,{errorPage:true,reason:'Amazon answered with its error page (page '+stepPath()+')'});
     // v164: a checkout opened straight from the offers list (f.direct). When Amazon does NOT open its checkout for the offer - it sends
     // the browser somewhere else, or stays on the entry address without an order - that is said quickly (routeFailed), so that this
     // browser tries the product page in the same try instead of waiting out the checkout's 15 s. Once the checkout page with the

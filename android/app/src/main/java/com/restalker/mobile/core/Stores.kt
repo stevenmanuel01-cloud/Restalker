@@ -36,7 +36,7 @@ object Stores {
         S("bestbuy", "Best Buy", "bestbuy.com", "https://www.bestbuy.com/cart", "https://www.bestbuy.com/identity/global/signin", "https://www.bestbuy.com/profile/ss/orders",
             "bestbuy\\.com/checkout/", "bestbuy\\.com/identity/", false, "bb_content.js"),
         S("gamestop", "GameStop", "gamestop.com", "https://www.gamestop.com/cart/", "https://www.gamestop.com/login/", "https://www.gamestop.com/account/order-history/",
-            "gamestop\\.com/(mrt/)?(checkout|spcheckout)", "gamestop\\.com/(login|account/login|signin)", true, "store_content.js"),
+            "gamestop\\.com/(mrt/)?(checkout|spcheckout)", "gamestop\\.com/(login|account/login|signin)|identity\\.gamestop\\.com", true, "store_content.js"),
     )
 
     fun byKey(k: String?): S? = ALL.firstOrNull { it.key == k }
@@ -95,6 +95,8 @@ object Stores {
         try { store.writeFile(SIGNED_FILE, MiniJson.write(signedAt(store) + (s.key to now))) } catch (e: Exception) { return null }
         return s.key
     }
+    /** 1.1.18: the store's own order page stayed open in the signed-in browser (Engine.storeSignTurn). */
+    fun markSigned(store: Store, key: String, now: Long) { try { store.writeFile(SIGNED_FILE, MiniJson.write(signedAt(store) + (key to now))) } catch (e: Exception) { } }
     fun unsign(store: Store, key: String) { try { val m = signedAt(store); if (key in m) store.writeFile(SIGNED_FILE, MiniJson.write(m - key)) } catch (e: Exception) { } }
     /** Signed in at that store, as far as the app saw: after its last "sign in again" there. */
     fun signed(store: Store, key: String, askedAt: Long): Boolean = (signedAt(store)[key] ?: 0L) > askedAt

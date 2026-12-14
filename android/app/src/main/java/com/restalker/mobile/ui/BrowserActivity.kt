@@ -70,6 +70,7 @@ class BrowserActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    private var targetHome = false; private var targetPressed = false
     private fun makeOwn() {
         val w = WebView(this)
         w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
@@ -79,7 +80,7 @@ class BrowserActivity : Activity() {
         val agent = w.settings.userAgentString
         // (the same face the watcher's page shows that site - a sign-in or a passed check belongs to the browser that made it)
         val st0 = com.restalker.mobile.core.Stores.ofUrl(url)
-        val face = if (st0 == null) "desktop" else (try { WatchService.instance?.engine?.faceFor(st0.key) } catch (e: Exception) { null }) ?: "tablet"
+        val face = if (st0 == null) "desktop" else (try { WatchService.instance?.engine?.buyFaceFor(st0.key) } catch (e: Exception) { null }) ?: "tablet"
         AmazonWeb.applyFace(w.settings, agent, face)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
@@ -92,6 +93,13 @@ class BrowserActivity : Activity() {
                 try { finish() } catch (e: Throwable) { }
                 return true
             }
+            override fun onPageFinished(view: WebView, u: String) {
+                if (!targetHome || targetPressed || !Regex("^https://www\\.target\\.com/?(\\?.*)?$").matches(u)) return
+                targetPressed = true
+                // (the button is drawn a moment after the page: looked for up to 12 s; pressed once)
+                view.evaluateJavascript("(function(){var n=0;var t=setInterval(function(){n++;var b=[].slice.call(document.querySelectorAll('button,a')).filter(function(e){var r=e.getClientRects();" +
+                    "return r.length>0&&r[0].width>2&&/^sign in or create account$/i.test((e.innerText||'').trim())})[0];if(b){clearInterval(t);b.click()}else if(n>24)clearInterval(t)},500)})()", null)
+            }
             override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                 val hook = AmazonWeb.testSite ?: return null                    // (tests only: nothing reaches the real internet)
                 val r = hook(request.url.toString(), request.method ?: "GET")
@@ -101,6 +109,13 @@ class BrowserActivity : Activity() {
         }
         own = w
         box.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // 1.1.18 (read on the real store from a test phone, 2026-12-13 - the owner since 12-04: "I am still unable to complete the sign
+        // in at target"): Target shows NO sign-in form at the address the app opened (its account page: a page without a form, or
+        // "Loading content" for good; its sign-in address opened directly: sent back to the home page). From its HOME page its own
+        // "Sign in or create account" button opens the form, every time. So Target's sign-in opens the home page, and that button is
+        // pressed for you once (nothing is typed by the app - you sign in yourself).
+        val tg = com.restalker.mobile.core.Stores.byKey("target")
+        if (tg != null && url == tg.signin) { targetHome = true; w.loadUrl("https://www.target.com/") } else
         w.loadUrl(url ?: "https://www.amazon.com/")
     }
 
@@ -148,7 +163,7 @@ class BrowserActivity : Activity() {
             val end = own?.url
             if (st != null && url == st.signin && end != null && (st.isSignin(end) || com.restalker.mobile.core.Stores.ofUrl(end)?.key != st.key))
                 RkApp.store().log("${st.name}: its sign-in was closed while not signed in - the page was " + end.substringBefore("?").take(90) + ", title \"" + (own?.title ?: "").take(60) + "\" (shown as " +
-                    ((try { WatchService.instance?.engine?.faceFor(st.key) } catch (e: Exception) { null }) ?: "tablet") + ").", quiet = true)
+                    ((try { WatchService.instance?.engine?.buyFaceFor(st.key) } catch (e: Exception) { null }) ?: "tablet") + ").", quiet = true)
         } catch (e: Exception) { }
         super.onStop()
     }
