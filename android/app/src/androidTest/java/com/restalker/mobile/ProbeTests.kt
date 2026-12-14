@@ -424,6 +424,93 @@ class ProbeTests {
                 main { try { w?.destroy() } catch (e: Throwable) { } }
             } catch (e: Throwable) { say("ZIPS FAILED: $e") }
         }
+        if (only.split(",").contains("tgt")) {
+            // Target's sign-in in a page set up EXACTLY like the app's sign-in window: its front page, its own "Sign in or create account"
+            // button, an e-mail typed the way a person's keyboard does, Continue - and everything the page says and asks for afterwards.
+            val SEE3 = "(function(){try{var vis=function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&r[0].height>2};" +
+                "var ins=[].slice.call(document.querySelectorAll('input')).filter(vis).slice(0,8).map(function(e){return (e.type||'')+':'+(e.name||e.id||'').slice(0,24)+'='+String(e.value||'').length+'ch'});" +
+                "var bt=[].slice.call(document.querySelectorAll('button,input[type=submit]')).filter(vis).slice(0,10).map(function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().slice(0,30)+(e.disabled?'[off]':'')});" +
+                "var al=[].slice.call(document.querySelectorAll('[role=alert],[aria-live],[data-test*=error i],[class*=error i]')).filter(vis).map(function(e){return (e.innerText||'').trim().slice(0,120)}).filter(Boolean).slice(0,4);" +
+                "var hs=[].slice.call(document.querySelectorAll('h1,h2')).filter(vis).map(function(e){return (e.innerText||'').trim().slice(0,50)}).slice(0,4);" +
+                "return JSON.stringify({u:location.href.slice(0,110),w:innerWidth,heads:hs,inputs:ins,buttons:bt,alerts:al,pk:(typeof window.PublicKeyCredential),cred:(typeof (navigator.credentials||{}).get)})}catch(e){return 'ERR '+e}})()"
+            val PRESS_SIGN = "(function(){var b=[].slice.call(document.querySelectorAll('button,a')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&/^sign in or create account$/i.test((e.innerText||'').trim())})[0];if(b){b.click();return 'pressed'}return 'no button'})()"
+            val TYPE = "(function(){var i=[].slice.call(document.querySelectorAll('input')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&/text|email|tel/.test(e.type||'text')})[0];if(!i)return 'no field';" +
+                "i.focus();var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'rk.probe.4471@gmail.com');i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));i.blur();return 'typed into '+(i.name||i.id)})()"
+            val CONT = "(function(){window.__errs=window.__errs||[];window.addEventListener('error',function(e){window.__errs.push('error: '+String(e.message).slice(0,160))});window.addEventListener('unhandledrejection',function(e){window.__errs.push('rejection: '+String(e.reason&&(e.reason.message||e.reason)).slice(0,160))});" +
+                "var b=[].slice.call(document.querySelectorAll('button')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&/^continue$/i.test((e.innerText||'').trim())})[0];if(!b)return 'no Continue button';b.click();return 'Continue pressed'+(b.disabled?' (it is switched off)':'')})()"
+            fun flow(face: String, webauthn: Boolean, chrome: Boolean, tap: Boolean) {
+                val label = "TGT [shown as $face, passkey support ${if (webauthn) "on" else "off"}, page helper ${if (chrome) "on" else "off"}, ${if (tap) "a real tap" else "a script press"}]"
+                try {
+                    var w: android.webkit.WebView? = null
+                    val notes = java.util.Collections.synchronizedList(ArrayList<String>()); val reqs = java.util.Collections.synchronizedList(ArrayList<String>())
+                    main {
+                        val v = android.webkit.WebView(ctx); w = v
+                        v.settings.javaScriptEnabled = true; v.settings.domStorageEnabled = true
+                        v.settings.useWideViewPort = true; v.settings.loadWithOverviewMode = true
+                        v.settings.builtInZoomControls = true; v.settings.displayZoomControls = false; v.settings.databaseEnabled = true
+                        AmazonWeb.applyFace(v.settings, v.settings.userAgentString, face)
+                        if (webauthn) try { androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(v.settings, androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP) } catch (e: Throwable) { notes.add("webauthn: $e") }
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(v, true)
+                        if (chrome) v.webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                                if (m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.LOG && m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.DEBUG && m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.TIP && notes.size < 30)
+                                    notes.add("console ${m.messageLevel()}: " + m.message().take(170) + " @" + (m.sourceId() ?: "").takeLast(40))
+                                return true
+                            }
+                        }
+                        v.webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldInterceptRequest(view: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                                val u = r.url.toString()
+                                if ((r.method != "GET" || Regex("gsp\\.target|/login|/auth|oauth|credential|passkey|px-|perimeterx|shape|/api/").containsMatchIn(u)) && reqs.size < 400) reqs.add((System.currentTimeMillis() % 1000000).toString() + " " + r.method + " " + u.substringBefore('?').take(100))
+                                return null
+                            }
+                            override fun onReceivedError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
+                                if (notes.size < 30) notes.add("load error ${e.errorCode} ${e.description} " + r.url.toString().substringBefore('?').take(80))
+                            }
+                            override fun onReceivedHttpError(view: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceResponse) {
+                                if (notes.size < 30 && e.statusCode >= 400) notes.add("http ${e.statusCode} ${r.method} " + r.url.toString().substringBefore('?').take(90))
+                            }
+                        }
+                        v.layout(0, 0, 1080, 2200)
+                        v.loadUrl("https://www.target.com/")
+                    }
+                    fun ev(js: String): String {
+                        val ref = java.util.concurrent.atomic.AtomicReference<String?>(null); val l = java.util.concurrent.CountDownLatch(1)
+                        main { try { w!!.evaluateJavascript(js) { x -> ref.set(x); l.countDown() } } catch (e: Throwable) { l.countDown() } }
+                        l.await(20, java.util.concurrent.TimeUnit.SECONDS); return (ref.get() ?: "(none)")
+                    }
+                    Thread.sleep(14_000)
+                    var pr = ""; for (i in 0 until 16) { pr = ev(PRESS_SIGN); if (pr.contains("pressed")) break; Thread.sleep(1_000) }
+                    Thread.sleep(12_000)
+                    val form = ev(SEE3)
+                    val ty = ev(TYPE); Thread.sleep(1_500)
+                    val n0 = reqs.size; val t0 = System.currentTimeMillis() % 1000000
+                    var co: String
+                    if (tap) {
+                        // a real finger: the place of the Continue button on the screen, a touch down and up there
+                        val pos = ev("(function(){var b=[].slice.call(document.querySelectorAll('button')).filter(function(e){var r=e.getClientRects();return r.length>0&&r[0].width>2&&/^continue$/i.test((e.innerText||'').trim())})[0];if(!b)return '';var r=b.getBoundingClientRect();return (r.left+r.width/2)/innerWidth+','+(r.top+r.height/2)/innerHeight})()").trim('"')
+                        ev("(function(){window.__errs=[];window.addEventListener('error',function(e){window.__errs.push('error: '+String(e.message).slice(0,160))});window.addEventListener('unhandledrejection',function(e){window.__errs.push('rejection: '+String(e.reason&&(e.reason.message||e.reason)).slice(0,160))});return 1})()")
+                        val xy = pos.split(","); co = "no Continue button"
+                        if (xy.size == 2) main { val v = w!!; val x = (xy[0].toFloat() * v.width); val y = (xy[1].toFloat() * v.height); val t = android.os.SystemClock.uptimeMillis()
+                            val d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0); val u = android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0)
+                            v.dispatchTouchEvent(d); v.dispatchTouchEvent(u); d.recycle(); u.recycle(); co = "tapped at ${x.toInt()},${y.toInt()} of ${v.width}x${v.height}" }
+                        Thread.sleep(300)
+                    } else co = ev(CONT)
+                    Thread.sleep(4_000); val s1 = ev(SEE3)
+                    Thread.sleep(9_000); val s2 = ev(SEE3)
+                    val errs = ev("JSON.stringify(window.__errs||[])")
+                    say("$label\n  sign-in button: $pr\n  the form: ${form.take(700)}\n  typing: $ty | $co\n  4 s after Continue: ${s1.take(700)}\n  13 s after Continue: ${s2.take(700)}\n  the page's own errors after Continue: ${errs.take(600)}" +
+                        "\n  asked of Target after Continue (since $t0): " + reqs.drop(n0).joinToString(" | ").take(1800) + "\n  NOTES: " + notes.joinToString(" | ").take(2600))
+                    main { try { w?.destroy() } catch (e: Throwable) { } }
+                } catch (e: Throwable) { say("$label FAILED: $e") }
+            }
+            flow("desktop", false, false, false)      // (exactly the app's window today, as the owner's phone shows Target)
+            flow("desktop", false, true, false)
+            flow("desktop", false, true, true)
+            flow("desktop", true, true, false)
+            flow("tablet", false, true, false)
+            flow("tablet", true, true, true)
+        }
         if (only.split(",").contains("g18")) {
             // ---- 1.1.18's sign-in check, as a visitor who is signed in nowhere: every store must come out "not signed in" or "not known" - never "signed in"
             for (st in com.restalker.mobile.core.Stores.ALL) for (face in (if (st.key == "gamestop") listOf("desktop", "tablet") else listOf("tablet", "desktop"))) {
