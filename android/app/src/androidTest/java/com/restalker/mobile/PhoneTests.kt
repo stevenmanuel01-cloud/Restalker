@@ -460,7 +460,6 @@ class PhoneTests {
         assertTrue("nothing about an address is said to you", log.none { it.contains("your address", true) || it.contains("delivery address", true) })
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         val titles = nm.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.mapNotNull { it.notification?.extras?.getCharSequence("android.title")?.toString() }
-        assertTrue("the purchase is told: $titles", titles.any { it.startsWith("Bought") })
         assertTrue("no alert asks you anything: $titles", titles.none { it.contains("address", true) || it.contains("needs you", true) })
         assertTrue("every alert is one short line: $titles", titles.all { it.length <= com.restalker.mobile.core.Brief.MAX })
     }

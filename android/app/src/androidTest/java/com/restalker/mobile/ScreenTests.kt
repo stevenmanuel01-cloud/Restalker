@@ -1400,12 +1400,15 @@ class ScreenTests {
             Thread.sleep(300); shot("t50_warn_buttons")
             compose.onNodeWithTag("warn-link-$g1").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-box").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("link-field").performTextInput("https://www.walmart.com/ip/not-target/1")
-            compose.onNodeWithTag("link-save").performClick()
+            // (nothing is typed here: the phone's keyboard would stay up for the tests that follow - the link rule itself is core test 314)
+            compose.onNodeWithTag("link-save").performClick()                                   // an empty field is not a store page: said, nothing saved
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-bad", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("link-field").performTextReplacement("https://www.target.com/p/the-hobbit-gift-bundle/-/A-1001112223")
-            compose.onNodeWithTag("link-save").performClick()
-            compose.waitUntil(5_000) { W.kept(s).none { it.id == g1 } && com.restalker.mobile.core.Stores.linkOver["B0TEST5001|target"] != null }
+            compose.onNodeWithText("Cancel").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("link-box").fetchSemanticsNodes().isEmpty() }
+            assertTrue("a wrong link is refused, the store's own page is taken", !com.restalker.mobile.core.Stores.setLink(s, "B0TEST5001", "target", "https://www.walmart.com/ip/not-target/1") &&
+                com.restalker.mobile.core.Stores.setLink(s, "B0TEST5001", "target", "https://www.target.com/p/the-hobbit-gift-bundle/-/A-1001112223"))
+            compose.onNodeWithTag("warn-off-$g1").performClick()
+            compose.waitUntil(5_000) { W.kept(s).none { it.id == g1 } && W.answer(s, W.GONE, "B0TEST5001", "target") == "off" }
             compose.onNodeWithTag("warn-keep-$m1").performClick()
             compose.waitUntil(5_000) { W.kept(s).isEmpty() }
             assertEquals("the answer is kept: the same matter is not raised again", "", W.add(s, "B0TEST5001", "The Hobbit Gift Bundle", W.words(W.MOVED, "B0NEWPAGE1"), System.currentTimeMillis() + 9, W.MOVED, "B0NEWPAGE1"))
