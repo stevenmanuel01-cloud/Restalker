@@ -190,7 +190,9 @@
       const q = box.querySelector('select[id*="quantity" i], select[aria-label*="quantity" i], select[name*="quantity" i], input[aria-label*="quantity" i], input[name*="quantity" i]');
       let qty = q ? Number(q.value) : null;
       if (!qty) { const m = t.match(/\b(?:qty|quantity):?\s*(\d+)\b/i); qty = m ? Number(m[1]) : null; }
-      const sku = (t.match(/\bSKU:?\s*(\d{6,9})\b/i) || [])[1] || null;
+      // (1.1.18, read on the real store 2026-12-13: the cart line shows no "SKU:" any more - its product link ends in /sku/<number>)
+      const hrefs = [...box.querySelectorAll('a[href*="/product/"], a[href*="/site/"]')].map(a => a.getAttribute('href') || '').join(' ');
+      const sku = (t.match(/\bSKU:?\s*(\d{6,9})\b/i) || [])[1] || (hrefs.match(/\/sku\/(\d{6,9})\b/) || [])[1] || (hrefs.match(/[?&]skuId=(\d{6,9})\b/) || [])[1] || (hrefs.match(/\/(\d{6,9})\.p\b/) || [])[1] || null;
       const prices = allMoney(t);
       // 1.1.18 (read on the real store, 2026-12-13: the first product link of a cart line is its PICTURE - no words in it, so the
       // line came back without a name): the name is the first product link that has words, else the picture's own description
@@ -364,21 +366,23 @@
           const read = () => { const h = document.querySelector('header, #nav-belt, #navbar, .shop-header, [data-testid*="header" i]');
             return String((h && h.innerText) || (document.body && document.body.innerText) || '').slice(0, 6000).toLowerCase(); };
           let t = '', yes = false, no = false;
-          for (let i = 0; i < 12 && !yes && !no; i++) {
+          // (looked at for a few seconds: a header is drawn a moment after the page. Read on the real stores 2026-12-13: 12 looks
+          //  a second apart outlasted the time the app waits for the answer.)
+          for (let i = 0; i < 7 && !yes && !no; i++) {
             t = read(); yes = G[key][0].test(t); no = !yes && !!G[key][1] && G[key][1].test(t) && t.length > 200;
-            if (!yes && !no) await sleep(1000);
+            if (!yes && !no && i < 6) await sleep(900);
           }
           return respond({ok: true, yes, no, len: t.length, check: !!challenge()});
         }
         if (m.bb === 'acct') {
           let v = null, why = 'its account page gave no clear sign';
-          for (let i = 0; i < 10 && v === null; i++) {
+          for (let i = 0; i < 7 && v === null; i++) {
             const t = String((document.title || '') + ' ' + ((document.body && document.body.innerText) || '')).slice(0, 8000).toLowerCase(); const u = location.href.toLowerCase();
             if (/robot or human|press (and|&) hold|verify (that )?you('re| are) (a )?human|are you a human|access denied|unusual activity|\/blocked\b/.test(t + ' ' + u)) { why = 'the store showed this browser a robot check'; break; }
             if (t.trim().length < 40) why = 'its account page was still empty';
             else if ((/\/(login|signin|sign-in|account\/login|identity)/.test(u) || /sign in or create (an )?account|returning customers?|forgot (your )?password|create (an |your )?account|sign in to your account|log in to your account/.test(t)) && !/\bsign out\b|\blog ?out\b/.test(t)) { v = false; why = 'its account page asks to sign in'; }
             else if (/\bsign out\b|\blog ?out\b|purchase history|order history|account (home|overview|settings|details)|personal info|payment methods|my addresses|manage account|welcome back/.test(t)) { v = true; why = 'its account page opened without asking to sign in'; }
-            if (v === null) await sleep(1000);
+            if (v === null && i < 6) await sleep(900);
           }
           return respond({ok: true, signed: v, why});
         }

@@ -44,7 +44,8 @@ class FakeStoreSite {
                 "BUTTON" to (if (stock) "Add to cart" else "Sold out"), "DISABLED" to (if (stock) "" else "disabled"), "FULFILLMENT" to "Shipping: Free - get it by Friday")) }
             // 1.1.18: the home page - its header greets a signed-in shopper by name (what the sign-in check reads), or offers Sign in
             p == "/" || p.isEmpty() -> return "text/html" to ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Target</title></head><body><header><nav>" +
-                listOf("Categories", "Deals", "New and featured", "Pickup and delivery", "Grocery", "Clothing", "Electronics", "Toys", "Video games", "Trading cards", "Gift cards", "Registry", "Weekly ad", "Find stores", "Track order", "Help")
+                listOf("Categories", "Deals", "New and featured", "Pickup and delivery", "Grocery", "Clothing, shoes and accessories", "Home and furniture", "Electronics", "Toys", "Video games", "Trading cards",
+                    "Sports and outdoors", "Beauty", "Health", "Gift cards", "Registry", "Weekly ad", "Find stores", "Track an order", "Returns", "Help")
                     .joinToString(" ") { "<a href=\"#\">$it</a>" } + (if (signedIn) " <a href=\"#\">Hi, Tester</a>" else " <a href=\"#\">Sign in</a>") + " <a href=\"/cart\">Cart</a></nav></header><main><h1>Welcome</h1></main></body></html>")
             p == "/__add" -> { val l = cart.firstOrNull { it.sku == sku }; if (l != null) l.qty++ else cart.add(Line(sku, 1, price, title, path)); return "text/plain" to "ok" }
             p == "/__remove" -> { cart.removeAll { it.sku == u.getQueryParameter("sku") }; return "text/plain" to "ok" }

@@ -4,7 +4,7 @@
 //   store's own channel); when more devices see it, the message's count is updated (no new ping).
 // - /v1/feed and /v1/stats: one merged feed for devices (the apps move to it later) and the community count.
 // - Discord: /follow, /status, /price and the "Choose my pings" menus (signed interactions at /discord).
-// - Every 15 minutes: a new PC / phone version -> #release-notes. Daily at 8:07 AM Pacific: #daily-summary and #price-movers.
+// - Every 15 minutes: a new PC / phone version -> #release-notes. Daily at 8:07 AM Pacific: #daily-summary; Mondays also #price-movers (weekly).
 // Nothing here can buy anything: a sighting only ever makes a device look for itself.
 import * as L from "./logic.js";
 import CFG from "./discord.json";
@@ -25,6 +25,20 @@ export default {
     const u = new URL(req.url);
     if (u.pathname === "/discord" && req.method === "POST") return interactions(req, env, ctx);
     if (u.pathname.startsWith("/v1/")) return hub(env).fetch(req);
+    // The permanent download addresses (/dl/pc ...): forwarded to wherever the current file lives - see logic.js dlTarget
+    if (u.pathname.startsWith("/dl/")) {
+      const t = L.dlTarget(u.pathname);
+      if (t) return new Response(null, { status: 302, headers: { location: RAW + t, "cache-control": "no-store" } });
+      if (u.pathname.replace(/\/+$/, "") === "/dl/pc/update") {
+        // (the PC program's newest update file, as its own pointer names it - only an address of the project itself is forwarded to)
+        try { const r = await fetch(RAW + "latest.json?t=" + Math.floor(Date.now() / 60_000), { headers: { "User-Agent": "RestalkerRelay" } });
+          const j = r.ok ? await r.json() : null;
+          if (j && typeof j.url === "string" && j.url.startsWith(RAW)) return new Response(null, { status: 302, headers: { location: j.url, "cache-control": "no-store" } });
+        } catch (e) { /* falls through */ }
+        return new Response("not available right now\n", { status: 503 });
+      }
+      return new Response("not found\n", { status: 404 });
+    }
     if (u.pathname === "/") return new Response("Restalker relay - see /v1/stats\n", { headers: { "content-type": "text/plain" } });
     return new Response("not found\n", { status: 404 });
   },
@@ -97,8 +111,15 @@ export class Hub {
    *  never typed by a person; it comes with the published price table). */
   async addsOpen() {
     const known = new Set((await this.products()).map(p => p.a));
+    const cat = await this.products();
     return this.sql.exec("SELECT a, n FROM adds WHERE ok = 1 ORDER BY at").toArray().filter(r => !known.has(r.a)).slice(0, 200)
-      .map(r => ({ a: r.a, n: r.n || ("Amazon " + r.a), k: L.kindOf(r.n), gy: "", gs: "", sx: [] }));
+      .map(r => {
+        // (1.1.18 / v172: its MSRP and its set by themselves, where the central list publishes them for that set - logic.js msrpFor)
+        const m = L.msrpFor(r.n, cat);
+        const o = { a: r.a, n: r.n || ("Amazon " + r.a), k: L.kindOf(r.n), gy: "", gs: (m && m.gs) || "", sx: [] };
+        if (m && m.ms) o.ms = m.ms;
+        return o;
+      });
   }
 
   kvGet(k) { const r = this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray(); return r.length ? r[0].v : null; }
@@ -785,8 +806,13 @@ export class Hub {
     const evs = this.sql.exec("SELECT s, n, first_at FROM events WHERE first_at > ?", now - 24 * 3600_000).toArray();
     const devs = this.sql.exec("SELECT COUNT(*) AS n FROM seen WHERE at > ?", now - 24 * 3600_000).one().n;
     await this.say(ch.daily_summary, L.dailySummary(evs, devs, now));
-    const mv = L.moversText(L.movers(await this.history(), await this.products(), 7, 3));
-    if (mv) await this.say(ch.price_movers, mv);
+    // (weekly - Mondays - not the same seven days again every morning: logic.js moversDue)
+    let mv = null;
+    if (L.moversDue(now, this.kvGet("movers_at"))) {
+      mv = L.moversText(L.movers(await this.history(), await this.products(), 7, 3));
+      this.kvSet("movers_at", now);
+      if (mv) await this.say(ch.price_movers, mv);
+    }
     // reports and product suggestions of the last 24 hours -> the private staff channels (and the owner's digest channel)
     const reps = this.sql.exec("SELECT c, title, note, app, ver, at, text FROM reports WHERE at > ? ORDER BY id", now - 24 * 3600_000).toArray();
     const rd = L.reportDigest(reps, now);

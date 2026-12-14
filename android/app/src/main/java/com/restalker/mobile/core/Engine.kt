@@ -462,6 +462,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             is Cmd.StoreOpened -> {
                 if (c.key == "amazon") { amazonOpened(); return }
                 signCheckAt.remove(c.key)                  // (1.1.18: you had that store open - whether it is signed in is checked now)
+                try { store.writeFile("sign_checks.json", MiniJson.write(HashMap(signCheckAt))) } catch (e: Exception) { }
                 signWanted.add(c.key)
                 if (storeRest.remove(c.key) != null) { storeRestN.remove(c.key); storeAny = 0L; detail("${Stores.byKey(c.key)?.name ?: c.key}: you opened it in the app's browser - its pages are looked at again.") }
                 // 1.1.14 (the owner's phone, 2026-12-03 12:34: Walmart's check stopped a checkout, he passed it in the app's browser - and
@@ -837,7 +838,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
             if (side) sideJoin()
             val sr = if (side) sideRes?.takeIf { it.first == p.id } else null; sideRes = null
             // (the list's answer counts for the light looks as every other one does: read, or not readable)
-            sr?.third?.let { r -> if (r.ok) { listLadder.ok(); if (listLadder.good % 50L == 1L) listSave() } else { if (listLadder.fail(r.why, r.refused)) listRefused(p, r); listSave() } }
+            sr?.third?.let { r -> if (r.ok) { listRead(); if (listLadder.good % 50L == 1L) listSave() } else listUnread(p, r) }
             val listWords = when {
                 !side -> "was not asked (Amazon refuses it for this phone right now)"
                 sr == null -> "did not answer"
@@ -877,7 +878,10 @@ class Engine(private val store: Store, private val page: Page, private val alert
     // asks for the password does NOT count against a browser that was seen signed in there in the last 14 days.
     // For every store you switched on for buying: right after you had the store open, and every SIGN_CHECK_MS. The store's cart
     // page is read at the same visit (can the checkout read it here?) - nothing is added, nothing bought.
-    private val signCheckAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // (when each store was checked last is kept in sign_checks.json: a restart of the app does not check them all again; on mobile
+    //  data a store is checked once a day at most, and only when you allowed the other stores there - the check opens two pages)
+    private val signCheckAt: java.util.concurrent.ConcurrentHashMap<String, Long> = java.util.concurrent.ConcurrentHashMap<String, Long>().also { m ->
+        try { MiniJson.obj(store.readFile("sign_checks.json") ?: "")?.forEach { (k, v) -> v.asLong()?.let { if (it > 0 && it <= now()) m[k] = it } } } catch (e: Exception) { } }
     private val signState = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val signTold = HashMap<String, Long>()
     private val signWanted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -890,22 +894,25 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (!signChecksOn) return false
         if (startedAt0 == 0L) startedAt0 = now()
         if (now() - startedAt0 < SIGN_FIRST_MS) return false
-        val key = keys.firstOrNull { k -> Stores.byKey(k) != null && now() - (signCheckAt[k] ?: 0L) > SIGN_CHECK_MS && userAt != k } ?: return false
+        val every = if (net == "wifi") SIGN_CHECK_MS else SIGN_CHECK_MOBILE_MS
+        val key = keys.firstOrNull { k -> Stores.byKey(k) != null && now() - (signCheckAt[k] ?: 0L) > every && userAt != k &&
+            (net == "wifi" || st.storesOnData || k in signWanted) } ?: return false
         val sx = Stores.byKey(key) ?: return false
-        signCheckAt[key] = now(); if (key !in st.storeBuy) signWanted.remove(key)
+        signCheckAt[key] = now(); signWanted.remove(key)
+        try { store.writeFile("sign_checks.json", MiniJson.write(HashMap(signCheckAt))) } catch (e: Exception) { }
         busyWith = "checking the sign-in at ${sx.name}"
         try {
             val pg = bPage
             pg.images(false); pg.face(buyFaceFor(key))
             val ok = meter.run("sign-in checks") { pg.open("https://www.${sx.host}/", 30_000) }
-            val g = if (ok) try { pg.ask(mapOf("bb" to "greet"), 20_000) } catch (e: Exception) { null } else null
+            val g = if (ok) try { pg.ask(mapOf("bb" to "greet"), 32_000) } catch (e: Exception) { null } else null
             var signed: Boolean? = when { g == null || g["ok"] != true || g["check"] == true -> null; g["yes"] == true -> true; g["no"] == true -> false; else -> null }
             var how = when (signed) { true -> "greeted by name on its home page"; false -> "its home page offers Sign in and greets nobody"
                 else -> if (g == null || g["ok"] != true) "its home page did not answer" else if (g["check"] == true) "its home page showed a check" else "its home page greets nobody and offers no sign-in either" }
             val acct = SIGN_ACCOUNT[key]
             if (signed == null && acct != null && g != null && g["check"] != true) {
                 val ok2 = try { meter.run("sign-in checks") { pg.open(acct, 30_000) } } catch (e: Exception) { false }
-                val a = if (ok2) try { pg.ask(mapOf("bb" to "acct"), 16_000) } catch (e: Exception) { null } else null
+                val a = if (ok2) try { pg.ask(mapOf("bb" to "acct"), 28_000) } catch (e: Exception) { null } else null
                 val u = try { pg.url() } catch (e: Exception) { "" }
                 val v = when { a != null && a["ok"] == true -> a["signed"] as? Boolean; sx.isSignin(u) -> false; else -> null }
                 how = a?.get("why").asStr() ?: if (v == false) "its account page asks to sign in" else "its account page did not answer"
@@ -934,7 +941,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         return true
     }
     private var startedAt0 = 0L
-    fun signText(): String = "Store sign-ins checked ahead of a checkout (1.1.18: the greeting on the store's home page in the signed-in browser - the PC's rule - every ${SIGN_CHECK_MS / 3_600_000} h and after you had the store open): " +
+    fun signText(): String = "Store sign-ins checked ahead of a checkout (1.1.18: the greeting on the store's home page in the signed-in browser - the PC's rule - every ${SIGN_CHECK_MS / 3_600_000} h on Wi-Fi, once a day on mobile data, and after you had the store open): " +
         (if (s().storeBuy.isEmpty()) "no store is switched on for buying" else s().storeBuy.joinToString("; ") { k -> "${Stores.byKey(k)?.name ?: k}: ${signState[k] ?: "not checked yet"}" })
 
     /** 1.1.18: a fresh watching identity (at most FRESH_MAX in a row without a good answer between them, FRESH_GAP_MS apart).
@@ -1073,26 +1080,13 @@ class Engine(private val store: Store, private val page: Page, private val alert
                 // phone: 41 such answers in 520 questions 3 s apart). Its ROBOT answer is not a matter of pace (your PC asks 63 times
                 // a minute from the same internet address and gets none; a fresh browser on the test phone got none in 572): the
                 // watching identity is thrown away and a fresh one carries on at once - nothing waits, nothing is asked of you.
-                if (r.busy) { busyAnswers++; pace.refused(); paceSave(); listLadder.fail(r.why, false); listSave(); return false }
-                if (r.refused) {
-                    robotAnswers++
-                    if (fresh()) { detail("Amazon refused the watching browser's quick look (${r.why}) - it carries on with a fresh identity."); return false }
-                    // (no fresh identity helped, or this device has one browser only: the pace goes one step slower, as since 1.1.16)
-                    pace.refused(); paceSave()
-                }
-                if (listLadder.fail(r.why, r.refused)) {
-                    if (r.refused) listRefused(p, r)
-                    else log("Light looks: Amazon's offers list could not be read (${r.why}) - every look is the page look for a while; the list is tried again by itself.")
-                }
-                listSave()
+                if (listUnread(p, r)) return false               // ("busy", or a fresh watching identity took over: nothing more this turn)
                 // (1.1.16: a refusal is waited out - no whole page right behind it, unless this product is set to Buy)
                 if (r.refused && !(p.buy && p.cap > 0)) return false
                 check(p)                                         // this turn: the page look, as before
                 return true
             }
-            listLadder.ok()
-            if (freshPending) { freshPending = false; freshWorked++ }
-            freshRow = 0
+            listRead()
             if (pace.ok()) { paceSave(); log("Amazon accepted this phone's pace for a day - trying a look every ${pace.gapMs / 1000} s now.") }
             if (listLadder.good % 50L == 1L) { listSave(); paceSave() }
             if (r.cut) cutLooks++ else { fullLooks++
@@ -1153,6 +1147,32 @@ class Engine(private val store: Store, private val page: Page, private val alert
             }
             return false
         } finally { busyWith = "idle" }
+    }
+
+    /** An answer of Amazon's offers list that could not be read - from the product's own turn AND from the list asked beside the page
+     *  when an alert comes in (hinted). 1.1.18 (found by the phone test t8j on the test phones that keep two browsers: a tracker's
+     *  alert asked the list beside the page, and a robot answer there still went the old way - quiet for hours - past the fresh
+     *  identity): ONE rule for both. -> true when nothing more is to be done for it this turn ("busy", or a fresh identity took over). */
+    private fun listUnread(p: Product, r: ListLook.Read): Boolean {
+        if (r.busy) { busyAnswers++; pace.refused(); paceSave(); listLadder.fail(r.why, false); listSave(); return true }
+        if (r.refused) {
+            robotAnswers++
+            if (fresh()) { detail("Amazon refused the watching browser's quick look (${r.why}) - it carries on with a fresh identity."); return true }
+            // (no fresh identity helped, or this device has one browser only: the pace goes one step slower, as since 1.1.16)
+            pace.refused(); paceSave()
+        }
+        if (listLadder.fail(r.why, r.refused)) {
+            if (r.refused) listRefused(p, r)
+            else log("Light looks: Amazon's offers list could not be read (${r.why}) - every look is the page look for a while; the list is tried again by itself.")
+        }
+        listSave()
+        return false
+    }
+    /** ... and one that was read (from either way): the list works; a fresh identity that is answered has done its job. */
+    private fun listRead() {
+        listLadder.ok()
+        if (freshPending) { freshPending = false; freshWorked++ }
+        freshRow = 0
     }
 
     private fun seenLight(p: Product, text: String, price: Double?, over: Boolean) {
@@ -2491,6 +2511,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         const val ORDERS_URL = "https://www.amazon.com/gp/css/order-history"
         const val ORDERS_EVERY = 30 * 60_000L
         const val SIGN_CHECK_MS = 6 * 3_600_000L          // 1.1.18: a store's sign-in is checked ahead this often
+        const val SIGN_CHECK_MOBILE_MS = 24 * 3_600_000L  // ... on mobile data once a day at most
         const val SIGN_FIRST_MS = 90_000L
         /** (the PC's _ACCOUNT_PAGE: the stores whose home page greets nobody where it can be read) */
         val SIGN_ACCOUNT = mapOf("walmart" to "https://www.walmart.com/account", "gamestop" to "https://www.gamestop.com/account/")

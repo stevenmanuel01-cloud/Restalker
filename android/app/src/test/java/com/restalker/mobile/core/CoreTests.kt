@@ -4550,8 +4550,22 @@ object CoreTests {
             o.pub.lists[A] = robot(); o.run(3 * 60_000L)
             val sessionless = o.pub.sessionlessSet == listOf(true) && o.renews == 0 && o.e.watchText().contains("WITHOUT a session")
             o.run(20 * 60_000L); val thenQuiet = o.e.listLadder.refusedNow() && o.pub.sessionlessSet.size == 1
+            // a tracker's alert: the watching browser looks at once and watches the list closely - and a robot answer during that is met the same way
+            val k = Dual(); k.add(A, 120.0, false, stock = true, price = 698.0); k.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)); k.run(2 * 60_000L)
+            val kp = k.pub.peeks; k.e.send(Engine.Cmd.Tracker(A, "TrackaLacker", 99.99)); k.e.step(); k.run(30_000L)
+            val closeLooks = k.pub.peeks - kp
+            k.pub.lists[A] = robot(); k.onRenew = { k.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)) }; k.run(30_000L)
+            val alerted = closeLooks >= 4 && k.renews == 1 && k.e.listLadder.on() && k.w.amz.peeks == 0
+            // ... and when the alert ITSELF meets the robot answer (the list is asked beside the page then - found on the test phones
+            // by t8j: that way still went quiet for hours): the same rule - a fresh identity, the list stays in use
+            val j = Dual(); j.add(A, 120.0, false, stock = true, price = 698.0); j.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)); j.run(2 * 60_000L)
+            j.pub.lists[A] = robot(); j.onRenew = { j.pub.lists[A] = offers(Triple("NNU Store", 698.0, true)) }
+            j.e.send(Engine.Cmd.Tracker(A, "TrackaLacker", 99.99)); j.e.step(); j.run(40_000L)
+            val alertRobot = j.renews == 1 && j.e.listLadder.on() && !j.e.listLadder.refusedNow() && j.logs("Amazon is not answering") == 0 && j.e.watchText().contains("answered again after a fresh one 1")
+            println("    306c: alertRobot=$alertRobot (renews ${j.renews}) | ${j.e.watchText().take(200)} | ${j.e.listLadder.text().takeLast(120)}")
+            println("    306b: alerted=$alerted (close looks $closeLooks in 30 s, renews ${k.renews}) | ${k.e.watchText().take(220)}")
             println("    306: apart=$apart freshOne=$freshOne (renews ${d.renews}) again=$again spent=$spent busy=$busy (gap ${b.e.pace.gapMs}) sessionless=$sessionless thenQuiet=$thenQuiet")
-            apart && freshOne && again && spent && busy && sessionless && thenQuiet
+            apart && freshOne && again && spent && busy && sessionless && thenQuiet && alerted && alertRobot
         }
         t("307_an_offer_amazon_shows_to_visitors_but_not_to_the_account_is_waited_for_on_the_accounts_own_list_and_bought_when_it_comes") {
             // (a test phone that was not signed in, 2026-12-13: the Hobbit box at $455.88 with Buy Now for hours - the owner's signed-in tablet never got it)
@@ -4628,8 +4642,19 @@ object CoreTests {
             val (w6, s6) = world("walmart"); s6.signedIn = null; s6.acctSigned = false; Stores.markSigned(w6.store, "walmart", w6.clock.t - 3 * 86_400_000L); w6.runFor(5 * 60_000L)
             val kept = s6.accts == 1 && w6.said.needYou.isEmpty() && w6.engine.signText().contains("seen signed in here")
             val (w7, s7) = world("walmart"); s7.signedIn = null; s7.acctSigned = true; w7.runFor(5 * 60_000L); val acctYes = w7.said.needYou.isEmpty() && Stores.signedAt(w7.store).containsKey("walmart")
+            // a restart of the app does not check again at once (when each store was checked is kept); on mobile data: once a day, and only
+            // when you allowed the other stores there - or right after you had the store open
+            val e2 = Engine(w.store, w.amz, w.said, w.clock, battery = { 80 to true }); val g1 = sh.greets
+            run { val end = w.clock.t + 10 * 60_000L; var g = 0; while (w.clock.t < end && g++ < 100_000) e2.step() }
+            val kept2 = sh.greets == g1 && (w.store.readFile("sign_checks.json") ?: "").contains("\"target\"")
+            val (w8, s8) = world("target"); w8.net = "mobile"; s8.signedIn = false; w8.runFor(30 * 60_000L)
+            val mobileOff = s8.greets == 0                                                             // (the other stores are not allowed on mobile data)
+            w8.engine.send(Engine.Cmd.StoreOpened("target")); w8.runFor(5 * 60_000L); val mobileAsked = s8.greets == 1
+            w8.store.setSettings { it.copy(storesOnData = true) }; w8.runFor(13 * 3_600_000L); val mobileDaily0 = s8.greets == 1
+            w8.runFor(12 * 3_600_000L); val mobileDaily = mobileDaily0 && s8.greets == 2
+            println("    309b: kept=$kept2 mobileOff=$mobileOff mobileAsked=$mobileAsked mobileDaily=$mobileDaily (greets ${s8.greets})")
             println("    309: no=$no daily=$daily (greets ${sh.greets}) after=$after yes=$yes unknown=$unknown notMine=$notMine acctNo=$acctNo kept=$kept acctYes=$acctYes | ${w.engine.signText().take(200)}")
-            no && daily && after && yes && unknown && notMine && acctNo && kept && acctYes
+            no && daily && after && yes && unknown && notMine && acctNo && kept && acctYes && kept2 && mobileOff && mobileAsked && mobileDaily
         }
         t("310_best_buys_product_pages_are_not_opened_on_a_phone_its_quick_check_is_the_reading_its_own_request_starts_the_checkout") {
             val A = "B0TEST0001"; val sku = "6612345"

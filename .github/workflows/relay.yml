@@ -66,6 +66,15 @@ jobs:
           for i in $(seq 1 20); do r=$(curl -s -m 15 "$BASE/v1/stats" || true); echo "$r" | grep -q '"ok":true' && break; sleep 6; done
           echo "$BASE/v1/stats -> $r"
           echo "$r" | grep -q '"discord":true'
+      - name: The permanent download address forwards to the current file
+        run: |
+          r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/pc"); echo "$BASE/dl/pc -> $r"
+          echo "$r" | grep -q '^302 https://raw.githubusercontent.com/.*/releases/Restalker-PC.zip$'
+          n=$(curl -s -m 60 -L -o /tmp/pc.zip -w "%{http_code} %{size_download}" "$BASE/dl/pc"); echo "followed: $n"
+          echo "$n" | grep -q '^200 ' && [ "$(stat -c %s /tmp/pc.zip)" -gt 500000 ]
+          r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/pc/update"); echo "$BASE/dl/pc/update -> $r"
+          echo "$r" | grep -q '^302 https://raw.githubusercontent.com/.*_update.zip$'
+          [ "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$BASE/dl/nothing")" = "404" ]
       - name: The held-open connection works on the live relay
         run: node ../tools/relay_live_check.mjs "$BASE"
       - name: Slash commands and the interactions address
