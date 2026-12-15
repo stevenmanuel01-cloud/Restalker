@@ -851,13 +851,16 @@ async function resume(){
      const gone=own.find(t=>ITEM_GONE_RX.test(t));
      if(gone)return send('FLOW_BLOCKED',p.id,{reason:'Amazon took the product out of the checkout - sold out under us (Amazon says: "'+cleanNote(gone).slice(0,140)+'")'});
      const ship=own.find(t=>ITEM_SHIP_RX.test(t));
-     if(ship)return send('ACTION_REQUIRED',p.id,{reason:'Amazon cannot send the product to the chosen address (Amazon says: "'+cleanNote(ship).slice(0,140)+'")'});
+     // 1.1.19 (the owner, 2026-12-14: every one of these products has shipped to his address - "This is a bot detection tactic ...
+     // any normal human user would refresh the page"): Amazon's "cannot be shipped" words are NOT a matter for the user. They end
+     // this try at once, as Amazon's error page does, and the next way starts (the page again, then the offer's own address).
+     if(ship)return send('FLOW_BLOCKED',p.id,{errorPage:true,shipWords:true,reason:'Amazon held this checkout back (its "cannot be shipped" words) - the next way is tried'});
      // v111 (diagnostics 88, Nov 8: a "Buy now" checkout said "This item cannot be shipped to ..." OUTSIDE the product's own box; the
      // checkout waited 22 s, tried again, waited 22 s more - the drop was lost and nobody was told). A Buy now / pre-order checkout holds
      // only this product, so that message anywhere on the checkout page is about it: you are told at once (with the Remote Desktop button).
      if(!ship&&(f.mode==='buy_now'||f.mode==='preorder')&&Date.now()-stepT0>1200){
        const pageShip=notesIn(document,true).find(t=>ITEM_SHIP_RX.test(t)||PAGE_SHIP_NO_RX.test(t));
-       if(pageShip)return send('ACTION_REQUIRED',p.id,{reason:'Amazon cannot send the product to your address (Amazon says: "'+shipNoteSafe(pageShip)+'") - check the delivery address in your Amazon account'});
+       if(pageShip)return send('FLOW_BLOCKED',p.id,{errorPage:true,shipWords:true,reason:'Amazon held this checkout back (its "cannot be shipped" words) - the next way is tried'});
      }
      {const lim=notesIn(document,true).concat(notes).find(t=>STORE_LIMIT_RX.test(t));
       // v156: this older rule (v118) saw the same thing as v154's check below - Amazon's limit for this account - but only after 0.8 s,

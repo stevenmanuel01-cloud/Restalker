@@ -266,22 +266,33 @@ class PhoneTests {
         s.add(Product(id = "trk1", asin = "B0TRACK001", name = "Final Fantasy Collector Booster Box", cap = 50.0, watch = true, buy = false))
         val words = "Amazon restock https://www.amazon.com/dp/B0TRACK001 in stock"
         Trackers.reset()
-        // 1.1.9: every app is heard from the start (no choosing first) - but only what reads like a restock alert
-        assertTrue("a chat that only names the product is not an alert", Trackers.heard(ctx, "com.example.chat", "Chat", "did you get the Final Fantasy Collector Booster Box?").isEmpty())
-        assertEquals("an app nobody chose: its restock alert is heard", listOf("B0TRACK001"), Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words))
-        assertTrue("the same product is not looked at twice within 20 s", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words).isEmpty())
-        assertTrue("another store's alert is not an Amazon restock", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", "IN STOCK at Walmart! Final Fantasy Collector Booster Box in stock", System.currentTimeMillis() + 60_000).isEmpty())
+        // 1.1.19 (owner, 2026-12-14: reading every app's notifications "is concerning from a privacy perspective"): ONLY tracker apps are
+        // read - the ones Restalker names, any app whose own name says restock tracker, and the ones you add. Every other app's
+        // notification is dropped unread, whatever it says.
+        assertTrue("an app that is no tracker app is not read - not even its restock words", Trackers.heard(ctx, "com.example.chat", "Chat", words).isEmpty() && !Trackers.reads("com.example.chat"))
+        assertTrue("the tracker apps Restalker names are read; mail, chat and bank apps are not", Trackers.reads("com.trackalacker.app") && Trackers.reads("com.pricklyfish.hotstock") &&
+            listOf("com.google.android.gm", "com.whatsapp", "com.discord", "com.chase.sig.android", "com.samsung.android.messaging").none { Trackers.reads(it) })
+        Trackers.other("com.example.chat")
+        assertTrue("... it can be added by you (by its name alone)", Trackers.addable().any { it.first == "com.example.chat" } && Trackers.otherN >= 1)
+        assertTrue("a tracker app's chat that only names the product is not an alert", Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", "did you get the Final Fantasy Collector Booster Box?").isEmpty())
+        assertEquals("a tracker app (told by its own name): its restock alert is heard", listOf("B0TRACK001"), Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", words))
+        assertEquals("every notification of a tracker app is counted, and what was about a watched product", 2 to 1, Trackers.counts("com.example.restocktracker"))
+        assertTrue("the same product is not looked at twice within 20 s", Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", words).isEmpty())
+        assertTrue("another store's alert is not an Amazon restock", Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", "IN STOCK at Walmart! Final Fantasy Collector Booster Box in stock", System.currentTimeMillis() + 60_000).isEmpty())
         assertTrue("it is in Activity", s.log().any { it.contains("Tracker alert (Example Tracker)") })
-        assertTrue("the app is listed with its switch on", Trackers.apps().any { it.first == "com.example.tracker" && it.third })
-        Trackers.choose("com.example.tracker", "Example Tracker", false)
-        assertTrue("switched off by you: not read", Trackers.heard(ctx, "com.example.tracker", "Example Tracker", words, System.currentTimeMillis() + 120_000).isEmpty())
-        assertTrue("the switch stays off", Trackers.apps().any { it.first == "com.example.tracker" && !it.third } && Trackers.offApps().containsKey("com.example.tracker"))
-        Trackers.choose("com.example.tracker", "Example Tracker", true)
+        assertTrue("the app is listed with its switch on", Trackers.apps().any { it.first == "com.example.restocktracker" && it.third })
+        Trackers.choose("com.example.restocktracker", "Example Tracker", false)
+        assertTrue("switched off by you: not read", Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", words, System.currentTimeMillis() + 120_000).isEmpty())
+        assertTrue("the switch stays off", Trackers.apps().any { it.first == "com.example.restocktracker" && !it.third } && Trackers.offApps().containsKey("com.example.restocktracker"))
+        Trackers.choose("com.example.restocktracker", "Example Tracker", true)
         assertEquals("named as your tracker: an alert without the word 'in stock' counts too", listOf("B0TRACK001"),
-            Trackers.heard(ctx, "com.example.tracker", "Example Tracker", "Final Fantasy Collector Booster Box at Amazon", System.currentTimeMillis() + 180_000))
-        assertTrue("the named app is kept", Trackers.chosenApps().containsKey("com.example.tracker"))
-        assertTrue("the report says it", Trackers.status(ctx).contains("every app's restock alerts are heard"))
-        Trackers.choose("com.example.tracker", "Example Tracker", false); Trackers.reset(); s.remove("trk1")
+            Trackers.heard(ctx, "com.example.restocktracker", "Example Tracker", "Final Fantasy Collector Booster Box at Amazon", System.currentTimeMillis() + 180_000))
+        assertTrue("the named app is kept", Trackers.chosenApps().containsKey("com.example.restocktracker"))
+        assertTrue("the report says it", Trackers.status(ctx).contains("ONLY tracker apps are read") && Trackers.status(ctx).contains("notifications of other apps (never read)"))
+        Trackers.choose("com.example.chat", "Chat", true)
+        assertEquals("an app you added yourself is read from then on", listOf("B0TRACK001"), Trackers.heard(ctx, "com.example.chat", "Chat", words, System.currentTimeMillis() + 240_000))
+        Trackers.choose("com.example.chat", "Chat", false)
+        Trackers.choose("com.example.restocktracker", "Example Tracker", false); Trackers.reset(); s.remove("trk1")
         val id = System.currentTimeMillis()
         Relay.takeNotice(mapOf("id" to id, "title" to "Test notice", "text" to "Shown once."))
         val n = s.log().count { it.contains("Notice from Restalker: Test notice") }
@@ -430,6 +441,98 @@ class PhoneTests {
     @Test fun t8c_trap_soldOutAtCheckout() = trap("soldout", { it.soldOutAtCheckout = true }) { it.status.contains("unavailable", true) || it.status.contains("out of stock", true) }
     @Test fun t8d_trap_otherItemInOrder() = trap("extra", { it.extraItem = true }) { it.status.startsWith("NOT BOUGHT") }
     @Test fun t8e_trap_signInAtCheckout() = trap("signin", { it.signinAtCheckout = true }) { it.status.contains("sign in", true) }
+
+    /** 1.1.19 (the owner, 2026-12-14: Amazon's "cannot be shipped to your address" words are "a bot detection tactic ... any normal
+     *  human user would refresh the page" - the PC alerted him about his address six times for a product that ships to him): the
+     *  REAL page part meets those words at the checkout, ends that try at once, the next way starts, and the product is bought.
+     *  No message about an address, nothing asked of the user. */
+    @Test fun t8k_cannotBeShippedWords_atTheCheckout_theNextWayAtOnce_bought() {
+        site.shipWords = 1
+        ctx.getSystemService(android.app.NotificationManager::class.java).let { nm0 -> nm0.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.forEach { nm0.cancel(it.tag, it.id) } }      // (the alerts of the tests before this one)
+        start(false, true, Product(id = "sw", asin = "B0TEST0001", cap = 120.0, buy = true, watch = true))
+        val ok = waitFor(240_000) { p("B0TEST0001").purchased }
+        dumpLog("t8k")
+        assertTrue("bought on the next way (${p("B0TEST0001").status}): ${tail()}", ok)
+        assertEquals("one order", 1, site.places)
+        assertEquals("the words were met once", 0, site.shipWords)
+        val log = RkApp.store().log()
+        assertTrue("the try ended at once and the next started: ${tail()}", log.any { it.contains("Amazon stopped this checkout - trying again at once") })
+        assertTrue("nothing about an address is said to you", log.none { it.contains("your address", true) || it.contains("delivery address", true) })
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val titles = nm.activeNotifications.filter { it.id != Notifier.ONGOING_ID }.mapNotNull { it.notification?.extras?.getCharSequence("android.title")?.toString() }
+        assertTrue("no alert asks you anything: $titles", titles.none { it.contains("address", true) || it.contains("needs you", true) })
+        assertTrue("every alert is one short line: $titles", titles.all { it.length <= com.restalker.mobile.core.Brief.MAX })
+    }
+
+    /** 1.1.19 (the owner since 2026-12-04: at Target's sign-in "nothing happens when I click continue" - Target's page asks the
+     *  browser a passkey question before Continue goes on, and the app's window could not answer; proven on the real store on
+     *  2026-12-14). Here with a stand-in store page that does the same: (1) the window ANSWERS, and Continue goes on to the
+     *  password step - with a password, no passkey; (2) a page whose Continue does nothing at all: the window notices it, opens
+     *  again by the next way by itself, and the way is kept. Nothing is typed by the app. */
+    @Test fun t24t_storeSignIn_answersThePasskeyQuestion_andTakesTheNextWayWhenAPressChangesNothing() {
+        val wm = com.restalker.mobile.core.Stores.byKey("walmart")!!
+        val S = com.restalker.mobile.core.SignWays
+        RkApp.store().writeFile(S.FILE, "{}")
+        var dead = false
+        fun html() = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><h1 id=\"h\">Sign in or create account</h1>" +
+            "<input id=\"u\" type=\"text\" name=\"username\"><button id=\"c\" onclick=\"go()\">Continue</button><script>function go(){" +
+            (if (dead) "" else "PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function(){document.body.innerHTML='<h1 id=\\'h\\'>Enter your password</h1><input type=\\'password\\' id=\\'pw\\'>'})") +
+            "}</script></body></html>"
+        AmazonWeb.testSite = { url, method -> if (android.net.Uri.parse(url).host?.endsWith("walmart.com") == true) "text/html" to html() else site.handle(url, method) }
+        fun open() = androidx.test.core.app.ActivityScenario.launch<com.restalker.mobile.ui.BrowserActivity>(
+            android.content.Intent(ctx, com.restalker.mobile.ui.BrowserActivity::class.java).putExtra(com.restalker.mobile.ui.BrowserActivity.EXTRA_URL, wm.signin))
+        fun ev(sc: androidx.test.core.app.ActivityScenario<com.restalker.mobile.ui.BrowserActivity>, js: String): String {
+            val ref = java.util.concurrent.atomic.AtomicReference(""); val l = java.util.concurrent.CountDownLatch(1)
+            sc.onActivity { a -> val w = a.ownPage; if (w == null) l.countDown() else w.evaluateJavascript(js) { v -> ref.set(v ?: ""); l.countDown() } }
+            l.await(5, java.util.concurrent.TimeUnit.SECONDS); return ref.get()
+        }
+        fun press(sc: androidx.test.core.app.ActivityScenario<com.restalker.mobile.ui.BrowserActivity>): Boolean {
+            if (!waitFor(20_000) { ev(sc, "(document.getElementById('c')&&window.__rkStall)?'yes':'no'").contains("yes") }) return false
+            ev(sc, "(function(){document.getElementById('u').value='someone@example.com';document.getElementById('c').click();return 'ok'})()")
+            return true
+        }
+        try {
+            // (1) the page asks its passkey question: the window answers, Continue goes on
+            val sc = open()
+            assertTrue("the sign-in page is there: ${tail()}", press(sc))
+            var on = waitFor(8_000) { ev(sc, "document.getElementById('h').innerText").contains("Enter your password") }
+            val how = RkApp.store().log().lastOrNull { it.contains("its sign-in window answers passkey questions by") } ?: ""
+            println("=== t24t: $how | first way went on: $on | page: " + ev(sc, "document.getElementById('h').innerText") + " | passkey part: " + ev(sc, "typeof window.PublicKeyCredential") + " stand-in: " + ev(sc, "String(window.__rkStub||0)"))
+            if (on) {
+                Thread.sleep(11_000)
+                assertEquals("no way was changed for a press that worked", 0, S.wayOf(RkApp.store(), "walmart"))
+                assertTrue("nothing was said about a press that changed nothing", RkApp.store().log().none { it.contains("Walmart: a press on its sign-in page changed nothing") })
+            } else {
+                // (this phone's own passkey part did not answer the page: exactly the case the next way is there for - by itself)
+                assertTrue("the window took the next way by itself: ${tail()}", waitFor(25_000) { S.wayOf(RkApp.store(), "walmart") == 1 })
+                assertTrue("the page is there anew", waitFor(20_000) { ev(sc, "(document.getElementById('u')&&document.getElementById('u').value==='')?'yes':'no'").contains("yes") })
+                assertTrue("pressed again", press(sc))
+                on = waitFor(8_000) { ev(sc, "document.getElementById('h').innerText").contains("Enter your password") }
+                println("=== t24t: by the second way: $on | " + (RkApp.store().log().lastOrNull { it.contains("its sign-in window answers passkey questions by") } ?: ""))
+            }
+            assertTrue("Continue went on to the password step ($how)", on)
+            try { File(File(ctx.filesDir, "shots").also { it.mkdirs() }, "t24t_how.txt").writeText("first way: $how\nnow: " + (RkApp.store().log().lastOrNull { it.contains("its sign-in window answers passkey questions by") } ?: "") +
+                "\npasskey part: " + ev(sc, "typeof window.PublicKeyCredential") + ", stand-in: " + ev(sc, "String(window.__rkStub||0)") + ", Android " + Build.VERSION.SDK_INT + "\n") } catch (e: Exception) { }
+            sc.close()
+            RkApp.store().writeFile(S.FILE, "{}")
+            // (2) a page whose Continue does nothing: noticed, and the window opens again by the next way - twice
+            dead = true
+            val sd = open()
+            assertTrue("the sign-in page is there", press(sd))
+            val first = waitFor(25_000) { S.wayOf(RkApp.store(), "walmart") == 1 }
+            assertTrue("a press that changed nothing moved it to the second way: ${tail()}", first && RkApp.store().log().any { it.contains("Walmart: a press on its sign-in page changed nothing (way 1 of 3") })
+            assertTrue("the window opened again by itself (the page is there anew, empty)", waitFor(20_000) { ev(sd, "(document.getElementById('u')&&document.getElementById('u').value==='')?'yes':'no'").contains("yes") })
+            assertTrue("pressed again", press(sd))
+            val second = waitFor(25_000) { S.wayOf(RkApp.store(), "walmart") == 2 }
+            assertTrue("... and to the third: ${tail()}", second)
+            shot("t24t_signin_next_way")
+            sd.close()
+            assertEquals("the way is kept for the next opening", 2, S.wayOf(RkApp.store(), "walmart"))
+        } finally {
+            RkApp.store().writeFile(S.FILE, "{}")
+            AmazonWeb.testSite = { url, method -> site.handle(url, method) }
+        }
+    }
 
     @Test fun t9_noOrderNumber_stillFoundInOrders() {
         site.noOrderNumber = true
@@ -649,12 +752,12 @@ class PhoneTests {
         WatchService.instance?.notifier?.status("check " + System.currentTimeMillis()); Thread.sleep(2_000)
         val after = nm.activeNotifications.firstOrNull { it.id == Notifier.ONGOING_ID }?.notification?.extras?.getCharSequence("android.text")?.toString()
         assertEquals("the notice's words do not change with the status", before, after)
-        // 1.0.4 (owner: "I still have this constant message that pops up all the time"): the notice carries a Hide button that opens the
-        // phone's own switch for exactly this notice (the one way to keep it away for good), and the app can tell whether it is off
-        val acts = nm.activeNotifications.firstOrNull { it.id == Notifier.ONGOING_ID }?.notification?.actions?.map { it.title.toString() } ?: emptyList()
-        assertTrue("Hide and Stop watching on the notice: $acts", acts.contains("Hide") && acts.contains("Stop watching"))
-        assertEquals("not switched off in the phone's settings here", false, Notifier.noticeOff(ctx))
-        assertEquals(Notifier.CH_QUIET, Notifier.noticeSettings(ctx).getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        // 1.1.19 (owner, 2026-12-14: "Hide" led to the phone's settings and read as if it switched every alert off - "let it be simply
+        // that ... the message simply says restalker is running"): the notice says that and nothing else - no text, no button
+        val note = nm.activeNotifications.firstOrNull { it.id == Notifier.ONGOING_ID }?.notification
+        val acts = note?.actions?.map { it.title.toString() } ?: emptyList()
+        assertEquals("the notice says Restalker is running", "Restalker is running", note?.extras?.getCharSequence("android.title")?.toString())
+        assertTrue("no text under it and no button on it: ${note?.extras?.getCharSequence("android.text")} $acts", acts.isEmpty() && note?.extras?.getCharSequence("android.text").isNullOrEmpty())
         RkApp.store().setSettings { it.copy(runIcon = true, noticeHidden = false) }
         assertTrue("icon back", waitFor(45_000) { WatchService.instance?.notifier?.refreshNotice(); nm.activeNotifications.firstOrNull { it.id == Notifier.ONGOING_ID }?.notification?.channelId == Notifier.CH_WATCH })
         RkApp.store().setSettings { it.copy(runIcon = false) }

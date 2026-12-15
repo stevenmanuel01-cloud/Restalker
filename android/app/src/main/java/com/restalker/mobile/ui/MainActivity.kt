@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -117,10 +118,10 @@ class MainActivity : ComponentActivity() {
         Reporter.send(this, if (n.isEmpty()) "sent by you" else "sent by you - your note: $n", n) { ok ->
             // 1.1.15 (owner, 2026-12-05: a report must ARRIVE): "delivered" is said only with the relay's receipt in hand. Without it
             // the report is NOT lost - it is kept on this phone and sent again by itself until the receipt comes.
-            reportResult.value = if (!ok) "Not delivered yet - the report is kept on this phone and is sent again by itself until it arrives (" +
+            reportResult.value = if (!ok) "Not delivered yet - it is sent again by itself (" +
                     (Relay.lastErr.ifBlank { "the relay was not reached" }).take(80) + "). You do not need to send it again."
                 else if (Reporter.direct()) "Report delivered.\nReceipt: ${Reporter.lastReceipt}"
-                else "Report delivered to the Restalker team (receipt ${Reporter.lastReceipt}). Problems are looked at once a day - for help sooner, ask in the Restalker Discord (Settings, Community)."
+                else "Report delivered (receipt ${Reporter.lastReceipt})."
         }
     }
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
     private fun scan() {
         try {
             scanner.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
-                .setPrompt("Point at the QR code: on the desktop (Link phone), or on another phone (Settings, Linked devices)").setBeepEnabled(false).setOrientationLocked(false))
+                .setPrompt("Point at the QR code on your PC or other phone").setBeepEnabled(false).setOrientationLocked(false))
         } catch (e: Exception) { linkMsg.value = "The camera could not be opened. Use \"Type the code\" instead." }
     }
     private fun linkWith(code: String) {
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RkApp.listeners.add(bump)
+        try { com.restalker.mobile.core.Stores.loadLinks(RkApp.store()) } catch (e: Exception) { }
         sharedText(intent)
         goPlace(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -241,7 +243,7 @@ class MainActivity : ComponentActivity() {
         val products = remember(r) { store.products() }
         // 1.1.16: the products whose "no cap" sign is up - read HERE, in the part of the screen that is always drawn (it was read in the
         // top banner of the Watch page: with the banner scrolled away, a card's sign neither came nor went)
-        val signs = remember(r) { try { com.restalker.mobile.core.Warnings.kept(store).filter { it.text.startsWith(com.restalker.mobile.core.Warnings.NO_CAP) }.map { it.asin }.toSet() } catch (e: Exception) { emptySet() } }
+        val signs = remember(r) { try { com.restalker.mobile.core.Warnings.kept(store).filter { it.kind == com.restalker.mobile.core.Warnings.NOCAP }.map { it.asin }.toSet() } catch (e: Exception) { emptySet() } }
         if (noCapSign.value != signs) noCapSign.value = signs
         // 2.3 (owner: "swipe left and right to change between watch, bought, activity, and settings")
         val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 4 })
@@ -348,7 +350,7 @@ class MainActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { linkMsg.value = null }) { Text("OK") } })
         }
         if (confirmStop.value) AlertDialog(onDismissRequest = { confirmStop.value = false }, title = { Text("Stop watching?") },
-            text = { Text("While it is stopped this phone watches nothing and buys nothing. It stays stopped until you start it again.") },
+            text = { Text("Nothing is watched or bought until you start it again.") },
             confirmButton = { Button(colors = Look.btn(), onClick = { confirmStop.value = false; setWatching(false) }, modifier = Modifier.testTag("watching-stop-yes")) { Text("Stop watching") } },
             dismissButton = { TextButton(onClick = { confirmStop.value = false }, modifier = Modifier.testTag("watching-stop-no")) { Text("Keep watching") } })
         if (confirmReal) AlertDialog(onDismissRequest = { confirmReal = false }, title = { Text("Make real purchases?") },
@@ -451,15 +453,15 @@ class MainActivity : ComponentActivity() {
             if (behind >= 0 || usedUp) Text(
                 (if (usedUp) "Today's free messages for this internet connection are used up (${quota!!.limit} of ${quota.limit})" +
                     (if (quota.resetAt > nowMs) " - they start again at ${hm(quota.resetAt)}" else "") +
-                    (if (viaRelay) ". Until then product changes do not reach a linked device that still runs an older version (once it has updated itself it no longer needs them); your other devices are not affected. "
+                    (if (viaRelay) ". Until then product changes do not reach linked devices on an older version. "
                      else ". Until then your devices cannot send each other product changes. ")
                 else "The PC is running, but its product updates are not arriving here (last ${com.restalker.mobile.core.Ago.words(behind * 1000)}). ") +
-                    "Watching and buying go on: each device looks for itself, and the shared checkout lock still makes sure only one of them orders.",
+                    "Watching and buying go on.",
                 fontSize = 12.sp, lineHeight = 16.sp, color = Look.AmberText,
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(Look.AmberSoft, RoundedCornerShape(10.dp)).padding(10.dp).testTag("link-health"))
             removing.value?.let { (rid, rname) ->
                 AlertDialog(onDismissRequest = { removing.value = null }, modifier = Modifier.testTag("dev-remove-ask"), title = { Text("Remove $rname?") },
-                    text = { Text("It leaves the link: it no longer counts for who buys, and your PC and other devices drop it too. If it is still running with this link, set up a new link on your PC so it cannot come back.") },
+                    text = { Text("It leaves the link, and your other devices drop it too.") },
                     confirmButton = { TextButton(onClick = { val ok = try { DeskLink.get().removeDevice(rid) } catch (e: Exception) { false }
                         store.log(if (ok) "Linked devices: $rname was removed (from this device)." else "! $rname could not be removed."); removing.value = null; RkApp.changed() },
                         modifier = Modifier.testTag("dev-remove-yes")) { Text("Remove") } },
@@ -544,6 +546,9 @@ class MainActivity : ComponentActivity() {
         // 2.9 (owner: "purchased x times adjacent to each product picture for quick reference"): every linked device's purchases
         val allBuys = remember(r) { try { DeskLink.get().buys(DeskLink.name()) } catch (e: Exception) { emptyList() } }
         val boughtN = { p: Product -> try { Buys.of(allBuys, p.asin, p.label).size } catch (e: Exception) { 0 } }
+        // 1.1.19 (found by the screen test on a small screen with big text): the "Watch all / Buy all" windows were part of the
+        // list's first block - with that block scrolled out of sight, Buy all opened nothing. They belong to the tab, not to a row.
+        AllDialogs()
         LazyColumn(Modifier.fillMaxSize().testTag("list"), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().background(Look.Navy).padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 20.dp)) {
@@ -603,7 +608,7 @@ class MainActivity : ComponentActivity() {
                                     AlertDialog(onDismissRequest = { newOpen.value = false }, modifier = Modifier.testTag("new-list"),
                                         title = { Text("New products") },
                                         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                                            Text("New on Restalker's list. What you add comes in without a cap, not watched and not set to Buy - you switch on what you want.", fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(bottom = 8.dp))
+                                            Text("New on Restalker's list. Added products start switched off.", fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(bottom = 8.dp))
                                             fresh.forEach { n ->
                                                 Row(Modifier.fillMaxWidth().clickable { if (n.asin in picked) picked.remove(n.asin) else picked.add(n.asin) }.padding(vertical = 4.dp).testTag("new-item-${n.asin}"), verticalAlignment = Alignment.CenterVertically) {
                                                     Checkbox(checked = n.asin in picked, onCheckedChange = { on -> if (on) { if (n.asin !in picked) picked.add(n.asin) } else picked.remove(n.asin) })
@@ -622,6 +627,24 @@ class MainActivity : ComponentActivity() {
                                     Icon(Icons.Filled.Warning, contentDescription = "Warnings", tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
                                     Text(" ${warns.size} warning${if (warns.size == 1) "" else "s"} - tap to see", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
+                                linkFor.value?.let { w ->
+                                    var typed by remember(w.id) { mutableStateOf("") }
+                                    var bad by remember(w.id) { mutableStateOf(false) }
+                                    val sx = com.restalker.mobile.core.Stores.byKey(w.arg)
+                                    AlertDialog(onDismissRequest = { linkFor.value = null }, modifier = Modifier.testTag("link-box"),
+                                        title = { Text("${sx?.name ?: "Store"} link") },
+                                        text = { Column {
+                                            Text(w.product, fontSize = 13.sp, color = Look.Muted)
+                                            OutlinedTextField(value = typed, onValueChange = { typed = it; bad = false }, singleLine = true, isError = bad,
+                                                placeholder = { Text("Paste the product's page") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("link-field"))
+                                            if (bad) Text("Not a ${sx?.name ?: "store"} product page", color = Look.BadText, fontSize = 12.sp, modifier = Modifier.testTag("link-bad"))
+                                        } },
+                                        confirmButton = { TextButton(onClick = {
+                                            val ok = try { WatchService.instance?.engine?.storeLinkSet(w.asin, w.arg, typed) ?: com.restalker.mobile.core.Stores.setLink(store, w.asin, w.arg, typed).also { if (it) com.restalker.mobile.core.Warnings.decide(store, w.id, "link") } } catch (e: Exception) { false }
+                                            if (ok) { linkFor.value = null; RkApp.changed() } else bad = true
+                                        }, modifier = Modifier.testTag("link-save")) { Text("Save") } },
+                                        dismissButton = { TextButton(onClick = { linkFor.value = null }) { Text("Cancel") } })
+                                }
                                 if (warnOpen.value) AlertDialog(onDismissRequest = { warnOpen.value = false },
                                     confirmButton = { TextButton(onClick = { warnOpen.value = false }, modifier = Modifier.testTag("warn-close")) { Text("Close") } },
                                     dismissButton = { if (warns.any { it.clear }) TextButton(onClick = { com.restalker.mobile.core.Warnings.clear(store, "all"); RkApp.changed() }, modifier = Modifier.testTag("warn-clear-all")) { Text("Clear all") } },
@@ -629,16 +652,32 @@ class MainActivity : ComponentActivity() {
                                     text = { Column(Modifier.verticalScroll(rememberScrollState()).testTag("warn-list")) {
                                         if (warns.isEmpty()) Text("No warnings.", color = Look.Muted)
                                         warns.forEach { w ->
+                                            // 1.1.19: one short line, and the buttons that FIX that very matter - on this device, no PC needed
+                                            val W = com.restalker.mobile.core.Warnings
+                                            val eng = WatchService.instance?.engine
+                                            fun answer(what: String) { if (eng != null) eng.warnAnswer(w.id, what) else W.decide(store, w.id, what); RkApp.changed() }
                                             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                                Text(w.product, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                                Text(w.text, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink)
-                                                Row {
-                                                    TextButton(onClick = {
-                                                        warnOpen.value = false
-                                                        if (w.go == "stores") { openSecs.clear(); openSecs.add("stores"); onSettings() }
-                                                        else products.firstOrNull { it.asin == w.asin }?.let(onOpen)
-                                                    }, modifier = Modifier.testTag("warn-go-${w.id}")) { Text(if (w.go == "stores") "Open Other stores" else "Show the product") }
-                                                    if (w.clear) TextButton(onClick = { com.restalker.mobile.core.Warnings.clear(store, w.id); RkApp.changed() }, modifier = Modifier.testTag("warn-clear-${w.id}")) { Text("Clear") }
+                                                if (w.kind != W.STORE) Text(w.product, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                                Text(w.text, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink, modifier = Modifier.testTag("warn-text-${w.id}"))
+                                                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                                    when (w.kind) {
+                                                        W.MOVED -> {
+                                                            TextButton(onClick = { answer("use") }, modifier = Modifier.testTag("warn-use-${w.id}")) { Text("Use this page") }
+                                                            TextButton(onClick = { answer("keep") }, modifier = Modifier.testTag("warn-keep-${w.id}")) { Text("Keep mine") }
+                                                            TextButton(onClick = { openOutside("https://www.amazon.com/dp/${w.arg}") }, modifier = Modifier.testTag("warn-see-${w.id}")) { Text("See it") }
+                                                        }
+                                                        W.GONE -> {
+                                                            TextButton(onClick = { answer("off") }, modifier = Modifier.testTag("warn-off-${w.id}")) { Text("Stop watching here") }
+                                                            TextButton(onClick = { linkFor.value = w }, modifier = Modifier.testTag("warn-link-${w.id}")) { Text("Change link") }
+                                                        }
+                                                        W.STORE -> TextButton(onClick = { warnOpen.value = false
+                                                            com.restalker.mobile.core.Stores.byKey(w.arg)?.let { sx -> openBrowser(if (w.text.contains("sign in")) sx.signin else "https://www.${sx.host}/") }
+                                                        }, modifier = Modifier.testTag("warn-go-${w.id}")) { Text("Open ${w.product}") }
+                                                        else -> {
+                                                            TextButton(onClick = { warnOpen.value = false; products.firstOrNull { it.asin == w.asin }?.let(onOpen) }, modifier = Modifier.testTag("warn-go-${w.id}")) { Text(if (w.kind == W.NOCAP) "Set a cap" else "Show the product") }
+                                                            if (w.clear) TextButton(onClick = { W.clear(store, w.id); RkApp.changed() }, modifier = Modifier.testTag("warn-clear-${w.id}")) { Text("Clear") }
+                                                        }
+                                                    }
                                                 }
                                                 HorizontalDivider(color = Look.Line)
                                             }
@@ -667,7 +706,7 @@ class MainActivity : ComponentActivity() {
                     update.value?.let { (v, apk) ->
                         when {
                             !st.autoUpdate -> Banner("Update available: Restalker Mobile v$v", "Get it", "update") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apk))) }
-                            !Updater.allowed(this@MainActivity) -> Banner("Update v$v is ready. Let Restalker install its own updates (once) - then you never download again.", "Allow", "update-allow") {
+                            !Updater.allowed(this@MainActivity) -> Banner("Update v$v is ready. Allow Restalker to install it.", "Allow", "update-allow") {
                                 try { startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
                                 catch (e: Exception) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apk))) } }
                             else -> UpdateLine(v) { Updater.tick(this@MainActivity, force = true, explicit = true) }
@@ -682,14 +721,11 @@ class MainActivity : ComponentActivity() {
                     if (!notes) Banner("Notifications are off - you won't hear about restocks or purchases.", "Fix", "notes-banner") { openNotifSettings() }
                     // 1.1.3: notifications are allowed, but the "Restocks" kind is switched off in the device's settings (nothing would show)
                     else if (st.nRestock && remember(r) { Notifier.whyNot(this@MainActivity, "restock") } != null)
-                        Banner("Restock notifications are switched off for Restalker in this device's settings - a restock would show nothing.", "Fix", "restock-note-banner") { openNotifSettings() }
-                    AllDialogs()
+                        Banner("Restock notifications are switched off for Restalker.", "Fix", "restock-note-banner") { openNotifSettings() }
                     if (svc != null && !svc.web.available) Banner("This phone's \"Android System WebView\" is too old - update it in the Play Store.", "Update", "webview-banner") {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) } catch (e: Exception) { } }
-                    if (st.cooldownUntil > now) Banner("Resting: Amazon showed a robot check. Open the browser and finish it yourself; it looks again at ${hm(st.cooldownUntil)}.", "Browser", "rest-banner") { openBrowser(null) }
+                    if (st.cooldownUntil > now) Banner("Amazon shows its robot check - pass it yourself.", "Open", "rest-banner") { openBrowser(null) }
                     if (st.snoozeUntil > now) Banner("Restock messages snoozed until ${hm(st.snoozeUntil)}.", "Unsnooze", "snooze-banner") { store.setSettings { it.copy(snoozeUntil = 0) }; store.log("Snooze ended by you.") }
-                    if (st.practice && products.any { it.buy } && st.buying) Text("Practice is on: checkouts stop before \"Place your order\" (Settings → Real purchases).",
-                        color = Look.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
                     SetupCard(products, r, onAdd, onSettings)
                     // 1.0.7 (under "Getting started", so a new install sees its first steps first), the Google Play edition (the store's rule: say what is sent and ask first): the one question about problem
                     // reports. Until it is answered none is sent by itself; the answer can be changed in Settings, Help and about.
@@ -720,7 +756,11 @@ class MainActivity : ComponentActivity() {
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = { if (typed.isNotEmpty()) IconButton(onClick = { typed = "" }, modifier = Modifier.testTag("search-clear")) { Icon(Icons.Filled.Close, contentDescription = "Clear the search") } },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("search"), shape = RoundedCornerShape(14.dp))
-                    if (typed.isNotBlank()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("search-list"), shape = RoundedCornerShape(14.dp),
+                    // 1.1.19 (found by the screen test once the blocks above the search got shorter): the list of what was found could lie
+                    // under the keyboard / below the screen's edge - it is brought into sight whenever it is shown or changes
+                    val hitsView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                    if (typed.isNotBlank()) LaunchedEffect(typed, hits.size) { try { kotlinx.coroutines.delay(150); hitsView.bringIntoView() } catch (e: Exception) { } }
+                    if (typed.isNotBlank()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).bringIntoViewRequester(hitsView).testTag("search-list"), shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp)) {
                         if (hits.isEmpty()) Text("No product of yours has that in its name.", color = Look.Muted, fontSize = 14.sp, modifier = Modifier.padding(14.dp).testTag("search-none"))
                         hits.forEachIndexed { i, p ->
@@ -744,7 +784,7 @@ class MainActivity : ComponentActivity() {
                         Text(if (all) "Checking ${products.count { it.watch }} products..." else "Check all now (${products.count { it.watch }})")
                     }
                 }
-                if (products.isEmpty()) MascotNote("No products yet. Tap Add, or open a product in the Amazon app, tap Share and choose Restalker." +
+                if (products.isEmpty()) MascotNote("No products yet. Tap Add." +
                     if (!linked) " Or link the desktop (Settings) to get its products." else "")
                 else Row(Modifier.padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("All", "In stock", "Set to buy", "Watched").forEachIndexed { i, l ->
@@ -865,58 +905,57 @@ class MainActivity : ComponentActivity() {
     @Composable
     fun SetupCard(products: List<Product>, r: Int, onAdd: () -> Unit, onSettings: () -> Unit) {
         val notes = remember(r) { notesOk() }; val signed = remember(r) { signedIn() }; val batt = remember(r) { battOk() }
-        val practiced = products.any { it.practiceOkAt > 0 } || DeskLink.get().linked()
         // 1.1.9 (owner, 2026-11-28: every tracker on by default - "it could be a popup window on the app when it first starts up ...
         // this also might be included in the getting started options to help prompt the user"): one switch of Android's, asked for
         // here; "Not now" puts it away (it stays in Settings, Trackers on this phone)
         val trk = remember(r) { com.restalker.mobile.Trackers.allowed(this) || com.restalker.mobile.Trackers.skipped() }
-        if (notes && signed && batt && products.isNotEmpty() && practiced && trk) return
+        if (notes && signed && batt && products.isNotEmpty() && trk) return
         // 1.1.3 (owner, 2026-11-24: "should be a collapsible menu so that the user can minimize it if they dont intend to complete one of
         // the steps" and "a very brief set of instructions ... then point them to the settings menu or provide a link to a more detailed
         // explanation of setup and troubleshooting"): the card folds to one line (and stays folded), each open step says in a few words
         // what it is for, and the guide is one tap away
         var folded by remember { mutableStateOf(RkApp.store().settings().setupFolded) }
-        val done = listOf(notes, signed, batt, products.isNotEmpty(), practiced, trk).count { it }
+        val done = listOf(notes, signed, batt, products.isNotEmpty(), trk).count { it }
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Color.White, Look.card).padding(16.dp).testTag("setup")) {
             Row(Modifier.fillMaxWidth().clickable { folded = !folded; RkApp.store().setSettings { it.copy(setupFolded = folded) } }.heightIn(min = 32.dp).testTag("setup-fold"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Getting started", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("$done of 6 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
+                Text("$done of 5 done", fontSize = 12.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("setup-count"))
                 Icon(if (folded) Icons.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, contentDescription = if (folded) "Show the steps" else "Hide the steps",
                     tint = Look.Ink, modifier = Modifier.size(22.dp))
             }
             if (folded) return@Column
-            Text("Do the steps you want - you can skip any of them. Tap the arrow to tuck this away.", fontSize = 12.sp, lineHeight = 16.sp, color = Look.Muted,
+            Text("Every step is optional.", fontSize = 12.sp, lineHeight = 16.sp, color = Look.Muted,
                 modifier = Modifier.padding(bottom = 2.dp).testTag("setup-how"))
             Step(notes, "Allow notifications", "Allow", "So you hear about restocks and purchases.") { openNotifSettings() }
-            Step(signed, "Sign in to Amazon in the app", "Sign in", "Only if Restalker should buy for you. Skip it to get alerts and check out yourself.") { openBrowser(BrowserActivity.SIGNIN_URL) }
-            Step(batt, "Let it keep running in the background (battery)", "Allow", "So it keeps watching with the screen off.") { openBattery() }
-            Step(products.isNotEmpty(), "Add a product, or link the desktop", "Add", "Pick from the list or paste an Amazon link. Then set Watch, and Buy with the most you'll pay.") { onAdd() }
-            Step(practiced, "Run one Practice checkout", "Settings", "A trial run that buys nothing: Settings, then \"Amazon, buying and this phone\".") { onSettings() }
-            Step(trk, "Let Restalker hear your other restock apps", "Allow", "TrackaLacker, Discord, any tracker on this phone: when one alerts for a product you watch, this phone looks at once. " +
-                "Switch Restalker on in the list that opens. Nothing of an alert is kept.") {
+            Step(signed, "Sign in to Amazon in the app", "Sign in", "Only needed for buying.") { openBrowser(BrowserActivity.SIGNIN_URL) }
+            Step(batt, "Let it keep running (battery)", "Allow", "So it watches with the screen off.") { openBattery() }
+            Step(products.isNotEmpty(), "Add a product, or link the desktop", "Add", "Then set Watch, and Buy with your price cap.") { onAdd() }
+            Step(trk, "Use alerts from your tracker apps", "Allow", "Only tracker apps are read. Nothing is kept.") {
                 try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { onSettings() } }
             if (!trk) TextButton(onClick = { com.restalker.mobile.Trackers.skip() }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-trackers-skip")) {
-                Text("Not now (other apps' alerts are not heard)", color = Look.Muted, fontSize = 12.sp) }
+                Text("Not now", color = Look.Muted, fontSize = 12.sp) }
             TextButton(onClick = { if (BuildConfig.PLAY) docShown.value = "Restalker guide" to "guide.md" else openOutside(GUIDE_URL) }, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("setup-guide")) {
                 Text("Setup guide and troubleshooting", color = Look.Navy, fontSize = 13.sp) }
             if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted, modifier = Modifier.testTag("battery-how"))
-            if (!batt) Text("Samsung / Xiaomi / OnePlus: also set Restalker to \"Unrestricted\" in the phone's battery settings.", fontSize = 12.sp, color = Look.Muted)
+            if (!batt) Text("Samsung / Xiaomi / OnePlus: also choose \"Unrestricted\" there.", fontSize = 12.sp, color = Look.Muted)
         }
     }
 
     /** 1.0.4: one time of the watch hours - the time, and half an hour earlier / later. */
     @Composable
     fun HourRow(label: String, min: Int, tag: String, set: (Int) -> Unit) {
+        // 1.1.19 (owner, 2026-12-14: "just make it a user input, rather than a button that increases or decreases the time by 30
+        // minutes"): the time is typed - "10:30 pm", "22:30", "7" - and Set takes it
+        val WH = com.restalker.mobile.core.WatchHours
+        var typed by remember(min) { mutableStateOf(WH.label(min)) }
+        var bad by remember(min) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(label, fontSize = 12.sp, color = Look.Muted)
-                Text(com.restalker.mobile.core.WatchHours.label(min), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.testTag("$tag-now"))
-            }
-            OutlinedButton(onClick = { set(com.restalker.mobile.core.WatchHours.step(min, -30)) }, contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.heightIn(min = 44.dp).testTag("$tag-minus")) { Text("Earlier", fontSize = 13.sp, maxLines = 1) }
-            OutlinedButton(onClick = { set(com.restalker.mobile.core.WatchHours.step(min, 30)) }, contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.padding(start = 6.dp).heightIn(min = 44.dp).testTag("$tag-plus")) { Text("Later", fontSize = 13.sp, maxLines = 1) }
+            Text(WH.label(min), fontSize = 1.sp, color = Color.Transparent, modifier = Modifier.size(1.dp).testTag("$tag-now"))
+            OutlinedTextField(typed, { typed = it; bad = false }, label = { Text(label) }, singleLine = true, isError = bad,
+                modifier = Modifier.weight(1f).testTag("$tag-field"))
+            OutlinedButton(onClick = { val v = WH.parse(typed); if (v == null) bad = true else { set(v); typed = WH.label(v) } }, contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier.padding(start = 6.dp).heightIn(min = 44.dp).testTag("$tag-set")) { Text("Set", fontSize = 13.sp, maxLines = 1) }
         }
     }
 
@@ -1314,7 +1353,7 @@ class MainActivity : ComponentActivity() {
         val caps = remember(a) { mutableStateMapOf<String, String>() }
         AlertDialog(onDismissRequest = { allAsk.value = null }, title = { Text("The most you'll pay") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Buy needs the most you'll pay for each product (in dollars). Fill in the ones you want bought - the others stay on Watch only.", fontSize = 13.sp, lineHeight = 17.sp)
+                Text("Buy needs a price cap. Fill in the ones you want bought.", fontSize = 13.sp, lineHeight = 17.sp)
                 for (p in a.ps) OutlinedTextField(caps[p.id] ?: "", { v -> caps[p.id] = v.filter { c -> c.isDigit() || c == '.' }.take(8) },
                     label = { Text(p.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, placeholder = { Text("0.00") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("allcap-${p.asin}"))
@@ -1392,6 +1431,12 @@ class MainActivity : ComponentActivity() {
         val lines = remember(r) { com.restalker.mobile.core.Store.shown(store.log()).filter { it.contains(p.label) }.takeLast(80).asReversed()
             .let { l -> l.filterIndexed { i, x -> !(CAP_LINE.containsMatchIn(x) && i > 0 && CAP_LINE.containsMatchIn(l[i - 1])) } }.take(60) }
         val buys = remember(r) { try { Buys.of(DeskLink.get().buys(DeskLink.name()), p.asin, p.label) } catch (e: Exception) { emptyList() } }
+        // 1.1.19: how often it was noticed today (the same count as on the Activity tab)
+        val today = remember(r) { try { val L = com.restalker.mobile.core.ActivityLog
+            val d = java.text.SimpleDateFormat("MM-dd", java.util.Locale.US).format(java.util.Date())
+            // (only today's lines of this product are read - the whole 90-day record is not gone through for one line of words)
+            L.grouped(L.events(RkApp.store().activity().filter { it.startsWith(d) && it.contains(p.label) })).filter { it.day == d && it.product == p.label && it.src.isNotEmpty() }
+                .joinToString(" · ") { e -> (if (e.text.startsWith(L.GONE)) "alerted, gone" else "in stock") + " ${e.count}× (${e.src})" } } catch (e: Exception) { "" } }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("product-screen")) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("back")) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
@@ -1434,8 +1479,8 @@ class MainActivity : ComponentActivity() {
                     // (1.1.11: the app buys at the other stores too - at the ones YOU switched on in Settings, Other stores)
                     val bestKey = if (elsewhere) com.restalker.mobile.core.Stores.ofUrl(best!!.url)?.key else null
                     val buysThere = bestKey != null && bestKey in RkApp.store().settings().storeBuy
-                    if (elsewhere) Text((if (buysThere) "* At ${best!!.store} - bought there too when it is set to Buy and at or under your cap (Settings, Other stores). Amazon: "
-                            else if (bestKey != null) "* At ${best!!.store} - Restalker only tells you there (switch ${best.store} on in Settings, Other stores, to have it bought). Amazon: "
+                    if (elsewhere) Text((if (buysThere) "* At ${best!!.store} - bought there too when set to Buy. Amazon: "
+                            else if (bestKey != null) "* At ${best!!.store} - alerts only there. Amazon: "
                             else "* Buy it yourself at ${best!!.store}. Amazon: ") +
                         (amz?.let { "\$${Engine.money(it)}" } ?: "not in stock"), color = Look.Muted, fontSize = 12.sp, lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 2.dp).testTag("lowest-note-${p.asin}"))
@@ -1533,7 +1578,7 @@ class MainActivity : ComponentActivity() {
                 if (p.purchased || p.attempted || p.lockedUntil > System.currentTimeMillis()) {
                     Column(Modifier.fillMaxWidth().background(Look.AmberSoft, Look.card).padding(14.dp)) {
                         Text(when { p.purchased -> "Bought${p.orderNumber?.let { " (order $it)" } ?: ""}. It is not bought again until you re-arm it."
-                            p.attempted -> "An order may have been placed. Check your Amazon orders, then re-arm it if nothing was ordered."
+                            p.attempted -> "An order may have been placed. Check your Amazon orders."
                             else -> "Paused after failed checkouts until ${hm(p.lockedUntil)}." }, color = Look.AmberText, fontSize = 13.sp)
                         Button(onClick = {
                             // 1.0.8 (owner: "When I rearm something, it automatically switches back to just watching"): Re-arm turns Buy on too
@@ -1562,7 +1607,7 @@ class MainActivity : ComponentActivity() {
                 if (CrowdNet.onList(p.asin) == false) {
                     var sugg by remember(p.id) { mutableStateOf(RkApp.store().readFile("suggested.txt")?.contains(p.asin) == true) }
                     Row(Modifier.fillMaxWidth().background(Color.White, Look.card).padding(12.dp).testTag("suggest-${p.asin}"), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (sugg) "Suggested for the Restalker list - thank you." else "Not on the Restalker list: only your devices watch it (it is not shared or posted on Discord).",
+                        Text(if (sugg) "Suggested for the Restalker list - thank you." else "Not on the Restalker list: only your devices watch it.",
                             fontSize = 12.sp, lineHeight = 16.sp, color = Look.Muted, modifier = Modifier.weight(1f))
                         if (!sugg) TextButton(onClick = {
                             Thread { val ok = Relay.suggest(p.asin, p.label); runOnUiThread { if (ok) { sugg = true; RkApp.store().writeFile("suggested.txt", (RkApp.store().readFile("suggested.txt") ?: "") + p.asin + "\n") } } }.start()
@@ -1583,6 +1628,7 @@ class MainActivity : ComponentActivity() {
                 val ls = rememberScrollState()
                 Box(Modifier.fillMaxWidth().height(160.dp).background(Color.White, RoundedCornerShape(14.dp)).testTag("latest-${p.asin}")) {
                     Column(Modifier.fillMaxSize().verticalScroll(ls).padding(start = 12.dp, end = 18.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (today.isNotEmpty()) Text("Today: $today", fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("p-today"))
                         if (lines.isEmpty()) Text("Nothing yet.", fontSize = 12.sp, color = Look.Muted)
                         lines.forEach { Text(it.replace(p.label + ": ", ""), fontSize = 12.sp, lineHeight = 16.sp) }
                     }
@@ -1630,9 +1676,9 @@ class MainActivity : ComponentActivity() {
                         if (p.buy && sk != null) {
                             val stt = remember(r) { RkApp.store().settings() }
                             val held = remember(r) { try { WatchService.instance?.engine?.storeNote(sk) } catch (e: Exception) { null } }
-                            val why = if (!stt.storesWatch) "This device does not look at the other stores, so it will not buy at $name. Tap to switch that on."
-                                else if (sk !in stt.storeBuy) "Not bought at $name: buying there is switched off on this device. Tap to switch it on and sign in."
-                                else if (held != null) "$name needs you: sign in there (or pass its check) before anything can be bought. Tap to open it."
+                            val why = if (!stt.storesWatch) "Other stores are switched off here. Tap to change."
+                                else if (sk !in stt.storeBuy) "Buying at $name is off here. Tap to change."
+                                else if (held != null) "$name needs you. Tap to open it."
                                 else null
                             if (why != null) Row(Modifier.fillMaxWidth().clickable { onStores() }.padding(top = 2.dp, bottom = 4.dp).testTag("store-warn-$sk"), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = Look.AmberText, modifier = Modifier.size(16.dp).padding(end = 4.dp))
@@ -1729,7 +1775,7 @@ class MainActivity : ComponentActivity() {
                 Button(colors = Look.btn(), enabled = !busy, onClick = {
                     val c = cap.replace("$", "").replace(",", "").trim().toDoubleOrNull()
                     // 2.15: a cap is needed only to buy - watching works without one
-                    if (cap.isNotBlank() && (c == null || c <= 0)) { err = "The price cap must be a number above zero (for example 449.99) - or leave it empty to only watch."; return@Button }
+                    if (cap.isNotBlank() && (c == null || c <= 0)) { err = "The cap must be a number above zero, or empty."; return@Button }
                     if (buy && c == null) { err = "To buy it, enter the price cap (for example 449.99). To only watch it, switch Buy off."; return@Button }
                     if (c != null && c >= 1000 && !bigOk) { err = "A cap of \$${Engine.money(c)} - is that right? Tap Add again to keep it."; bigOk = true; return@Button }
                     busy = true
@@ -1737,7 +1783,7 @@ class MainActivity : ComponentActivity() {
                         val asin = Asin.resolve(link) { u -> followOnce(u) }
                         runOnUiThread {
                             busy = false
-                            if (asin == null) { err = "That is not an Amazon product link or code. Open the product in the Amazon app, tap Share, and choose Restalker."; return@runOnUiThread }
+                            if (asin == null) { err = "That is not an Amazon product link or code."; return@runOnUiThread }
                             val s = RkApp.store()
                             if (!s.add(Product(id = s.newId(), asin = asin, name = "", cap = c ?: 0.0, kind = kind, watch = true, buy = buy))) err = "That product is already in the list."
                             else { s.log("Added Amazon $asin" + (if (c != null) " (cap \$${Engine.money(c)})" else " (watch only - no cap)") + if (buy) ", set to Buy." else ". Set it to Buy when you want it bought."); onDone() }
@@ -1915,12 +1961,17 @@ class MainActivity : ComponentActivity() {
                 stickyHeader(key = "day-$d") { GroupHeader(L.dayLabel(d, now), evs.size, null, isFolded, "day-$d") { fold(key, dayKeys) } }
                 if (!isFolded) items(evs) { e ->
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp).fillMaxWidth().background(Color.White, RoundedCornerShape(8.dp))
-                        .then(if (e.tone > 0) Modifier.border(1.5.dp, Look.GoodBorder, RoundedCornerShape(8.dp)) else Modifier).padding(horizontal = 10.dp, vertical = 7.dp)
-                        .testTag("event")) {
+                        .then(if (e.tone > 0) Modifier.border(1.5.dp, Look.GoodBorder, RoundedCornerShape(8.dp)) else Modifier)
+                        .then(if (e.count > 1) Modifier.clickable { val k = "${e.day}|${e.product}|${e.text}"; if (k in shownTimes) shownTimes.remove(k) else shownTimes.add(k) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 7.dp).testTag("event")) {
                         Text(e.time, fontSize = 12.sp, color = Look.Muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp))
                         Column(Modifier.weight(1f)) {
                             if (e.product.isNotEmpty()) Text(e.product, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(e.text, fontSize = 12.sp, lineHeight = 16.sp, color = when { e.tone < 0 -> Look.Red; e.tone > 0 -> Look.GoodText; else -> Look.Ink })
+                            // 1.1.19: who noticed it; a tap on a counted entry shows its times
+                            if (e.src.isNotEmpty()) Text("Seen by: " + e.src, fontSize = 11.sp, lineHeight = 14.sp, color = Look.Muted, modifier = Modifier.testTag("event-src"))
+                            val k = "${e.day}|${e.product}|${e.text}"
+                            if (e.count > 1 && k in shownTimes) Text(e.times.joinToString("  "), fontSize = 11.sp, lineHeight = 14.sp, color = Look.Muted, modifier = Modifier.testTag("event-times"))
                         }
                     }
                 }
@@ -1960,7 +2011,7 @@ class MainActivity : ComponentActivity() {
                 Section("desk", "Linked devices", if (linked) devLine else "Not linked - tap to link",
                     navy = true, titleTag = "link-title", summaryTag = "link-state") {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        if (!linked) Text("Link your devices: your products stay the same on all of them, and only one of them buys each product. Scan the code your PC shows (Link phone) or the code another phone shows here - or start a link on this phone.",
+                        if (!linked) Text("Link your devices: the same products on all, and only one buys each product.",
                             color = Look.Muted, fontSize = 13.sp, lineHeight = 18.sp)
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { scan() }, colors = Look.btn(),
@@ -1975,7 +2026,7 @@ class MainActivity : ComponentActivity() {
                         if (linked && showQr) {
                             val code = remember(r) { try { DeskLink.get().myCode() } catch (e: Exception) { null } }
                             if (code != null) { LinkQr(code)
-                                Text("On the other phone or tablet: Settings, Linked devices, Scan a QR code. Show it only to your own devices.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp)) }
+                                Text("On the other device: Settings, Linked devices, Scan a QR code. Your own devices only.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp)) }
                         }
                     }
                     if (linked) LinkedDevices(st, r, inSection = true, onUnlink = { confirmUnlink = true })
@@ -1987,10 +2038,8 @@ class MainActivity : ComponentActivity() {
                     else {
                         SubHead("No Restalker on your PC yet?")
                         Column(Modifier.fillMaxWidth().padding(16.dp).testTag("getpc")) {
-                            Text("Restalker for Windows watches every store (Amazon, Target, Walmart, Best Buy, GameStop) and the restock trackers all day, " +
-                                "and tells this phone at once. It is free, and each one works on its own too.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
-                            listOf("Type your e-mail address below, tap E-mail me the link, and send the message your mail app shows.", "On the PC, open the e-mail and the link: the page has the download and the 4 start-up steps.",
-                                "In Restalker on the PC click Phone - it shows a code.", "Here, tap Scan a QR code (above) and point the phone at it. Your products here go to the PC.")
+                            Text("Restalker for Windows watches every store and the trackers all day, and tells this phone at once. Free.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
+                            listOf("E-mail yourself the link (below).", "Open it on the PC and install.", "On the PC click Phone - it shows a code.", "Here, tap Scan a QR code (above).")
                                 .forEachIndexed { i, t -> Text("${i + 1}. $t", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Ink, modifier = Modifier.padding(top = 4.dp)) }
                             // 1.1.15 (owner, 2026-12-05: "the phone app should have a way to push a download link to users PCs ... prompt the
                             // user for an email address ... it should still require manual device linking"): the address is typed right here
@@ -2024,18 +2073,19 @@ class MainActivity : ComponentActivity() {
                 var paLink by remember { mutableStateOf("") }
                 var paErr by remember { mutableStateOf("") }
                                 Section("amazon", "Amazon, buying and this phone", listOf(if (signed) "Signed in" else "Not signed in",
-                    if (!st.buying) "buying off" else if (st.practice) "practice (nothing is bought)" else "real purchases",
+                    if (!st.buying) "buying off" else "buying on",
                     "looks every ${if (st.intervalSec >= 180) "3 min" else "${st.intervalSec} s"}", if (batt) "" else "battery not allowed").filter { it.isNotEmpty() }.joinToString(" · "),
                     summaryColor = if (signed && batt) Look.Muted else Look.Red, attn = "amazon") {
                     // 1.1.4: how watching works and what it is doing right now (moved here from the Watch tab's banner)
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("watch-how")) {
                         Text("Watching", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        val nowLine = if (!st.watching) "Stopped: nothing is watched or bought until you press Start watching (Watch tab)."
-                            else "Right now: " + (WatchService.instance?.notifier?.lastStatus?.ifBlank { null } ?: "starting...")
-                        Text(nowLine, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, maxLines = 4, modifier = Modifier.testTag("status"))
-                        Text("Watching runs in the background - also after you close the app or swipe it away. Stop watching (Watch tab) ends it.",
-                            fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, modifier = Modifier.padding(top = 4.dp).testTag("watch-hint"))
-                        if (DeskLink.get().linked()) Text(DeskLink.role().let { r -> if (r != "here") "Desktop linked: this device watches; ${DeskLink.roleWords(r)} (Linked devices)." else "Desktop linked: this device buys." },
+                        // 1.1.19 (owner, 2026-12-14: "the user doesn't need full explanations of this, just status: actively watching, or
+                        // not watching, or armed"): one word of status - what it is doing this minute stays on the Watch tab's report
+                        val armed = st.watching && st.buying && remember(r) { store.products().any { it.buy && it.watch && it.cap > 0 } }
+                        val nowLine = "Status: " + (if (!st.watching) "not watching" else if (!com.restalker.mobile.core.WatchHours.inside(st, System.currentTimeMillis())) "waiting for your watch hours"
+                            else if (armed) "watching, armed to buy" else "watching")
+                        Text(nowLine, fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, maxLines = 1, modifier = Modifier.testTag("status"))
+                        if (DeskLink.get().linked()) Text(DeskLink.role().let { r -> if (r != "here") "This device watches; ${DeskLink.roleWords(r)}." else "This device buys." },
                             fontSize = 13.sp, lineHeight = 18.sp, color = Look.TealText, modifier = Modifier.padding(top = 4.dp).testTag("linkchip"))
                     }
                     HorizontalDivider(color = Look.Line)
@@ -2050,11 +2100,6 @@ class MainActivity : ComponentActivity() {
                     SwitchRow("Buy automatically", "Off = only messages, nothing is bought", st.buying, "buying") { on ->
                         store.setSettings { it.copy(buying = on) }; store.log("Buy automatically switched ${if (on) "ON" else "OFF"}.") }
                     HorizontalDivider(color = Look.Line)
-                    SwitchRow("Real purchases", if (st.practice) "Off = practice: every checkout stops before Place your order" else "On: products set to Buy are really ordered",
-                        !st.practice, "practice") { on ->
-                        if (!on) { store.setSettings { it.copy(practice = true) }; store.log("Practice mode switched ON (nothing is bought).") } else onRealAsk()
-                    }
-                    HorizontalDivider(color = Look.Line)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text("Look every", fontWeight = FontWeight.SemiBold, fontSize = 15.sp); Text("Faster uses more battery and data", fontSize = 12.sp, color = Look.Muted) }
                         listOf(60 to "60 s", 90 to "90 s", 180 to "3 min").forEach { (v, l) ->
@@ -2065,8 +2110,7 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color = Look.Line)
                     // 1.1.0 (owner, 2026-11-22: "throttle the system based on battery life. Use 50% and 25% battery life as the steps ...
                     // This should be a default setting but allowed to be changed by the user manually if they want to use more power")
-                    SwitchRow("Save battery when low", "Battery at 50% or less: looks every 5 min. At 25% or less: every 15 min. Not while charging. " +
-                        "A restock your PC or the crowd sees is still checked at once.", st.batterySave, "battsave") { on ->
+                    SwitchRow("Save battery when low", "Under 50% battery it looks every 5 min, under 25% every 15 min. Full pace while it charges.", st.batterySave, "battsave") { on ->
                         store.setSettings { it.copy(batterySave = on) }
                         store.log("Save battery when low switched ${if (on) "ON" else "OFF (full pace even when the battery is low)"}.")
                         WatchService.instance?.engine?.send(Engine.Cmd.Wake)
@@ -2093,9 +2137,7 @@ class MainActivity : ComponentActivity() {
                         if (st.hoursOn) {
                             HourRow("Start", st.hoursFrom, "hours-from") { v -> setHours { it.copy(hoursFrom = v) } }
                             HourRow("Stop", st.hoursTo, "hours-to") { v -> setHours { it.copy(hoursTo = v) } }
-                            Text("Outside these hours this device does not look or buy by itself (Check now and Buy now still work; a linked PC keeps going). " +
-                                "For a hard look overnight: set the night's hours here and choose Look every 60 s above.",
-                                fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
+                            Text("Outside these hours this device does not look or buy.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
                     HorizontalDivider(color = Look.Line)
@@ -2112,41 +2154,16 @@ class MainActivity : ComponentActivity() {
                         }
                         val used = remember(r) { try { WatchService.instance?.engine?.budget?.usedLastHour() } catch (e: Exception) { null } }
                         Text((if (used != null) "Used in the last hour: ${String.format(java.util.Locale.US, "%.1f", used / 1048576.0)} MB (limit ${com.restalker.mobile.core.DataBudget.perHour(st.dataTier) / 1048576} MB). " else "") +
-                            "The app's own looks slow down to stay inside it, on Wi-Fi and mobile data alike. Never slowed: a look that a tracker, your PC or another Restalker calls for, and a checkout.",
+                            "Alerts and checkouts are never slowed.",
                             fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(top = 4.dp).testTag("data-used"))
                     }
                     HorizontalDivider(color = Look.Line)
-                    SwitchRow("Wi-Fi only", "Saves mobile data", st.wifiOnly, "wifionly") { on -> store.setSettings { it.copy(wifiOnly = on) }; store.log("Wi-Fi only switched ${if (on) "ON" else "OFF"}.") }
-                    SubHead("Practice checkout")
-                    Column(Modifier.fillMaxWidth().padding(16.dp).testTag("practice-any")) {
-                        Text("Tests the whole checkout on this phone, without the PC: paste a link of ANY Amazon item that is in stock (a cheap one is fine). " +
-                            "It goes all the way to \"Place your order\" and stops there - nothing is bought, and the item is not added to your list.",
-                            fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp)
-                        OutlinedTextField(paLink, { paLink = it; paErr = "" }, label = { Text("Amazon link or product code") }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("pa-link"))
-                        if (paErr.isNotEmpty()) Text(paErr, color = Look.Red, fontSize = 12.sp, modifier = Modifier.testTag("pa-err"))
-                        var paAt by remember { mutableLongStateOf(0L) }
-                        val paBusy = working(paAt, 180_000) { System.currentTimeMillis() - paAt > 3_000 && WatchService.instance?.engine?.idle() != false }
-                        Button(colors = Look.btn(), enabled = !paBusy, onClick = {
-                            paAt = System.currentTimeMillis()
-                            val t = paLink
-                            Thread {
-                                val a = Asin.resolve(t) { u -> followOnce(u) }
-                                runOnUiThread {
-                                    if (a == null) paErr = "That is not an Amazon product link or code."
-                                    else { paErr = ""; WatchService.cmd(this@MainActivity, "practiceany", a); store.log("Practice checkout asked for $a.") }
-                                }
-                            }.start()
-                        }, modifier = Modifier.padding(top = 8.dp).testTag("pa-go")) { if (paBusy) Spinner("busy-pa"); Text(if (paBusy) "Running..." else "Run the practice") }
-                        if (!signed) Text("Sign in to Amazon first (above).", color = Look.AmberText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    }
+                    SwitchRow("Wi-Fi only", "Nothing is looked at on mobile data", st.wifiOnly, "wifionly") { on -> store.setSettings { it.copy(wifiOnly = on) }; store.log("Wi-Fi only switched ${if (on) "ON" else "OFF"}.") }
                     SubHead("This phone")
                     // 1.7 (owner: "Why do i have to manually download everything still?") / 2.9: says exactly whether Android will still ask (and why)
                     // 1.0.7: the Google Play edition never updates itself - Google Play does; nothing to switch
-                    if (BuildConfig.PLAY) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("autoupdate")) {
-                        Text("Updates", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text(Updater.modeText("play"), fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted)
-                    } else
+                    // (1.1.19, owner: "The updates section appears to be completely useless" - Google Play updates that edition; nothing to show)
+                    if (!BuildConfig.PLAY)
                     SwitchRow("Update by itself", (Updater.modeText(Updater.mode(this@MainActivity)) + " " + Updater.state).trim(), st.autoUpdate, "autoupdate") { on ->
                         store.setSettings { it.copy(autoUpdate = on) }; store.log("Updating by itself switched ${if (on) "ON" else "OFF"}."); if (on) Updater.tick(this@MainActivity, force = true, explicit = true) }
                     if (!BuildConfig.PLAY) {
@@ -2154,8 +2171,7 @@ class MainActivity : ComponentActivity() {
                         // changeable in the app settings")
                         val canOpen = Build.VERSION.SDK_INT < 29 || AndroidSettings.canDrawOverlays(this@MainActivity)
                         SwitchRow("Open again after an update",
-                            if (canOpen) "When an update installs while this screen is open, Restalker opens again by itself."
-                            else "After an update you get a notification - tap it to open Restalker again. Android lets an app open itself only when \"Display over other apps\" is allowed for it.",
+                            if (canOpen) "Restalker opens again by itself after an update." else "Needs \"Display over other apps\" - tap below.",
                             st.reopenAfterUpdate, "reopen") { on -> store.setSettings { it.copy(reopenAfterUpdate = on) } }
                         if (!canOpen && st.reopenAfterUpdate) TextButton(onClick = {
                             try { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (e: Exception) { } },
@@ -2165,7 +2181,7 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         // 1.0.4 (owner: "I'm not sure I understand "watching all day""): said in plain words - this is the phone's battery
                         // setting that lets the app keep running in the background (without it Android puts it to sleep)
-                        Step(batt, if (batt) "Android lets Restalker keep running in the background (battery setting)" else "Android may put Restalker to sleep - allow it to keep running (battery setting)", "Allow") { openBattery() }
+                        Step(batt, if (batt) "Allowed to keep running" else "Android may put Restalker to sleep - allow it to keep running", "Allow") { openBattery() }
                         if (!batt && BuildConfig.PLAY) Text(BATTERY_HOW, fontSize = 12.sp, color = Look.Muted)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { openBrowser(null) }, modifier = Modifier.testTag("browser")) { Text("Show browser") }
@@ -2177,25 +2193,22 @@ class MainActivity : ComponentActivity() {
                 // it is primary)"): Target, Walmart, Best Buy, GameStop - a section of their own, so "Settings, Other stores" (said in every
                 // message about them) is found at once. Looking there is on; BUYING there is off for every store until you switch it on
                 // (after signing in there) - nothing about your purchases changes by itself
-                                Section("stores", "Other stores", if (!st.storesWatch) "Not looked at by this device - only what your PC or other Restalkers report"
+                                Section("stores", "Other stores", if (!st.storesWatch) "Not looked at by this device"
                     else com.restalker.mobile.core.Stores.ALL.filter { it.key in st.storeBuy }.map { it.name }.let { on ->
-                        "Target, Walmart, Best Buy, GameStop · " + if (on.isEmpty()) "only tells you (buying is off at all four)" else "buys at " + on.joinToString(", ") },
+                        if (on.isEmpty()) "Alerts only - buying is off" else "Buys at " + on.joinToString(", ") },
                     summaryTag = "stores-summary") {
-                    Text("Target, Walmart, Best Buy and GameStop. Amazon always comes first. This device looks at your watched products there " +
-                        "when no PC of yours is watching (a PC reads them far more often and this device shows its readings), and tells you about a restock.",
-                        fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).testTag("stores-note"))
-                    SwitchRow("Look at the other stores", "Off = only what your PC or other Restalkers report is shown", st.storesWatch, "stores-watch") { on ->
+                    SwitchRow("Look at the other stores", "Target, Walmart, Best Buy, GameStop", st.storesWatch, "stores-watch") { on ->
                         store.setSettings { it.copy(storesWatch = on) }; store.log("Look at the other stores switched ${if (on) "ON" else "OFF"}.")
                         WatchService.instance?.engine?.send(Engine.Cmd.Wake) }
-                    SwitchRow("... also on mobile data", "Off = only on Wi-Fi. On: at most 3 MB an hour is spent on store pages there (15 while charging on Wi-Fi, 6 on battery)", st.storesOnData, "stores-data") { on ->
-                        store.setSettings { it.copy(storesOnData = on) }; store.log("Other stores on mobile data switched ${if (on) "ON" else "OFF"}.") }
                     for (sx in com.restalker.mobile.core.Stores.ALL) {
                         val buysHere = sx.key in st.storeBuy
                         HorizontalDivider(color = Look.Line)
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 44.dp).testTag("store-${sx.key}"), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(sx.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text(if (buysHere) "Buys here: products set to Buy, at or under your cap, shipped (never store pickup)" else "Only tells you - nothing is bought here",
+                                // (1.1.19, owner: "the store names should be linked to open the page" - e.g. to pass Walmart's human check)
+                                Text(sx.name + " ›", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Look.Navy,
+                                    modifier = Modifier.clickable { openBrowser("https://www.${sx.host}/") }.testTag("store-open-${sx.key}"))
+                                Text(if (buysHere) "Buys here" else "Alerts only",
                                     fontSize = 12.sp, lineHeight = 16.sp, color = if (buysHere) Look.TealText else Look.Muted)
                                 // (what stands in the way there right now: its robot check, a sign-in, its word about the payment)
                                 val held = remember(r, st) { try { WatchService.instance?.engine?.storeNote(sx.key) } catch (e: Exception) { null } }
@@ -2210,9 +2223,7 @@ class MainActivity : ComponentActivity() {
                             }, modifier = Modifier.testTag("store-buy-${sx.key}"), colors = Look.sw())
                         }
                     }
-                    Text("Switch a store on only after you signed in there (Sign in - tick \"Keep me signed in\"; the app never types a password). " +
-                        "A store's robot check is never answered and a card's security code is never kept or typed by the app: you are told, and you finish it yourself. " +
-                        "While a linked PC buys, the PC does these stores and this device only tells you.",
+                    Text("Sign in first, then switch the store on. Shipped orders only.",
                         fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp).testTag("stores-rules"))
                 }
                 // ---- 2.12: notifications - which kinds, and the watching notice
@@ -2247,7 +2258,7 @@ class MainActivity : ComponentActivity() {
                                         r == null -> "The list could not be read - check the internet and try again."
                                         r.added == 0 && newest -> "Nothing new - you have the newest products already (${r.already})."
                                         r.added == 0 -> "Nothing new - you have every product already (${r.already})."
-                                        else -> "${r.added} products added (not watched yet). Switch Watch on for the ones you want; set a cap only to buy."
+                                        else -> "${r.added} products added. Switch Watch on for the ones you want."
                                     }
                                     bump()
                                 }
@@ -2275,7 +2286,7 @@ class MainActivity : ComponentActivity() {
                     }
                     SubHead("Share Restalker")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("share"), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Another phone scans this code to download the app. (Your own tablet: install it there, then link it to the desktop the same way - all stay the same, and only one of them buys.)",
+                        Text("Another phone scans this code to download the app.",
                             fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 4.dp))
                         val qr = remember { qrBitmap(SHARE_URL, 480) }
                         if (qr != null) androidx.compose.foundation.Image(qr.asImageBitmap(), contentDescription = "Download page QR code",
@@ -2288,8 +2299,7 @@ class MainActivity : ComponentActivity() {
                         // user manually allowed it some other automated feature denied it"): that is Samsung's Auto Blocker (on by default
                         // on new Galaxy phones; it refuses every app from outside the store, also after "allow"). No app can switch it
                         // off - so the way round it stands here, where the code is shown, and at the top of the download page.
-                        if (!BuildConfig.PLAY) Text("The other phone says the install is blocked? Newer Samsung phones do that. On that phone: Settings > Security and privacy > Auto Blocker > off. " +
-                            "Install Restalker, then switch Auto Blocker back on.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp,
+                        if (!BuildConfig.PLAY) Text("Install blocked on a Samsung? On that phone: Settings > Security and privacy > Auto Blocker > off. Install, then switch it back on.", fontSize = 12.sp, color = Look.Muted, lineHeight = 16.sp,
                             modifier = Modifier.padding(top = 4.dp).testTag("share-blocked"))
                     }
                 }
@@ -2297,7 +2307,7 @@ class MainActivity : ComponentActivity() {
                                 Section("about", "Help and about", "Restalker Mobile v" + shownVersion() + (if (DeskLink.master()) " · master" else "") + " · problems, words used", mascot = true) {
                     // 1.0.4 (owner: "a generic message to allow automatic reporting, and sending a manual report")
                     SwitchRow("Send problem reports automatically",
-                        if (Reporter.direct()) "When something goes wrong - at most one every 2 hours (nothing personal is sent)" else "When something goes wrong - looked at once a day. Sent: $REPORT_WHAT.", st.autoReport, "autoreport") { on ->
+                        "", st.autoReport, "autoreport") { on ->
                         store.setSettings { it.copy(autoReport = on, reportAsked = true) }; store.log("Automatic problem reports switched ${if (on) "ON" else "OFF"}.") }
                     HorizontalDivider(color = Look.Line)
                     Row(Modifier.fillMaxWidth().clickable { report() }.padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("report"),
@@ -2323,7 +2333,7 @@ class MainActivity : ComponentActivity() {
                         }.padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("diag"), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Send diagnostics yourself", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text("The same file as a report, handed to an app you choose (mail, Drive, a chat) - for when a report cannot be sent", fontSize = 13.sp, color = Look.Muted)
+                            Text("The same file as a report, sent with an app you choose", fontSize = 13.sp, color = Look.Muted)
                         }
                         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
                     }
@@ -2364,7 +2374,7 @@ class MainActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Support Restalker" + if (RkApp.supporter()) "  \u2605 thank you" else "", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text("Restalker is free and has no adverts. If you want to help keep it that way: it is up to you, and nothing in the app depends on it.",
+                                Text("Restalker is free and has no adverts. Supporting it is up to you.",
                                     fontSize = 13.sp, color = Look.Muted, lineHeight = 17.sp)
                             }
                             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
@@ -2381,15 +2391,10 @@ class MainActivity : ComponentActivity() {
                     }
                     HorizontalDivider(color = Look.Line)
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("about")) {
-                        Text("Restocks of sought-after Magic products often last only minutes, and no single phone or PC can look at every store all " +
-                            "the time. When you share with the Restalker crowd, each device that spots a product from the central list in stock tells " +
-                            "every other Restalker right away - so we all see more restocks, sooner, without each of us checking every store. Only the " +
-                            "product, the store, the price and the time are shared: no names, accounts, orders or addresses. A sighting from the crowd " +
-                            "only makes your device look for itself - it buys only what it sees in stock under your own cap. The more devices share, " +
-                            "the better it works for everyone.",
+                        Text("Restocks of sought-after Magic products last minutes. Devices that share tell each other at once what they see in stock. " +
+                            "Only the product, the store, the price and the time are shared. Each device buys only what it sees itself.",
                             fontSize = 13.sp, lineHeight = 19.sp, color = Look.Ink, modifier = Modifier.testTag("about-text"))
-                        Text("Fair play: Restalker buys each product at most ${com.restalker.mobile.core.Limit.MAX} times, counting every linked device, so restocks " +
-                            "go to players rather than resellers.", fontSize = 12.sp, lineHeight = 17.sp, color = Look.Muted, modifier = Modifier.padding(top = 8.dp))
+                        Text("Fair play: at most ${com.restalker.mobile.core.Limit.MAX} of each product, counting every linked device.", fontSize = 12.sp, lineHeight = 17.sp, color = Look.Muted, modifier = Modifier.padding(top = 8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                             Text("Restalker Mobile v" + shownVersion() + (if (isBeta()) " (b = beta: newer than the version everyone has)" else "") +
                                 if (DeskLink.master()) " · master" else "", color = Look.Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f).testTag("about-version"))
@@ -2424,7 +2429,7 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { typing = false }) { Text("Cancel") } })
         }
         if (confirmUnlink) AlertDialog(onDismissRequest = { confirmUnlink = false }, title = { Text("Unlink this device?") },
-            text = { Text("This device leaves the link. It keeps its products and buys on its own again; products are no longer shared with it. Your other devices stay linked to each other.") },
+            text = { Text("This device leaves the link and keeps its products.") },
             confirmButton = { Button(colors = Look.btn(), onClick = { confirmUnlink = false; Thread { DeskLink.get().unlink(); runOnUiThread { bump() } }.start() }, modifier = Modifier.testTag("unlink-yes")) { Text("Unlink") } },
             dismissButton = { TextButton(onClick = { confirmUnlink = false }) { Text("Cancel") } })
     }
@@ -2437,6 +2442,8 @@ class MainActivity : ComponentActivity() {
     private var setScroll: androidx.compose.foundation.ScrollState? = null      // (the Settings page's own scrolling, and where the page begins on the screen)
     private var setTop = 0f
     private val warnOpen = mutableStateOf(false)            // 1.1.13: the warnings list (Watch, the banner)
+    private val shownTimes = androidx.compose.runtime.mutableStateListOf<String>()      // 1.1.19: Activity entries whose times are shown
+    private val linkFor = mutableStateOf<com.restalker.mobile.core.Warnings.W?>(null)      // 1.1.19: "Change link" of a warning
     private val removing = mutableStateOf<Pair<String, String>?>(null)      // 1.1.14: Linked devices, Remove (asked first)
     private val newOpen = mutableStateOf(false)             // 1.1.14: the new products of the central list (Watch, the banner)
     private val glossaryOpen = mutableStateOf(false)        // 1.1.12: the Glossary (Help and about) is folded until you open it
@@ -2549,22 +2556,22 @@ class MainActivity : ComponentActivity() {
     fun Glossary() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("glossary"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(
-                "Watch" to "Restalker looks at the product all day, shares what it sees with the other Restalkers, and tells you when it is in stock at or under your cap. Without a cap it tells you only when the product is back at or under its MSRP.",
-                "Buy" to "Restalker orders it by itself when it is in stock at or under your cap (one order, unless you chose 2 or 3) - at Amazon, and at the other stores you switched on.",
-                "Other stores" to "Target, Walmart, Best Buy and GameStop. Restalker looks there too and tells you. It buys there only at the stores you signed in to and switched on (Settings, Other stores).",
+                "Watch" to "Restalker looks at the product all day and tells you when it is in stock at or under your cap.",
+                "Buy" to "Restalker orders it by itself when it is in stock at or under your cap.",
+                "Other stores" to "Target, Walmart, Best Buy and GameStop. It buys there only where you signed in and switched the store on.",
                 "Cap" to "The most you will pay. Needed only to buy.",
                 "In stock" to "Seen for sale - by this device, your PC or another Restalker.",
                 "In stock now" to "Seen for sale in the last 6 hours. Older than that it says \"Was in stock\" in grey.",
-                "Last seen ... ago" to "How old the newest reading is - from this phone, your PC or the other Restalkers, whichever is newest. A watched product is looked at all day; one that is not watched gets the network's reading when the app starts.",
+                "Last seen ... ago" to "How old the newest reading is - from this phone, your PC or other Restalkers.",
                 "In stock, over cap" to "For sale, but above your cap - not bought and no message.",
-                "⚠ no cap" to "The product is watched without a price cap: no restock message for it (only at or under its MSRP). Set a cap to be told at your price, or clear the sign in the list of warnings.",
-                "✱ (a small star)" to "You muted this product: no restock or price-drop message for it. Switch Mute off on its page.",
+                "⚠ no cap" to "No price cap: no restock alert for it. Set a cap to be told at your price.",
+                "✱ (a small star)" to "You muted this product: no alerts for it.",
                 "Missed (sold out)" to "It sold out before the order went through. Nothing was bought.",
                 "Checkout (2 tries)" to "Restalker tried twice during the same restock.",
                 "Another of your devices buys it" to "Your PC or another linked phone is the one that orders; this one stands by.",
-                "Stalkers active now" to "Every phone, tablet and PC running Restalker and sharing right now - all hunting restocks together. The same number on every device.",
-                "Heard ... ago" to "When a linked device last gave a sign of life (it says \"I am here\" every 15 minutes).",
-                "Watch hours" to "The times of day this device watches by itself (Settings, Amazon, buying and this phone). All day unless you set them.",
+                "Stalkers active now" to "Every device running Restalker and sharing right now.",
+                "Heard ... ago" to "When a linked device was last heard.",
+                "Watch hours" to "The times of day this device watches by itself.",
                 "b (as in v1.0.2b)" to "A beta: a version only your own devices have until you release it to everyone.",
             ).forEach { (w, m) ->
                 Text(androidx.compose.ui.text.buildAnnotatedString {
@@ -2588,8 +2595,8 @@ class MainActivity : ComponentActivity() {
                 Thread { val n = Relay.linkedName(); if (n != null) runOnUiThread { linkedName = n; RkApp.store().writeFile("discord_name.txt", n) } }.start()
             }
             Column(Modifier.fillMaxWidth().padding(16.dp).testTag("discord")) {
-                Text(if (sharing) "Your device shares the restocks it sees with the Restalker crowd; the ones 2 or more devices confirm are posted on the Restalker Discord - with pings for the sets and stores people follow."
-                    else "Sharing with the Restalker crowd is off (below), so your device's restocks do not reach the Discord. You can still join and get its pings.",
+                Text(if (sharing) "Restocks that 2 or more devices confirm are posted on the Restalker Discord."
+                    else "Sharing is off (below), so your restocks do not reach the Discord.",
                     fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, modifier = Modifier.testTag("discord-sharing"))
                 Text("Discord is optional - Restalker works the same without it.", fontSize = 12.sp, color = Look.Muted, modifier = Modifier.padding(top = 6.dp))
                 FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2607,7 +2614,7 @@ class MainActivity : ComponentActivity() {
                     Text("In the Restalker Discord server, type:", fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
                     Text("/link $c", fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Look.Navy,
                         modifier = Modifier.padding(top = 4.dp).testTag("discord-code"))
-                    Text("The code works for 15 minutes. Connecting gives you the Restalker user role there; nothing else is shared.", fontSize = 12.sp, color = Look.Muted)
+                    Text("The code works for 15 minutes.", fontSize = 12.sp, color = Look.Muted)
                 }
                 if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = Look.Red, modifier = Modifier.padding(top = 6.dp))
             }
@@ -2639,22 +2646,22 @@ class MainActivity : ComponentActivity() {
             store.setSettings { it.copy(nRestock = on) }; store.log("Restock messages switched ${if (on) "ON" else "OFF"}.") }
         HorizontalDivider(color = Look.Line)
         // 1.0.4 (owner: "the alert option should include things that are under our cap as well ... watched but not armed")
-        SwitchRow("Price drops", "A watched product gets at least 5% cheaper - over your cap, or under it when it is not set to Buy", st.nDrop, "n-drop") { on ->
+        SwitchRow("Price drops", "A watched product gets at least 5% cheaper", st.nDrop, "n-drop") { on ->
             store.setSettings { it.copy(nDrop = on) }; store.log("Price drop messages switched ${if (on) "ON" else "OFF"}.") }
         HorizontalDivider(color = Look.Line)
-        SwitchRow("Purchases", "Bought (or not), and practice checkouts", st.nBuy, "n-buy") { on ->
+        SwitchRow("Purchases", "Bought, or not bought", st.nBuy, "n-buy") { on ->
             store.setSettings { it.copy(nBuy = on) }; store.log("Purchase messages switched ${if (on) "ON" else "OFF"}.") }
         HorizontalDivider(color = Look.Line)
         SwitchRow("When it needs you", if (st.nNeed) "Sign in, Amazon's \"is it you\" check, an order to look at" else "Off: a sign-in or a robot check can then stop it without you knowing",
             st.nNeed, "n-need") { on -> store.setSettings { it.copy(nNeed = on) }; store.log("\"Needs you\" messages switched ${if (on) "ON" else "OFF"}.") }
         HorizontalDivider(color = Look.Line)
         // 2.15: the red marks of things that need you - back every day while not done (owner: "unless the user manually disables the option")
-        SwitchRow("Remind me daily", "The red marks of things that need you come back each day until they are done", st.attnDaily, "attn-daily") { on ->
+        SwitchRow("Remind me daily", "Red marks come back each day until done", st.attnDaily, "attn-daily") { on ->
             store.setSettings { it.copy(attnDaily = on) }; attnTick.intValue++ }
         HorizontalDivider(color = Look.Line)
         // the watching notice (1.5 / 2.0 / 2.12): Android requires a notice while an app watches all day
         SwitchRow("Show a \"watching\" icon", if (st.runIcon) "An icon at the top while it watches" else
-            "No icon, no sound, not on the lock screen - just a line at the very bottom of your notifications",
+            "Off: no icon and no sound",
             st.runIcon, "runicon") { on ->
             store.setSettings { it.copy(runIcon = on, noticeHidden = if (on) false else it.noticeHidden) }; store.log("Running icon switched ${if (on) "ON" else "OFF"}.")
             WatchService.instance?.notifier?.refreshNotice()
@@ -2664,18 +2671,6 @@ class MainActivity : ComponentActivity() {
         // program is running so I don't think I need this to continue to pop up"): Android puts the notice up again each time watching
         // starts (an update, a restart) and an app may not take its own down - a swipe only hides it until then. The phone's own switch
         // for it is the one thing that keeps it away: this row opens that page, and says when it is done.
-        val noticeOff = try { Notifier.noticeOff(this@MainActivity) } catch (e: Exception) { false }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("\"Restalker is watching\" notice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text(if (noticeOff) "✓ Switched off for good - Restalker keeps watching without it."
-                    else "Android shows it again each time watching starts (after an update or a restart). To switch it off for good: tap Hide it, then turn off the switch on the page that opens. Watching goes on.",
-                    fontSize = 12.sp, color = if (noticeOff) Look.Good else Look.Muted, lineHeight = 16.sp, modifier = Modifier.testTag("notice-state"))
-            }
-            if (Build.VERSION.SDK_INT >= 26) OutlinedButton(onClick = {
-                try { startActivity(Notifier.noticeSettings(this@MainActivity)) } catch (e: Exception) { openNotifSettings() }
-            }, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 44.dp).testTag("notice-off")) { Text(if (noticeOff) "Show it" else "Hide it", fontSize = 13.sp, maxLines = 1) }
-        }
         FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { Notifier.test(this@MainActivity); store.log("Test message sent.") }, modifier = Modifier.testTag("testmsg")) { Text("Test message") }
         }
@@ -2691,9 +2686,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxWidth().then(if (inSection) Modifier else Modifier.background(Color.White, Look.card)).padding(16.dp).testTag("alerts")) {
             if (!inSection) Text("Alerts on any device (ntfy)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             if (ch == null) {
-                Text("Not needed on a device with this app: it shows its own alerts, and your linked PC's too. This is for a phone, tablet " +
-                    "or PC WITHOUT Restalker - your restock, purchase and \"needs you\" alerts there, with the free ntfy app. One code for you, " +
-                    "the same on every device you link.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, modifier = Modifier.padding(top = 4.dp).testTag("alerts-why"))
+                Text("For a device WITHOUT Restalker: your alerts there, with the free ntfy app.", fontSize = 13.sp, lineHeight = 18.sp, color = Look.Muted, modifier = Modifier.padding(top = 4.dp).testTag("alerts-why"))
                 Button(onClick = {
                     store.setSettings { it.copy(alertTopic = com.restalker.mobile.core.NtfyAlerts.make(), alertsOn = true) }
                     store.log("ntfy alerts set up (your own alert code - linked devices use the same one)."); bump()
@@ -2722,7 +2715,7 @@ class MainActivity : ComponentActivity() {
                     store.log("ntfy alerts: a test alert was sent.")
                 }, modifier = Modifier.heightIn(min = 44.dp).testTag("alerts-test")) { Text("Test") }
             }
-            SwitchRow("Send this device's alerts there", if (fromPc) "Your PC sends its own alerts there too; this device adds its purchases and the ones that need you."
+            SwitchRow("Send this device's alerts there", if (fromPc) "Your PC sends its alerts there too."
                 else "Restocks, purchases and \"needs you\" from this device.", st.alertsOn, "alerts-on") { on ->
                 store.setSettings { it.copy(alertsOn = on) }; store.log("ntfy alerts switched ${if (on) "ON" else "OFF"}."); bump() }
         }

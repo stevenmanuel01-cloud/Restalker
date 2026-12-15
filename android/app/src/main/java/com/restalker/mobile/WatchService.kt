@@ -65,8 +65,9 @@ class WatchService : Service() {
             otherPhoneBuys = { DeskLink.get().otherPhoneBuys() },
             buyerMode = { if (DeskLink.get().linked()) RkApp.store().settings().buyMode else "solo" },     // (not linked: this phone buys)
             pcVerdict = { a -> GoListener.verdict(a) }, failover = { RkApp.store().settings().failover }, pcHanded = { DeskLink.get().pcHanded() },
-            onSighting = { a, pr -> CrowdNet.share(a, pr) },                    // 2.6: the Restalker crowd hears this phone's sightings
-            onStoreSighting = { a, st, pr -> CrowdNet.share(a, pr, st) },       // 1.1.11: ... and the ones at the other stores
+            // (1.1.19: a price far out of the product's own range is not shared - core PriceSense)
+            onSighting = { a, pr -> if (!(try { RkApp.store().products().firstOrNull { it.asin == a }?.let { com.restalker.mobile.core.PriceSense.outFor(it.copy(price = null), pr) } ?: false } catch (e: Exception) { false })) CrowdNet.share(a, pr) },                    // 2.6: the Restalker crowd hears this phone's sightings
+            onStoreSighting = { a, st, pr -> if (!(try { RkApp.store().products().firstOrNull { it.asin == a }?.let { com.restalker.mobile.core.PriceSense.outFor(it, pr, com.restalker.mobile.core.Stores.ofName(st)?.key) } ?: false } catch (e: Exception) { false })) CrowdNet.share(a, pr, st) },       // 1.1.11: ... and the ones at the other stores
             turn = { DeskLink.get().turnPlace() },                              // 1.1.9: your own phones take turns
             onOwn = { a, pr -> ownGo(a, pr) },                                  // 1.1.9: your own linked devices hear it at once
             deviceState = { deviceState(this) },                                // 1.1.10: screen on / off for the look times in the report

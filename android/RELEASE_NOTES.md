@@ -1,3 +1,28 @@
+# Restalker Mobile 1.1.19 (2026-12-14)
+- Target sign-in: Continue works. Target's page asks every browser a passkey question first and the app's window could not
+  answer. It answers now (you still sign in with your password), by three ways - if a press changes nothing, the window
+  opens again by the next way by itself.
+- Amazon: while it refuses the quick look, every watched product is still looked at by its page, as often as your data limit
+  pays for (it was: Buy products only, and none at all when other things had used the limit). The quick look is asked again
+  after 30 minutes, and that wait finds its own length. A tracker's or another user's alert is always looked at at once.
+- Amazon's "cannot be shipped" words at the checkout are not treated as your problem any more: that try ends at once and
+  the next way starts. No alert about your address.
+- Alerts and warnings are one short line (40 letters at most) with the product's name under it and a button that opens the
+  place to fix it.
+- A warning has its own buttons, and your answer is kept: "Amazon moved this product's page" - Use this page / Keep mine;
+  "product page not found" at a store - Stop watching here / Change link. One warning per matter, never raised again.
+- Trackers on this phone: only tracker apps are read (TrackaLacker, HotStock, any app whose name says restock tracker, and
+  apps you add). Every other app's notifications are dropped unread. A tracker's alert is passed to the other Restalkers
+  also when it names no store.
+- Activity: a product's restocks are counted per day, each entry says who noticed it (this phone, a tracker app, another
+  user, another user's tracker, your PC), and an alert that was gone when the phone looked is shown too.
+- A price far out of a product's range (a wrong $9,999 tag) no longer stretches the price bar, is not shared, and nobody
+  looks because of it.
+- Settings: shorter everywhere. Watch hours are typed. Practice checkouts, the Updates row (Google Play edition), the
+  stores' own mobile-data switch and the Hide button of the running notice are gone; the notice says "Restalker is running".
+  Wi-Fi only is the one switch for mobile data. A store's name opens the store.
+- All stores alike: a page that cannot be read is tried the other way first; a report goes out only when every way failed.
+
 # Restalker Mobile 1.1.18 (2026-12-13)
 - Amazon, a new way of watching (the PC's way). Until now every look was made by the browser that is signed in to your Amazon
   account, and Amazon answered it with its robot check after 20 to 50 looks - at any pace. Now the watching is done by a

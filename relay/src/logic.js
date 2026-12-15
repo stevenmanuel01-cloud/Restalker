@@ -514,7 +514,10 @@ export function wsIn(text, channels) {
 export const wsCapacity = (connectsPerDay, sendsPerDay, budget = 100_000) => Math.floor(budget / (connectsPerDay + sendsPerDay / 20));
 
 /** A sighting as the crowd line carries it (the devices' own message shape), and its key (one line per device, product, store, time). */
-export const crowdMsg = s => JSON.stringify({ v: 1, c: s.c, k: "s", a: s.a, s: s.s, st: "in", t: Math.round(s.t / 100) / 10, ...(s.p != null ? { p: s.p } : {}) });
+// (app 1.1.19: a tracker's alert that is handed on carries "src":"t" - "heard from a tracker, nobody SAW it". A device that knows the
+//  mark looks for itself and says so in its Activity; it does not keep the price as "what the network saw". An older app or PC
+//  does not know the mark and reads the line as it always has - a sighting to look into itself. Nothing else changes.)
+export const crowdMsg = s => JSON.stringify({ v: 1, c: s.c, k: "s", a: s.a, s: s.s, st: "in", t: Math.round(s.t / 100) / 10, ...(s.p != null ? { p: s.p } : {}), ...(s.hint ? { src: "t" } : {}) });
 export const crowdKey = s => `${s.c}|${s.a}|${s.s}|${Math.round(s.t / 1000)}`;
 
 // ------------------------------------------------------------------------------------------------ the owner's signed requests, notices

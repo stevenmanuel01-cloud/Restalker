@@ -28,7 +28,10 @@ object Crowd {
     private val ASIN = Regex("^B[0-9A-Z]{9}$")
     private val ID = Regex("^[0-9a-f]{12}$")
 
-    data class Msg(val k: String, val c: String, val a: String = "", val s: String = "", val st: String = "", val p: Double? = null, val t: Double = 0.0)
+    data class Msg(val k: String, val c: String, val a: String = "", val s: String = "", val st: String = "", val p: Double? = null, val t: Double = 0.0,
+                   /** 1.1.19: not a sighting - a tracker app on another Restalker's phone alerted for it (the relay marks it "src":"t"). An
+                    *  app or PC older than that reads it as a sighting, as it did since 1.1.9: both make the device look for itself. */
+                   val hint: Boolean = false)
 
     /** One message from the channel -> clean, or null (anything odd is dropped). Sightings must be fresh (within the hour). */
     fun clean(m: Map<String, Any?>?, nowS: Double): Msg? {
@@ -43,7 +46,7 @@ object Crowd {
                 val st = m["st"].asStr() ?: return null
                 val t = m["t"].asDouble() ?: return null
                 if (!ASIN.matches(a) || s !in STORES || st !in setOf("in", "out") || Math.abs(nowS - t) > 3600) return null
-                return Msg("s", c, a, s, st, m["p"].asDouble()?.takeIf { it > 0 && it < 100000 }, t)
+                return Msg("s", c, a, s, st, m["p"].asDouble()?.takeIf { it > 0 && it < 100000 }, t, hint = m["src"].asStr() == "t")
             }
         }
         return null
@@ -95,6 +98,8 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
     /** ntfy's json lines -> contributors counted; a fresh in-stock sighting on Amazon by another contributor, of a product in [mine],
      *  makes [look](asin) run (once per product in LOOK_GAP_MS, LOOKS_PER_HOUR in all). -> the products looked at. */
     val lastPrice = HashMap<String, Double?>()
+    /** 1.1.19: the newest line about that product was a tracker's alert heard by another Restalker - not a sighting. */
+    val lastHint = HashMap<String, Boolean>()
     fun take(lines: List<String>, mine: Set<String>, storeLook: ((String, String, Double?) -> Boolean)? = null, look: (String) -> Boolean): List<String> =
         takeEvents(lines.mapNotNull { MiniJson.obj(it) }, mine, false, look, storeLook)
 
@@ -132,6 +137,7 @@ class CrowdState(private val store: Store, private val clock: () -> Long = { Sys
             if (now - (looked[m.a] ?: 0L) < Crowd.LOOK_GAP_MS || hour.size >= Crowd.LOOKS_PER_HOUR) continue
             looked[m.a] = now; hour += now
             lastPrice[m.a] = m.p                                  // (1.1.9: the price the other Restalker saw - CrowdNet hands it on)
+            lastHint[m.a] = m.hint
             if (look(m.a)) out += m.a
         }
         save()

@@ -34,7 +34,10 @@ object CapStep {
      *  price now, the cap, the MSRP, the TCG price and the other stores' current listings [listings] - so the marks spread over the bar
      *  instead of bunching in a corner. Rounded to an easy step ($5 / 10 / 25 / 50 / 100 by how wide it is). */
     fun range(now: Double?, cap: Double, msrp: Double?, tcg: Double?, listings: List<Double> = emptyList()): Pair<Double, Double> {
-        val vals = (listOf(now, cap, msrp, tcg) + listings).mapNotNull { v -> v?.takeIf { it.isFinite() && it > 0 && it < 100000 } }
+        // 1.1.19 (the owner's Kamigawa box, 2026-12-14: a wrong $9,999 at one store made the bar run to $12,500 and bunched every
+        // other mark in a corner): a price that is far out of the product's own range does not stretch the bar (PriceSense)
+        val sane = PriceSense.sane(listOfNotNull(now) + listings, listOfNotNull(msrp, tcg))
+        val vals = (listOf(cap, msrp, tcg) + sane).mapNotNull { v -> v?.takeIf { it.isFinite() && it > 0 && it < 100000 } }
         if (vals.isEmpty()) return 0.0 to 50.0
         val lo0 = vals.min() * 0.75; val hi0 = vals.max() * 1.25
         val w = hi0 - lo0
@@ -49,5 +52,37 @@ object CapStep {
         listOfNotNull(now, cap, msrp, tcg, high).filter { it.isFinite() && it > 0 && it < 100000 }.maxOrNull() ?: 0.0
     /** The highest price seen for [p] apart from its own listing: every store's last price and TCG's market prices of the last 3 months. */
     fun high(p: Product, tcgHist: List<Pair<Long, Double>>): Double? =
-        (p.others.mapNotNull { it["pr"].asDouble() } + tcgHist.map { it.second } + listOfNotNull(p.dPr)).filter { it > 0 && it < 100000 }.maxOrNull()
+        PriceSense.sane(p.others.mapNotNull { it["pr"].asDouble() } + listOfNotNull(p.dPr), PriceSense.anchors(p) + tcgHist.map { it.second }).plus(tcgHist.map { it.second }).filter { it > 0 && it < 100000 }.maxOrNull()
+}
+
+/**
+ * 1.1.19 (owner, 2026-12-14: "There is an incorrect price tag of $9,999 at walmart which has already been reported as wrong and should
+ * not be affecting our metrics ... You have enough data points with other stores and restock events to know that a $10k price is
+ * well out of the range ... devise a way to make sure this doesn't happen again"): ONE rule for every store, every product and
+ * every price that comes in from another device. A price is OUT OF RANGE when it is more than TIMES the MIDDLE of everything else
+ * that is known for that product - its MSRP, its TCG market price, the other stores' prices, the price your PC or the network
+ * last saw (with only ONE other figure known: more than ALONE_TIMES that). Such a price is still shown where it was read (it IS what that store says), but it does not stretch the price
+ * bar, is not shared with the other Restalkers, is not kept as "what the network saw", and nobody looks because of it.
+ * With nothing else known for a product there is nothing to judge by: the price counts. Pure: CoreTests.
+ */
+object PriceSense {
+    const val TIMES = 3.0
+    private fun ok(v: Double?) = v != null && v.isFinite() && v > 0 && v < 100000
+    fun middle(v: List<Double>): Double? { val s = v.filter { ok(it) }.sorted(); return if (s.isEmpty()) null else if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2 }
+    /** [price] against everything [else_] known for the product. */
+    fun out(price: Double?, else_: List<Double>): Boolean {
+        val m = middle(else_) ?: return false
+        // (one other figure alone is thin ground - a low cap, an old price: then only a price ALONE_TIMES over it is out of range)
+        return ok(price) && price!! > m * (if (else_.count { ok(it) } >= 2) TIMES else ALONE_TIMES)
+    }
+    const val ALONE_TIMES = 10.0
+    /** Of [prices], the ones in range - each judged against [anchors] and the other prices. */
+    fun sane(prices: List<Double>, anchors: List<Double>): List<Double> =
+        prices.filterIndexed { i, x -> ok(x) && !out(x, anchors + prices.filterIndexed { j, _ -> j != i }) }
+    /** What is known for [p] apart from any one store's price. */
+    fun anchors(p: Product): List<Double> = listOfNotNull(p.msrp, p.tcg).filter { ok(it) }      // (not your cap: that is your wish, not a price anybody asked)
+    /** Everything known for [p] ([besides]: that store's own row is left out). */
+    fun known(p: Product, besides: String? = null): List<Double> = anchors(p) + listOfNotNull(p.price, p.dPr, p.nPr).filter { ok(it) } +
+        p.others.filter { besides == null || Stores.ofUrl(it["u"].asStr())?.key != besides }.mapNotNull { it["pr"].asDouble() }.filter { ok(it) }
+    fun outFor(p: Product, price: Double?, besides: String? = null): Boolean = out(price, known(p, besides))
 }

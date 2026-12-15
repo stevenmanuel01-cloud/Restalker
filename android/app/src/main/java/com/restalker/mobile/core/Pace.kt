@@ -26,7 +26,14 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
             m["steps"].asList().mapNotNull { it.asStr() }.takeLast(KEEP).forEach { steps.addLast(it) }
             // 1.1.18 (the owner's phones stood at 180 s: 1.1.16 made the gap longer at every ROBOT answer, which had nothing to do
             // with the pace - refused at every gap from 10 to 180 s alike): a gap that grew that way starts again, once
-            if (m["v"].asLong() != 18L && gapMs > START_MS) { note("1.1.18: the gap had grown to ${gapMs / 1000} s by robot answers - back to ${START_MS / 1000} s (from now on only Amazon's \"busy\" makes it longer)"); gapMs = START_MS; holdUntil = 0L; triedAt = 0L }
+            // 1.1.19 (the owner's phone, 2026-12-13: after that one-time reset the OLD "accepted since" clock still stood, so the very
+            // next good answer counted as "a day without a refusal" and the phone tried 5 s - refused a minute later): a gap that
+            // is changed by the app itself starts its day anew; a try that was running then is taken back, once
+            if ((m["v"].asLong() ?: 0L) < 19L) {
+                if (triedAt > 0 && now() - triedAt < DAY_MS && gapMs < START_MS) { note("1.1.19: the try at ${gapMs / 1000} s came from a wrong clock - back to ${START_MS / 1000} s"); gapMs = START_MS }
+                okSince = now(); triedAt = 0L
+            }
+            if ((m["v"].asLong() ?: 0L) < 18L && gapMs > START_MS) { note("1.1.18: the gap had grown to ${gapMs / 1000} s by robot answers - back to ${START_MS / 1000} s (from now on only Amazon's \"busy\" makes it longer)"); gapMs = START_MS; holdUntil = 0L; triedAt = 0L; okSince = now() }
         }
     }
     private fun note(what: String) { steps.addLast(java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(now())) + " " + what); while (steps.size > KEEP) steps.removeFirst() }
@@ -52,7 +59,7 @@ class AmzPace(private val now: () -> Long, saved: String? = null) {
         note("accepted for a day at ${was / 1000} s - trying ${gapMs / 1000} s")
         return true
     }
-    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("gap" to gapMs, "ok" to okSince, "tried" to triedAt, "hold" to holdUntil, "n" to refusals, "v" to 18L, "steps" to steps.toList()))
+    fun save(): String = MiniJson.write(linkedMapOf<String, Any?>("gap" to gapMs, "ok" to okSince, "tried" to triedAt, "hold" to holdUntil, "n" to refusals, "v" to 19L, "steps" to steps.toList()))
     fun text(): String = "Amazon's pace (1.1.16) - one step slower when Amazon says \"busy\", or shows its robot check and no fresh watching identity helps (1.1.18): this phone asks Amazon at most once every ${gapMs / 1000} s (it starts at ${START_MS / 1000} s; " +
         "${STEP_MS / 1000} s slower each time Amazon says busy, one try ${STEP_MS / 1000} s faster after a day without one); slowed $refusals time(s)" +
         (if (now() < holdUntil) "; no faster try before " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(holdUntil)) else "") +

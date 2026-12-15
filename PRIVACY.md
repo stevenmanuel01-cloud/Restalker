@@ -1,6 +1,6 @@
 # Restalker privacy policy
 
-Last updated: November 30, 2026
+Last updated: December 14, 2026
 
 This policy covers **Restalker Mobile** (the Android app) and the **Restalker PC program**. Restalker watches products in online
 stores (Magic: The Gathering products on Amazon and, from version 1.1.11 of the app, at Target, Walmart, Best Buy and
@@ -98,8 +98,10 @@ Nothing is sold. Nothing is shared for advertising. All of it travels over encry
 - **Notifications** - to alert you.
 - **Notification access (optional, off until you switch it on)** - "Trackers on this phone": if you allow it in Android's own
   "Notification access" screen, Restalker hears the notifications of the other apps on this phone for one purpose only: to see
-  whether one is a restock alert about a product you watch (then it looks at that product at once). From version 1.1.9 every app is
-  heard once you allow it; each app that has shown a notification gets its own switch in Settings to turn it off. A notification
+  whether one is a restock alert about a product you watch (then it looks at that product at once). From version 1.1.19 only
+  tracker apps are read: the restock-tracker apps Restalker names (TrackaLacker, HotStock), any app whose own name says it is a
+  restock tracker, and apps you add yourself in Settings - each with a switch. A notification of any other app is dropped
+  unread; only that app's name is seen, so that you can add it as a tracker if you want. A tracker app's notification
   is checked in memory and dropped: its words are never stored and never sent anywhere. What can be passed on is only this: the
   product, the tracker app's name and the price in the alert - to your own linked devices (sealed between them), and, only if you
   share with the Restalker crowd, to the relay, which tells the other Restalkers watching that product to look too. Switch the

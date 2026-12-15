@@ -548,7 +548,7 @@ class Link(private val store: Store, private val net: LinkNet,
                 if (notes.isNotEmpty()) {
                     store.log("! Linked with your PC - ${n.n}: ${notes.joinToString("; ")}.")
                     // 1.1.13: ... and a warning on the product, kept until you clear it (Watch, the warnings in the banner)
-                    try { Warnings.add(store, a, n.n, "When this device was linked with your PC: ${notes.joinToString("; ")}.", (now * 1000).toLong()) } catch (e: Exception) { }
+                    try { Warnings.add(store, a, n.n, Warnings.words(Warnings.LINK, "", (if (Math.abs(old.c - n.c) >= 0.005) "cap \$${Engine.money(cap)}" else "") + (if (old.b != n.b) (if (Math.abs(old.c - n.c) >= 0.005) ", " else "") + "Buy off" else "")), (now * 1000).toLong(), Warnings.LINK, "") } catch (e: Exception) { }
                 }
                 continue
             }

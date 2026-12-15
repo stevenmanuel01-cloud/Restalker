@@ -137,6 +137,16 @@ object WatchHours {
     fun words(st: Settings): String = if (!st.hoursOn || st.hoursFrom == st.hoursTo) "All day" else "${label(st.hoursFrom)} - ${label(st.hoursTo)}"
     /** A time moved by [by] minutes, round the clock. */
     fun step(min: Int, by: Int): Int = (((min + by) % 1440) + 1440) % 1440
+    /** 1.1.19: a time of day as you type it - "10:30 pm", "10.30PM", "22:30", "2230", "7", "7am", "12 am" (midnight). -> its minute, null = not a time. */
+    fun parse(text: String): Int? {
+        val t = text.trim().lowercase().replace(".", ":").replace(Regex("\\s+"), "")
+        val m = Regex("^(\\d{1,2})(?::?(\\d{2}))?(am|pm|a|p)?$").find(t) ?: return null
+        var h = m.groupValues[1].toInt(); val mi = m.groupValues[2].ifEmpty { "0" }.toInt(); val ap = m.groupValues[3]
+        if (mi > 59) return null
+        if (ap.isNotEmpty()) { if (h < 1 || h > 12) return null; if (ap[0] == 'a') { if (h == 12) h = 0 } else if (h != 12) h += 12 }
+        else if (h > 23) return null
+        return h * 60 + mi
+    }
 }
 
 /** 1.0.4 (owner: "there should be an indicator of how old the data is. "6 hours ago" or something might be fine"): how long ago, in

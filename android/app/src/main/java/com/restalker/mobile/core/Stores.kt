@@ -101,6 +101,21 @@ object Stores {
     /** Signed in at that store, as far as the app saw: after its last "sign in again" there. */
     fun signed(store: Store, key: String, askedAt: Long): Boolean = (signedAt(store)[key] ?: 0L) > askedAt
 
+    /** 1.1.19: "<product number>|<store>" -> the page you gave for it on this device (store_links.json; the engine loads and keeps it). */
+    @Volatile var linkOver: Map<String, String> = emptyMap()
+    const val LINKS_FILE = "store_links.json"
+    fun loadLinks(store: Store) { try { linkOver = (MiniJson.obj(store.readFile(LINKS_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap() } catch (e: Exception) { } }
+    fun setLink(store: Store, asin: String, key: String, url: String): Boolean {
+        val u = ownLink(key, url) ?: return false
+        linkOver = linkOver + ("$asin|$key" to u)
+        return try { store.writeFile(LINKS_FILE, MiniJson.write(linkOver)); true } catch (e: Exception) { false }
+    }
+    /** [url] as a link of that store that can be kept: https, that store's own address, not its sign-in / cart. null = not one. */
+    fun ownLink(key: String, url: String): String? {
+        val u = url.trim().takeIf { it.startsWith("https://") && it.length <= 400 && !it.contains(' ') } ?: return null
+        val s = ofUrl(u) ?: return null
+        return if (s.key == key && !s.isSignin(u) && u != s.cart) u else null
+    }
     /** The links of a product this phone can read and buy at: one per store (the first), https only, the store told by the address. */
     fun links(p: Product): List<Link> {
         val out = LinkedHashMap<String, Link>()
@@ -109,7 +124,9 @@ object Stores {
             val s = ofUrl(u) ?: continue
             if (s.key in out) continue
             val a0 = o["at"].asDouble() ?: 0.0
-            out[s.key] = Link(s, u, o["st"].asStr() ?: "", o["pr"].asDouble(), if (a0 in 1.0..1e11) (a0 * 1000).toLong() else a0.toLong())   // (the PC sends seconds)
+            // (1.1.19: the page YOU gave for this product at that store - "Change link" on its warning - comes before the list's)
+            val mine = linkOver["${p.asin}|${s.key}"]?.takeIf { it.startsWith("https://") && it.length <= 400 && ofUrl(it)?.key == s.key }
+            out[s.key] = Link(s, mine ?: u, o["st"].asStr() ?: "", o["pr"].asDouble(), if (a0 in 1.0..1e11) (a0 * 1000).toLong() else a0.toLong())   // (the PC sends seconds)
         }
         return out.values.toList()
     }

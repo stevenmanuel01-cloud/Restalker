@@ -16,39 +16,49 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.restalker.mobile.Trackers
 
-/** Settings, "Trackers on this phone". 1.1.9 (owner, 2026-11-28: every tracker on by default, "a settings option should be available
- *  to turn each one off"): the user allows Restalker to hear notifications once (Android's own switch); from then on every app's
- *  restock alerts are heard, and each app that has shown a notification has a switch here to turn it off. Only a notification that
- *  reads like a restock alert about a watched product does anything, and nothing of it is kept. */
+/** Settings, "Trackers on this phone". 1.1.19 (owner, 2026-12-14: "There is no context for what this is or why it is needed ... it
+ *  shouldn't say it lists all trackers on the phone"): one line of what it is, EVERY tracker app on this phone with its switch and
+ *  its numbers (alerts heard, about a product you watch), and "Add an app" for one Restalker does not know. Only tracker apps are
+ *  read; nothing of an alert is kept. */
 @Composable
 fun TrackerRows() {
     val ctx = LocalContext.current
     val tick by produceState(0L) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1500) } }
     val allowed = remember(tick) { Trackers.allowed(ctx) }
-    val apps = remember(tick) { Trackers.apps() }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("trackers")) {
-        Text("When another app on this phone (TrackaLacker, a Discord server ...) alerts for a product you watch, this phone looks at " +
-            "that product at once. Nothing of the alert is kept. Each app that sent a restock alert gets a switch here.", fontSize = 13.sp, color = Look.Muted, lineHeight = 18.sp)
-    }
+    val apps = remember(tick) { Trackers.apps(ctx) }
+    var adding by remember { mutableStateOf(false) }
+    Text("Restock alerts from your tracker apps make this phone look at once. Only tracker apps are read.", fontSize = 13.sp, color = Look.Muted, lineHeight = 18.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("trackers"))
     if (!allowed) {
         Row(Modifier.fillMaxWidth().clickable { try { ctx.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { } }
             .padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 24.dp).testTag("trackers-allow"), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Allow Restalker to read alerts", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text("Opens Android's \"Notification access\" - switch Restalker on there. That is all: every tracker app is heard from then on", fontSize = 13.sp, color = Look.Muted)
-            }
+            Text("Allow (switch Restalker on)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Look.Muted)
         }
     } else {
-        if (apps.isEmpty()) Text("On - every app's restock alerts are heard. No app has sent one yet.",
-            fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("trackers-none"))
+        if (apps.isEmpty()) Text("No tracker app found on this phone.", fontSize = 13.sp, color = Look.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("trackers-none"))
         apps.forEach { (pkg, label, on) ->
+            val (h, m) = Trackers.counts(pkg)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f), fontSize = 15.sp)
+                Column(Modifier.weight(1f)) {
+                    Text(label, fontSize = 15.sp)
+                    Text("Heard $h · matched $m", fontSize = 12.sp, color = Look.Muted, modifier = Modifier.testTag("tracker-n-$pkg"))
+                }
                 Switch(on, { v -> Trackers.choose(pkg, label, v) }, Modifier.testTag("tracker-$pkg"), colors = Look.sw())
             }
         }
-        if (Trackers.last.isNotEmpty()) Text("Last alert about a product you watch: ${Trackers.last}",
-            fontSize = 12.sp, color = Look.Muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("trackers-count"))
+        TextButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("trackers-add")) { Text("Add an app") }
+    }
+    if (adding) {
+        val more = remember(tick) { Trackers.addable() }
+        AlertDialog(onDismissRequest = { adding = false }, modifier = Modifier.testTag("trackers-add-list"),
+            title = { Text("Add a tracker app") },
+            text = { Column {
+                if (more.isEmpty()) Text("Apps appear here after they send a notification.", fontSize = 13.sp, color = Look.Muted)
+                more.take(40).forEach { (pkg, label) ->
+                    Text(label, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().clickable { Trackers.choose(pkg, label, true); adding = false }.padding(vertical = 10.dp).testTag("trackers-add-$pkg"))
+                }
+            } },
+            confirmButton = { TextButton(onClick = { adding = false }) { Text("Close") } })
     }
 }

@@ -137,6 +137,8 @@ class AmazonWeb(private val appCtx: Context) : Page {
                 latches[id]?.countDown()
             }
         }
+        // (1.1.19: a store's page that asks "can you do passkeys?" gets an answer here too - "no" - instead of a script error)
+        try { passkeyAnswer(w, native = false) } catch (e: Throwable) { }
         w.webViewClient = Client()
         layoutDetached(w)
         return w
@@ -533,6 +535,32 @@ class AmazonWeb(private val appCtx: Context) : Page {
         /** The addresses the app's browser may open: Amazon's and (1.1.11) the other stores' own sites - Target, Walmart, Best Buy,
          *  GameStop, their sign-in pages included (core/Stores.kt). Anything else is refused. */
         fun allowed(u: Uri): Boolean = u.scheme == "https" && Stores.allowedHost(u.host)
+
+        /** 1.1.19: a "no passkeys here" answer for a page whose browser has no passkey part at all (see BrowserActivity). It adds
+         *  nothing where the browser has one, and it never claims a passkey exists. */
+        const val PASSKEY_STUB = "(function(){try{if(!window.PublicKeyCredential){var f=function(){return Promise.resolve(false)};var P=function(){};P.isUserVerifyingPlatformAuthenticatorAvailable=f;P.isConditionalMediationAvailable=f;P.isExternalCTAP2SecurityKeySupported=f;" +
+            "P.getClientCapabilities=function(){return Promise.resolve({})};window.PublicKeyCredential=P;window.__rkStub=1}}catch(e){}})();"
+        /** Makes [w] able to answer a store's "can you do passkeys?" - [native]: by the browser's own passkey part when this phone
+         *  has it; else (and where it has none) by the stand-in answer, put in before the page's own scripts run where the browser
+         *  can do that, else when the page has arrived (passkeyLate). -> how, in words (for the report). */
+        fun passkeyAnswer(w: WebView, native: Boolean): String {
+            try {
+                if (native && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+                    androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(w.settings, androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+                    return "the browser's own passkey part"
+                }
+            } catch (e: Throwable) { }
+            try {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    val sites = LinkedHashSet<String>().apply { Stores.ALL.forEach { add("https://${it.host}"); add("https://*.${it.host}") } }
+                    WebViewCompat.addDocumentStartJavaScript(w, PASSKEY_STUB, sites)
+                    return "a stand-in answer at the page's start"
+                }
+            } catch (e: Throwable) { }
+            return "a stand-in answer when the page has arrived"
+        }
+        /** (the page has arrived: the stand-in answer once more - it does nothing where an answer is already there; stores only) */
+        fun passkeyLate(w: WebView) { val u = w.url ?: return; if (Stores.ofUrl(u) != null) w.evaluateJavascript(PASSKEY_STUB, null) }
 
         /** Amazon's own pages (the Amazon checkout part and the light look belong there only). */
         fun amazon(u: Uri): Boolean {

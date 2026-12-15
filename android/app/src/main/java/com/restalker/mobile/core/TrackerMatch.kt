@@ -61,3 +61,22 @@ object TrackerMatch {
     /** The tracker's name as it is shared: letters, digits and a few signs only; never anything of the alert's text. */
     fun cleanName(label: String): String = label.replace(Regex("[^A-Za-z0-9 ._+&'-]"), "").trim().take(40)
 }
+
+/**
+ * 1.1.19 (owner, 2026-12-14: reading every app's notifications "is concerning from a privacy perspective"; "trackalacker isn't the
+ * only tracking app on my phone so I still don't know why it's the only one listed"): which apps count as TRACKER APPS - the only
+ * apps whose notifications Restalker opens. Three ways in, so that no single list has to be complete:
+ *   1. the apps named here (their package names as the phone reports them / as Google Play lists them);
+ *   2. any app whose own NAME or package says it is a restock tracker (only its name is looked at for that - never a notification);
+ *   3. any app you add yourself in Settings.
+ * Every one has a switch. Pure: CoreTests.
+ */
+object TrackerApps {
+    val ALL: List<Pair<String, String>> = listOf("com.trackalacker.app" to "TrackaLacker", "com.pricklyfish.hotstock" to "HotStock")
+    private val NAMED = ALL.map { it.first }.toSet()
+    private val WORDS = Regex("re-?stock|in-?stock|trackalacker|hotstock|\\btypa\\b|pokewatcher|inventory ?bot|nowinstock", RegexOption.IGNORE_CASE)
+    /** [pkg] is a tracker app by its package name alone. */
+    fun known(pkg: String): Boolean = pkg in NAMED || (WORDS.containsMatchIn(pkg) && !pkg.startsWith("com.restalker"))
+    /** ... or by the name the phone shows for it. */
+    fun byName(label: String): Boolean = WORDS.containsMatchIn(label)
+}

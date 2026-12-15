@@ -99,7 +99,7 @@ object CrowdNet {
         val mine = RkApp.store().products().filter { it.watch }.map { it.asin }.toSet()
         val looked = cs.take(body.lines(), mine, ::storeSeen) { a ->
             val e = WatchService.instance?.engine ?: return@take false
-            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
+            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a], cs.lastHint[a] == true)); true
         }
         looks += looked.size
     }
@@ -110,7 +110,7 @@ object CrowdNet {
         val cs = state()
         val looked = cs.takeRelay(events, mine, ::storeSeen) { a ->
             val e = WatchService.instance?.engine ?: return@takeRelay false
-            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a])); true
+            e.send(Engine.Cmd.Crowd(a, cs.lastPrice[a], cs.lastHint[a] == true)); true
         }
         looks += looked.size; relayHeard += events.size
     }
