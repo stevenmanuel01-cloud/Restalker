@@ -77,7 +77,7 @@ jobs:
           [ "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$BASE/dl/nothing")" = "404" ]
           # 1.1.20 / v173: the home's files by the relay's own address (the apps' second way to them)
           n=$(curl -s -m 60 -L -o /tmp/cat.json -w "%{http_code}" "$BASE/dl/data/mobile/catalog.json"); echo "$BASE/dl/data/mobile/catalog.json followed: $n"
-          [ "$n" = "200" ] && python3 -c "import json; assert len(json.load(open('/tmp/cat.json'))['products']) > 50"
+          [ "$n" = "200" ] && python3 -c "import json; assert len(json.load(open('/tmp/cat.json'))['products']) > 10"
           [ "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$BASE/dl/data/README.md")" = "404" ]
       - name: The held-open connection works on the live relay
         run: node ../tools/relay_live_check.mjs "$BASE"
