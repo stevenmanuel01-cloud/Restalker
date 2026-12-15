@@ -65,6 +65,9 @@ export class Hub {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS suggest(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, c TEXT, a TEXT, name TEXT)`);
     // (1.1.16 / v171: a suggested product the staff approved (ok 1) or rejected (ok 0) with the buttons under it in Discord)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS adds(a TEXT PRIMARY KEY, n TEXT, at INTEGER, by TEXT, ok INTEGER)`);
+    // (1.1.20: a product's page at a store that a device asked to change for everyone; the ones the staff approved)
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS linksug(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, c TEXT, a TEXT, s TEXT, url TEXT, asked INTEGER DEFAULT 0)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS linkfix(a TEXT, s TEXT, url TEXT, at INTEGER, by TEXT, PRIMARY KEY(a, s))`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS dlink(code TEXT PRIMARY KEY, c TEXT, until INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devlink(c TEXT PRIMARY KEY, user TEXT, uname TEXT, at INTEGER)`);
     // presence of one person's linked devices (logic.js): a device's group and its sealed words, kept with its heartbeat row
@@ -109,6 +112,24 @@ export class Hub {
 
   /** The approved products that are not in the central list's file yet - in that file's own shape (no cap, no MSRP: an MSRP is
    *  never typed by a person; it comes with the published price table). */
+  /** 1.1.20: the links the staff approved - [product, store, page, when] (every app takes them; a user's own earlier link gives way). */
+  linkFixes() { return this.sql.exec("SELECT a, s, url, at FROM linkfix ORDER BY at DESC LIMIT 500").toArray().map(r => [r.a, r.s, r.url, r.at]); }
+  /** ... and the ones asked for: each new page gets one line in the staff channel with Approve / Reject under it (every 5 minutes). */
+  async askLinks(now) {
+    const ch = (CFG.channels || {}).staff_suggestions;
+    if (!ch) return 0;
+    this.sql.exec("DELETE FROM linksug WHERE at < ?", now - 30 * 86400_000);
+    const rows = this.sql.exec("SELECT MIN(id) AS id, a, s, url, COUNT(DISTINCT c) AS n, MAX(asked) AS asked FROM linksug GROUP BY a, s, url HAVING MAX(asked) = 0 ORDER BY id LIMIT 5").toArray();
+    if (!rows.length) return 0;
+    const names = new Map((await this.products()).map(p => [p.a, p.n]));
+    let n = 0;
+    for (const r of rows) {
+      const m = await this.dc("POST", `/channels/${ch}/messages`, { content: L.linkAsk({ ...r, name: names.get(r.a) || "" }), allowed_mentions: { parse: [] },
+        components: [{ type: 1, components: [{ type: 2, style: 3, label: "Approve", custom_id: "lk:ok:" + r.id }, { type: 2, style: 4, label: "Reject", custom_id: "lk:no:" + r.id }] }] });
+      if (m) { this.sql.exec("UPDATE linksug SET asked = 1 WHERE a = ? AND s = ? AND url = ?", r.a, r.s, r.url); n++; }
+    }
+    return n;
+  }
   async addsOpen() {
     const known = new Set((await this.products()).map(p => p.a));
     const cat = await this.products();
@@ -217,7 +238,24 @@ export class Hub {
       if (u.pathname === "/v1/latest" && req.method === "GET") {
         const now = Date.now();
         const seen = this.sql.exec("SELECT a, s, MAX(last_at) AS t, p FROM events WHERE last_at > ? GROUP BY a, s", now - 30 * 86400_000).toArray().map(r => [r.a, r.s, r.t, r.p]);
-        return json({ ok: true, at: now, seen, add: await this.addsOpen() });
+        return json({ ok: true, at: now, seen, add: await this.addsOpen(), links: this.linkFixes() });
+      }
+      if (u.pathname === "/__linkfix" && req.method === "POST") {   // (Approve / Reject under a link change - the worker's own call, not public)
+        const b = await req.json().catch(() => ({}));
+        const row = this.sql.exec("SELECT a, s, url FROM linksug WHERE id = ?", Number(b.id) || 0).toArray()[0];
+        if (!row) return json({ ok: false, gone: true });
+        const now = Date.now();
+        if (b.ok) {
+          this.sql.exec("INSERT INTO linkfix(a, s, url, at, by) VALUES(?, ?, ?, ?, ?) ON CONFLICT(a, s) DO UPDATE SET url = excluded.url, at = excluded.at, by = excluded.by",
+            row.a, row.s, row.url, now, String(b.by || "").slice(0, 40));
+          this.sql.exec("DELETE FROM linksug WHERE a = ? AND s = ?", row.a, row.s);
+          this.kvSet("lk_at", now);
+          // (said at once to every device that holds its connection open; the others hear the new time with their next sign of life)
+          const line = JSON.stringify({ t: "lk", at: now, links: [[row.a, row.s, row.url, now]] });
+          for (const ws of this.state.getWebSockets()) { try { ws.send(line); } catch (e) { /* gone */ } }
+        } else this.sql.exec("DELETE FROM linksug WHERE a = ? AND s = ? AND url = ?", row.a, row.s, row.url);
+        this.note(`link ${row.a} ${row.s} ${b.ok ? "approved" : "rejected"}`);
+        return json({ ok: true });
       }
       if (u.pathname === "/__suggest" && req.method === "POST") {   // (from the Approve / Reject buttons - the worker's own call, not public)
         const b = await req.json().catch(() => ({}));
@@ -245,6 +283,7 @@ export class Hub {
             ON CONFLICT(c) DO UPDATE SET at = MAX(at, excluded.at), g = excluded.g, w = excluded.w, hb = excluded.hb`, c, now, now, g, w, now);
           const out = { ok: true, active: this.active(now) };
           const nt = this.notice(now); if (nt) out.notice = nt;
+          const lk = Number(this.kvGet("lk_at") || 0); if (lk) out.lk = lk;
           if (g) out.peers = this.peers(g, c, now);
           return json(out);
         }
@@ -314,6 +353,16 @@ export class Hub {
             return json({ ok: true, fwd: st, id: rid, kept: true });
           }
           return json({ ok: true, id: rid, kept: true });
+        }
+        if (u.pathname === "/v1/suggest" && b.s != null) {          // 1.1.20: a product's page at a store, to change for everyone
+          const l = L.linkIn(b);
+          if (!l) return json({ ok: false, error: "link" }, 400);
+          if (this.rateHit("lks:" + c, 30)) return json({ ok: false, error: "too many" }, 429);
+          const has = this.sql.exec("SELECT url FROM linkfix WHERE a = ? AND s = ?", l.a, l.s).toArray()[0];
+          if (has && has.url === l.url) return json({ ok: true, same: true });
+          if (!this.sql.exec("SELECT id FROM linksug WHERE c = ? AND a = ? AND s = ? AND url = ?", c, l.a, l.s, l.url).toArray()[0])
+            this.sql.exec("INSERT INTO linksug(at, c, a, s, url, asked) VALUES(?, ?, ?, ?, ?, 0)", now, c, l.a, l.s, l.url);
+          return json({ ok: true });
         }
         if (u.pathname === "/v1/suggest") {
           const a = String(b.a || "");
@@ -471,7 +520,8 @@ export class Hub {
         : this.sql.exec("SELECT id, at, m FROM msgs WHERE ch = ? AND at > ? ORDER BY id LIMIT ?", ch, now - L.firstBackMs(ch), L.WS_CATCHUP).toArray();
       for (const r of rows) server.send(L.wsLine(ch, r));
     }
-    server.send(JSON.stringify({ t: "hello", active: this.active(now), top: String(top), next: L.WS_SAFETY_S, notice: this.notice(now) || undefined }));
+    server.send(JSON.stringify({ t: "hello", active: this.active(now), top: String(top), next: L.WS_SAFETY_S, notice: this.notice(now) || undefined,
+      lk: Number(this.kvGet("lk_at") || 0) || undefined }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -677,6 +727,7 @@ export class Hub {
     // daily at 16:07 UTC (8:07 AM Pacific), once a day
     const d = new Date(now), today = d.toISOString().slice(0, 10);
     if (d.getUTCHours() * 60 + d.getUTCMinutes() >= 16 * 60 + 7 && this.kvGet("daily") !== today) { this.kvSet("daily", today); out.daily = await this.daily(); }
+    try { out.links = await this.askLinks(now); } catch (e) { this.note("! link questions: " + String(e).slice(0, 80)); }
     this.kvSet("tick_at", now);
     try { this.countSave(); } catch (e) { this.note("! counts: " + String(e).slice(0, 80)); }
     out.told = this.tellActive(now);
@@ -969,6 +1020,15 @@ async function interactions(req, env, ctx) {
   }
   if (it.type === 3) {
     const id = (it.data || {}).custom_id || "";
+    if (id.startsWith("lk:")) {                                                  // Approve / Reject under a link change (staff channel)
+      const m = id.match(/^lk:(ok|no):([0-9]{1,12})$/);
+      if (!m) return reply("Restalker did not understand that.");
+      const who = (member.user || it.user || {}).username || "staff";
+      const r = await (await hub(env).fetch("https://hub/__linkfix", { method: "POST", body: JSON.stringify({ id: Number(m[2]), ok: m[1] === "ok", by: who }) })).json().catch(() => ({}));
+      if (!r.ok && !r.gone) return reply("That could not be saved - try again in a minute.");
+      const was = String((it.message || {}).content || "").split("\n").slice(0, 2).join("\n");
+      return json({ type: 7, data: { content: (was + "\n" + (r.gone ? "(already decided)" : L.linkDone(m[1] === "ok", who))).slice(0, 1990), components: [], allowed_mentions: { parse: [] } } });
+    }
     if (id.startsWith("sg:")) {                                                  // Approve / Reject under a suggested product (staff channel)
       const m = id.match(/^sg:(ok|no):([A-Z0-9]{10})$/);
       if (!m) return reply("Restalker did not understand that.");

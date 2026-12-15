@@ -109,6 +109,23 @@ test("the permanent download addresses forward to the current files, and to noth
   assert.equal(L.dlTarget("/dl/pc/latest.json"), "latest.json");
   assert.equal(L.dlTarget("/dl/app/beta.json"), "mobile/beta.json");
   for (const bad of ["/dl/", "/dl/pc/../secret", "/dl/x", "/dl/pc/update", "", null, "/dl/pc?u=https://evil.example"]) assert.equal(L.dlTarget(bad), null, String(bad));
+  // 1.1.20 / v173: the home's files by the relay's own address - those files only
+  for (const f of L.DATA_FILES) assert.equal(L.dlTarget("/dl/data/" + f), f, f);
+  for (const bad of ["/dl/data/", "/dl/data/mobile/../latest.json", "/dl/data/README.md", "/dl/data/mobile/catalog.json/x", "/dl/data/releases/Restalker-PC.zip",
+    "/dl/data/.github/workflows/relay.yml", "/dl/data/mobile/central.json", "/dl/data/https://evil.example/latest.json"]) assert.equal(L.dlTarget(bad), null, bad);
+  // 1.1.20: a link change asked for everyone - that store's own https page only
+  assert.deepEqual(L.linkIn({ a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/p/x/-/A-123" }), { a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/p/x/-/A-123" });
+  assert.ok(L.linkIn({ a: "B0CSYJ7NSN", s: "bestbuy", url: "https://www.bestbuy.com/site/x/123.p?skuId=123" }));
+  for (const bad of [{ a: "B0CSYJ7NSN", s: "target", url: "http://www.target.com/p/x" }, { a: "B0CSYJ7NSN", s: "target", url: "https://www.walmart.com/ip/1" },
+    { a: "B0CSYJ7NSN", s: "target", url: "https://target.com.evil.example/p/x" }, { a: "B0CSYJ7NSN", s: "target", url: "https://evil.example/?target.com" },
+    { a: "B0CSYJ7NSN", s: "amazon", url: "https://www.amazon.com/dp/B0CSYJ7NSN" }, { a: "bad", s: "target", url: "https://www.target.com/p/x" },
+    { a: "B0CSYJ7NSN", s: "target", url: "https://user:pw@www.target.com/p/x" }, { a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com:8443/p/x" },
+    { a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/p/x y" }, { a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/p/x>\n@everyone" },
+    { a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/" + "x".repeat(400) }, { a: "B0CSYJ7NSN", s: "__proto__", url: "https://www.target.com/p/x" }, null, {}])
+    assert.equal(L.linkIn(bad), null, JSON.stringify(bad));
+  const ask = L.linkAsk({ a: "B0CSYJ7NSN", s: "target", url: "https://www.target.com/p/x/-/A-123", n: 2, name: "Hobbit @everyone **Box**" });
+  assert.ok(ask.includes("Target") && ask.includes("<https://www.target.com/p/x/-/A-123>") && ask.includes("2 devices") && !ask.includes("@everyone"), ask);
+  assert.ok(L.linkDone(true, "sam").includes("Approved by sam") && L.linkDone(false, "sam").includes("Rejected"));
 });
 
 test("daily summary and price movers", () => {

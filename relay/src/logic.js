@@ -192,7 +192,38 @@ export function msrpFor(name, products) {
  *  own address forwards to wherever the current file lives. -> the file's place in the project, or null. */
 export function dlTarget(path) {
   return ({ "/dl/pc": "releases/Restalker-PC.zip", "/dl/pc/latest.json": "latest.json", "/dl/pc/beta.json": "beta.json",
-            "/dl/app/latest.json": "mobile/latest.json", "/dl/app/beta.json": "mobile/beta.json" })[String(path || "").replace(/\/+$/, "")] || null;
+            "/dl/app/latest.json": "mobile/latest.json", "/dl/app/beta.json": "mobile/beta.json" })[String(path || "").replace(/\/+$/, "")]
+    || dataTarget(path);
+}
+/** 1.1.20 / v173 (the project's home can move at any time): the files every app and PC program reads from the project's home, by
+ *  the relay's own address as well - a device whose built-in home address stopped answering asks here and is forwarded to
+ *  wherever the home is now. Only these files; nothing else of the project is forwarded to. */
+export const DATA_FILES = ["mobile/catalog.json", "mobile/links.json", "mobile/tcg_history.json", "mobile/latest.json", "mobile/beta.json",
+  "mobile/central.signed", "notices.json", "latest.json", "beta.json"];
+export function dataTarget(path) {
+  const m = String(path || "").match(/^\/dl\/data\/([a-z_]+(?:\/[a-z_]+)?\.(?:json|signed))$/);
+  return m && DATA_FILES.includes(m[1]) ? m[1] : null;
+}
+
+/** 1.1.20 (owner, 2026-12-14: "If there is a global change to a product web address, that shouldn't have to be changed manually by
+ *  thousands of users"): a product's page at a store as a device gave it ("Change link"). Kept only when it is that store's own
+ *  https address. -> { a, s, url } or null. */
+export const LINK_STORES = { target: "target.com", walmart: "walmart.com", bestbuy: "bestbuy.com", gamestop: "gamestop.com" };
+export function linkIn(b) {
+  const a = String((b || {}).a || ""), s = String((b || {}).s || ""), url = String((b || {}).url || "");
+  if (!/^[A-Z0-9]{10}$/.test(a) || !Object.prototype.hasOwnProperty.call(LINK_STORES, s)) return null;
+  if (url.length > 400 || !/^https:\/\/[^\s<>"'`\\\u0000-\u001f]+$/.test(url)) return null;
+  let h; try { const u = new URL(url); if (u.username || u.password || u.port) return null; h = u.hostname.toLowerCase(); } catch (e) { return null; }
+  const host = LINK_STORES[s];
+  if (h !== host && !h.endsWith("." + host)) return null;
+  return { a, s, url };
+}
+const STORE_NAMES = { target: "Target", walmart: "Walmart", bestbuy: "Best Buy", gamestop: "GameStop" };
+export function linkAsk(e) {
+  return `Change the ${STORE_NAMES[e.s] || e.s} link for everyone? **${cleanName(e.name) || e.a}** - asked by ${e.n} device${e.n === 1 ? "" : "s"}\nNew page: <${e.url}>`;
+}
+export function linkDone(ok, who) {
+  return ok ? `✅ Approved by ${cleanName(who).slice(0, 40)} - every app uses this page from now on (a link a user set earlier is replaced).` : `❌ Rejected by ${cleanName(who).slice(0, 40)} - nothing changed.`;
 }
 
 /** A release-notes message: the newest section of a notes file ("# Title ... " until the next "# "), at most ~1800 characters. */
