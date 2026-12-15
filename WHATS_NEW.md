@@ -10,6 +10,337 @@ The PC program updates itself; its title bar shows the version that is running.
 
 ## Restalker Mobile (Android)
 
+### 1.1.20 (2026-12-15)
+
+- Restalker has a new home on the web (github.com/Restalker-app). Every file the app reads from it has a second address -
+  Restalker's own permanent one - that is used by itself when the first does not answer. The home can move again without
+  a new version.
+- Change link: a page you set for a product at a store now goes to your other linked phones and tablets at once. It is
+  also sent to Restalker's staff; when they approve it, it becomes that product's link for everyone - and replaces a link a
+  user set before the approval.
+- Central settings: which apps count as tracker apps, a store's sign-in / cart / orders address, a few fixed numbers, and
+  switches that pause one thing for everyone (buying or watching at one store, hearing tracker apps) can now be changed
+  without a new version. Only a file with Restalker's signature counts, every number has limits, and without the file
+  everything works as built.
+- Target sign-in: Continue works. Target's page asks every browser a passkey question first and the app's window could not
+  answer. It answers now (you still sign in with your password), by three ways - if a press changes nothing, the window
+  opens again by the next way by itself.
+- Amazon: while it refuses the quick look, every watched product is still looked at by its page, as often as your data limit
+  pays for (it was: Buy products only, and none at all when other things had used the limit). The quick look is asked again
+  after 30 minutes, and that wait finds its own length. A tracker's or another user's alert is always looked at at once.
+- Amazon's "cannot be shipped" words at the checkout are not treated as your problem any more: that try ends at once and
+  the next way starts. No alert about your address.
+- Alerts and warnings are one short line (40 letters at most) with the product's name under it and a button that opens the
+  place to fix it.
+- A warning has its own buttons, and your answer is kept: "Amazon moved this product's page" - Use this page / Keep mine;
+  "product page not found" at a store - Stop watching here / Change link. One warning per matter, never raised again.
+- Trackers on this phone: only tracker apps are read (TrackaLacker, HotStock, any app whose name says restock tracker, and
+  apps you add). Every other app's notifications are dropped unread. A tracker's alert is passed to the other Restalkers
+  also when it names no store.
+- Activity: a product's restocks are counted per day, each entry says who noticed it (this phone, a tracker app, another
+  user, another user's tracker, your PC), and an alert that was gone when the phone looked is shown too.
+- A price far out of a product's range (a wrong $9,999 tag) no longer stretches the price bar, is not shared, and nobody
+  looks because of it.
+- Settings: shorter everywhere. Watch hours are typed. Practice checkouts, the Updates row (Google Play edition), the
+  stores' own mobile-data switch and the Hide button of the running notice are gone; the notice says "Restalker is running".
+  Wi-Fi only is the one switch for mobile data. A store's name opens the store.
+- All stores alike: a page that cannot be read is tried the other way first; a report goes out only when every way failed.
+- Amazon, a new way of watching (the PC's way). Until now every look was made by the browser that is signed in to your Amazon
+  account, and Amazon answered it with its robot check after 20 to 50 looks - at any pace. Now the watching is done by a
+  second browser inside the app that is not signed in anywhere and says truthfully what device it is. Your signed-in browser
+  is used only to buy (and to read your orders). When Amazon refuses the watching browser, it is thrown away and a fresh one
+  takes over at once - nothing rests for hours, nothing is asked of you. On an older phone that cannot keep two browsers
+  apart, the quick looks are made without your sign-in instead.
+- "Busy" is not "robot check": Amazon's busy answers (503) only slow the pace a little; they no longer count as a refusal.
+- An offer Amazon shows to everybody but not to your account: the app notices it, keeps asking your own account's list every
+  30 seconds while the offer stands, and buys the moment your account is offered it. No false "missed restock" for it.
+- Amazon's checkout: its error page ("Sorry! Something went wrong") is recognised at once (it was waited on for 30 seconds),
+  and the next try starts at once by another way: the product's page again, then the offer's own Buy Now address. Up to four
+  tries in a row while the offer is there; after that the rule for failed checkouts is as before.
+- Sign-ins are checked ahead of time, not at the checkout: for every store you switched on for buying, the browser you
+  signed in with reads the greeting at the top of the store's home page (every 6 hours on Wi-Fi, once a day on mobile data,
+  and right after you had the store open). Only a plain "not signed in" is told to you (once a day), so a restock does not
+  find you signed out; anything unclear is left alone and never keeps a checkout from being tried.
+- Target's sign-in opens from Target's front page (its sign-in address alone showed no form in the app's browser).
+- Best Buy on a phone: its product pages are not opened any more (Best Buy refuses them to an app's browser every time). Its
+  own quick check is the reading; a checkout starts with Best Buy's own add-to-cart request, and what Best Buy says it put
+  into the cart (the product's number, its price) is checked before the cart page.
+  Its cart line is read with its name and number again (the cart had shown the line without either to the app).
+- At a store whose "Buy now" led nowhere twice in a row, "Add to cart" is pressed straight away from then on (Buy now is
+  tried again now and then). The browser you signed in with keeps one identity at each store.
+- The other stores: looks are made by the watching browser too; a store's human check on it leads to a fresh watching
+  browser, not to a message for you. Checkouts stay in the browser you signed in with.
+- Taken back from 1.1.17 (they were not the cause): the pace's top is 3 minutes again, a reported restock is watched every
+  6 seconds again, your orders are read every half hour again, a store's pages rest 2 hours at most again.
+- Nothing changes for your PC or for a device on an earlier version.
+- Amazon's refusals (its "prove you are a person" check; about 20 a day on a tester's phone). Until 1.1.16 the phone waited 10
+  minutes to 2 hours and then asked again - all day. Now a refusal means a real quiet at Amazon that grows: 2 hours, then 4,
+  8 ... up to a day; only two days without any refusal start the count anew. Nothing is asked of you any more (no "tap and
+  pass it yourself" message) and the Activity page stays clear of it; the Watch page's status line says so. Meanwhile your PC, the trackers and the other Restalkers
+  still make the phone look at once, and a product set to Buy has its page looked at every half hour.
+- A reported restock was watched every 6 seconds for 3 minutes whatever pace Amazon had accepted. The close watch keeps the
+  accepted pace now, and a product this device would not buy is watched every 30 seconds.
+- The gap between two questions to Amazon grows to 30 seconds at most (it was 3 minutes): the refusals came at every gap
+  from 10 to 110 seconds alike, and a long gap only left products unlooked at.
+- The data limit no longer stops the watching. The small quick look of a product is made at least every 5 minutes (10 on
+  Low) whatever the limit says; the big things (whole pages, the stores' pages, pictures) still wait for it. On a tester's
+  phone the limit had held every look back for up to 79 minutes.
+- Your orders are read every half hour only for 3 hours after this device tried to buy; otherwise twice a day (it was every
+  half hour all day: 51 MB in 40 hours on a tester's phone).
+- A store's human check (Walmart ...): its pages rest 30 minutes, then longer each time, up to a day (it was 2 hours at
+  most). The Activity page stays clear of it; no message asks you to pass it. A sign-in is still asked of you, once a day.
+- Automatic reports: "looks could not be read" at most once a day per store.
+- Linked devices: a device you removed stays removed - on every device, by itself, with or without a PC (it came back and
+  could not be removed). The line says "4 devices: 1 desktop, 3 mobile". This device stands first, with Unlink beside its
+  name (Unlink takes THIS device out of the link). The explanations under each device are gone; version, running and heard stay.
+- Phones and tablets can be linked without a PC: Start a link on this phone, then Show this link's QR code and scan it with
+  the other device. The code folds away by itself from the rest; it is drawn on your device only.
+- A product's page: "Set to buy", "Watch this product", "Mute this product", "How many (separate orders)", "Other stores" -
+  without the lines of explanation.
+- Nothing changes for your PC or for a device on an earlier version: the link is as it was, and what they do not know they ignore.
+- When you are told about a restock (the owner's rule): a product WITH a cap - only at or under your cap. A product WITHOUT a
+  cap is still watched and still shared with the other Restalkers, but you get no restock message for it - with one exception:
+  when it comes back at or under its published MSRP. A product watched without a cap carries a warning sign ("no cap - no
+  alerts") until you clear it or set a cap. Until 1.1.15 such a product was told at any price, late (up to a quarter of an hour)
+  and again and again (the quick look and the whole-page look disagreed about it: 6 messages an hour for a product that simply
+  stayed in stock).
+- For sale over your cap is shown as what it is: "In stock, over cap".
+- Mute: a switch on every product's page, and a button on its restock message. A muted product sends no restock or price-drop
+  message; it is still watched, shared and bought when set to Buy. A small star marks it.
+- Much less data. A quick look at Amazon is received only as far as it is needed (the answer comes with the cheapest offers
+  first - the rest is not taken); a product that is in stock but not set to Buy no longer costs a whole page every look (the
+  page is needed only to buy); the whole-page check-up of a product is once an hour (it was every 15 minutes); a store's page
+  is stopped the moment it has been read; adverts and tracking add-ons of other companies are not loaded.
+- A data limit (Settings, Amazon, buying and this phone): Low 2 MB, Normal 5 MB (to begin with) or High 20 MB an hour - on Wi-Fi
+  and mobile data alike. The app counts what it really receives and its own looks wait while the hour's share is used up;
+  products set to Buy come first. Never slowed: a look that a tracker, your PC or another Restalker calls for, and a checkout.
+- Amazon's pace. The phone keeps a gap between two questions to Amazon and finds the right one by itself: it starts at 10
+  seconds; each time Amazon refuses (its robot check) the gap grows by 5 seconds; after a whole day without a refusal it tries
+  5 seconds less, and if that is refused it goes back and waits a week before trying again. While Amazon refuses, its block is
+  waited out (until 1.1.15 the phone opened whole pages instead, back to back - about 390 MB an hour on a tester's phone);
+  only products set to Buy are still looked at meanwhile.
+- No location. The record of a page that could not be read no longer carries the page's first words (at Walmart and Target
+  they hold the town and ZIP the store shows) - a plain reason instead (blocked, not found, sign-in needed, cut off). The
+  same words are taken out of everything the app kept before, and out of every report.
+- When the app starts it asks Restalker's own relay ONE small question: what the network last saw for sale for each product,
+  and which products were newly approved. A product that is not watched shows that reading and is not looked at by the phone
+  until you press Check now or switch Watch on (one small look only when the network has nothing for it). Each product shows
+  ONE time, "last seen" - the newest reading from this phone, your PC or the network.
+- Products approved by the Restalker team (in Discord) are offered on the Watch page at once, like every new product of the
+  central list: not watched, no cap, added only when you tap Add.
+- Store checkouts: "Buy now" is given 7 seconds to open the checkout (it was 15) and, when it leads nowhere, the record says
+  what stood on the page (its kind - never its words); a button that cannot be pressed is given 15 seconds, not the 60 to 90
+  seconds that are meant for a store's queue.
+- A store page that has another version of the product selected (pre-owned, open-box, refurbished) is not this product:
+  nothing is read as stock from it and nothing is bought.
+- Reports arrive. A report (the button, or an automatic one) is written down on the phone first, handed to Restalker's own relay,
+  and called "delivered" only when the relay's receipt is here. Until then it stays on the phone and is sent again by itself
+  (after 30 seconds, 2 minutes, 10 minutes, then every 30 minutes for two days) - you do not have to send it twice. A turning
+  circle shows while it is sent. The message service is no longer part of that way.
+- A notification opens its own place: a restock or a price drop opens that product; a purchase opens Bought; a store's or
+  Amazon's "is it you" check opens that very page in the app's browser; "your PC went quiet" opens Linked devices; a tracker
+  problem opens the tracker settings; anything else opens Activity, where its line is.
+- Alerts come from the app itself - also on a phone that has the ntfy app installed (until now the app stayed quiet there).
+- Tracker alerts: every minute the app checks that Android still hands it the notifications, asks to be connected again by itself
+  when it is not, keeps a small record (every connect, every drop, every tracker alert - also the ones it could not match to a
+  product), and tells you after 5 minutes without that connection.
+- A store's cart is safe. Nothing is added when the price is known to be over your cap. Add to cart is pressed once. The cart is
+  read before anything is ordered: a product is known by every number its store uses for it (GameStop shows another number in
+  the cart than in the link) or by its name; anything of yours in the cart is never touched - then nothing is ordered and you
+  are told what is in the way. Only what this checkout added is taken out again, also at the next checkout there when a
+  sign-in or a check stopped the first one.
+- GameStop: the quick check asks the way the PC does - price and both item numbers; the page's price is waited for.
+- Target: a page Target says does not exist is shown as "Page not found there" (once, under Warnings) instead of "did not answer";
+  such a page is looked at every 6 hours, not every 10 minutes. Target has a quick check now, too.
+- Best Buy: the quick check covers every product (new-style links get their number from the page once). A product page that
+  cannot be loaded ("Webpage not available") is asked for again at once; when Best Buy's own quick check shows the product in
+  stock at or under your cap and the page still will not load, it is added by Best Buy's own request - the cart and the checkout
+  then check its number, name and price as always.
+- Amazon: when Amazon asks this phone to prove it's a person on the quick look, you get a message - tap it, that page opens in the
+  app's browser, and the quick look is asked again the moment you close it (the app never answers such a check). While that
+  stands and your PC is running, the phone's own whole-page looks are spaced out (they were back to back: about 190 MB an hour).
+  An alert still looks at once, and goes straight to the page with Amazon as the seller.
+- A product whose Amazon page moved to another product number is read under that number (price and stock are shown); nothing is
+  bought from it until its link is changed.
+- Right before an order: your cap and the price are read again; the order's total must fit the price, the shipping and the tax
+  shown - a checkout that shows no total is not ordered from, you are asked; the "bought" mark is saved to the phone's storage
+  before the order goes out; a second phone does not order when the shared lock cannot be asked.
+- Every product gets a first look - watched or not, also the ones added later, and again when a look could not be made. The
+  other stores' links too. ("Not checked yet" is only what a product says until then.)
+- Price bar: the line of words under it is gone; the bar's upper price is on the bar.
+- Settings, Products: "Add all MTG products" and "Add newest MTG products" (no description; a turning circle while it works).
+- Linked devices: "Get Restalker for your PC" - type an address and your own mail app opens with the link (nothing is linked by it).
+- Activity keeps a lasting record of its own (90 days), saved and loaded with your data.
+- Google Play edition: Help and about opens Restalker in the Play Store; the privacy policy and the guide open inside the app.
+- Three pages instead of one. Until now Amazon's looks, the other stores, every checkout and your own sign-in shared ONE browser
+  page: you saw it cycle through products while you signed in, a store's question could land on an Amazon page ("not read"), and
+  the screen said "a checkout is running" whenever anything was looked at. Now Amazon has its page, the other stores have theirs,
+  Amazon's small offers list has its own - and the browser you open has one of its own. While you have a store open there, only
+  that store's looks pause; what you sign in to there counts for the watcher too.
+- A restock alert is acted on at once. A tracker's alert (or your PC's signal) for a product you set to Buy goes straight to the
+  page the checkout starts from - for an Amazon alert the page with Amazon as the seller - while Amazon's offers list is asked at
+  the same moment on its own page. A routine look at another store is set aside for it. The report shows, per alert, how many
+  milliseconds passed until the first action and what each page answered.
+- The other stores see the device for what it is. Every store was told "a Windows PC" by a browser that is plainly an Android
+  device - the kind of mismatch a store's robot check looks for. A store's pages are now asked for as Chrome on an Android tablet
+  (the wide pages); a store that cannot be read that way three times in a row is asked the old way by itself, and what works is
+  kept. The report says how each store's looks went with each.
+- Best Buy and GameStop: a quick check. One small request for all your products there - the one the PC's readers have used for
+  months - instead of a 1.5 MB page per product. The page is opened only when the quick check shows a product in stock; then the
+  page decides and buys, as always. A store whose quick check cannot be read keeps its page looks by itself.
+- A store's "is it you" check: tap the message and that very page opens in the app's browser. When you close the browser, the
+  app goes back for the product at once and buys it if it is still there. (The app never answers such a check itself.)
+- GameStop: Add to Cart is waited for 20 seconds at most (it was 90); when the cart does not show the product, the report says
+  what the cart did show. Nothing is ordered anywhere unless the checkout shows the item's price at or under your cap.
+- Search: type a part of a name, a set, a year or an Amazon number above the product list - pick a product from the list that
+  drops down to open it.
+- New products: when Restalker's list gains products, the Watch page offers them ("2 new products - tap to add"). Optional;
+  what you add comes in without a cap, not watched, not set to Buy.
+- A new version is ready (Google Play edition): the Watch page says so, and one tap lets Google Play install it.
+- Other stores: "Signed in" once the app has seen you sign in at a store (until that store asks again).
+- Linked devices: Remove - a phone or tablet you no longer use leaves the link; your PC and other devices drop it too.
+- A product whose Amazon page moved to another product number is named as that (with the new number, under Warnings) instead
+  of "NOT THIS PRODUCT". Nothing is changed by itself.
+- Reports arrive: a report the message service does not take is handed on by Restalker's relay to your device's own report
+  channel, and the real reason a send failed is written down.
+- Who buys, said right. A device that came second behind your other phone / tablet said "the desktop buys" - also while your PC
+  was off - showed "standby (the PC buys)", and let itself sleep although it was buying together with the other one. Every label
+  now gives the answer the buying itself goes by: this device buys, your other phone / tablet buys, your PC buys, or "nobody buys
+  now - your PC is not running" (a device set to leave buying to the PC and not to take over).
+- Your PC, off or on. A PC the relay said was off stays "off" until it is really heard again; until now a sleeping phone forgot
+  that every few minutes, and told of the PC being "back" and "down" in turns. A PC you stopped says so with everything it sends
+  (PC v168).
+- Warnings in one place. A warning sign next to "Watching" lists what needs you: what linking with your PC changed for a product
+  (its price cap lowered, Buy switched off) and each store switched on for buying that needs your sign-in. A tap leads to the
+  product or the store; the kept ones stay until you clear them.
+- Bought: every purchase has a link to its order at the store (the order itself where the store allows it, else your orders
+  there). A purchase you marked "this order did not happen" no longer counts toward the limit of 3.
+- Missed restocks report themselves: when a restock was signalled for a product set to Buy and this device could not see it
+  buyable, a short report is sent (if you allowed reports).
+- The screen now reaches the edges on Android 15 and newer, and the camera page for the link code turns and resizes with a
+  tablet or a folding phone.
+- A smaller, faster app: unused code is removed when the app is packed. The packed app is started and tapped 2,500 times at
+  random in the tests before it is given out.
+- Everything of 1.1.12 (not given out through Google Play) is in this version - see below.
+- Other stores, put right. After the app's browser had been opened at a store, every look at any other store failed ("unknown
+  question"): the question had gone to the page that was open BEFORE the store's page. A question is now never put to the page
+  before - it waits for the page that was asked for. Store pages also get more time to arrive on a phone whose screen is off or
+  that saves battery (up to 20 seconds for the page, 14 for the product on it; no fixed wait - each ends the moment the page has
+  what is asked for): Best Buy had gone unread on 14 of 19 looks and Target on 10 of 17.
+- A product set to Buy that is shown in stock at a store is looked at there AT ONCE - whoever read it (your PC, another
+  Restalker, this device earlier) and whenever you set it to Buy. No turn, no gap between store pages, while your PC watches or
+  not, on mobile data too; once per reading. Your PC (v167 and newer) also signals a restock at Target, Walmart, Best Buy and
+  GameStop straight to this device, the way it already did for Amazon. This device still buys only what IT sees in stock at or
+  under your cap, at a store you switched on.
+- Why it is not bought at a store: on a product's page, under each other store's price, a warning says so for a product set to
+  Buy - buying at that store is switched off on this device, the device does not look at the other stores, or the store needs
+  your sign-in. One tap leads to Settings, Other stores.
+- Linking with a PC joins both lists. Nothing of either list is lost. A product both have gets the LOWER of the two price caps,
+  Watch stays on if it was on at either, and Buy stays on only if it was on at both - each change is written to Activity as
+  something for you to look at. Products without a price cap are shared too (they wait for a cap on the other side). Until now
+  the PC's values simply replaced the phone's.
+- Bought, by a linked device: each purchase of your PC or another phone says whether the store confirmed it.
+- Reports: a report the message service does not take (it has one daily allowance for all devices at home) now goes through
+  Restalker's own relay. "Send diagnostics yourself" is in Settings, Help and about, next to "Send a report now".
+- Settings: "Words used" is now "Glossary" and is folded until you open it. "Trackers on this phone" lists only the apps that
+  really sent a restock alert, each with one switch.
+- Wording: the limit of 3 purchases reads "limit: 1 of 3 used", apart from the count of a Buy 2 / Buy 3.
+- The other stores are on the phone: Target, Walmart, Best Buy and GameStop. Amazon still comes first. For every watched product
+  that has a link to one of them (from the central list, or from your own PC), this device now looks at that store's page itself,
+  shows what it saw (in stock, over your cap, sold out), and tells you about a restock there - once per restock. It looks there on
+  Wi-Fi (mobile data only if you allow it: Settings, Other stores) and within a data budget: what a store's page costs is measured
+  at each look, and the round through the stores spends at most 15 MB an hour on them while charging, 6 on battery and 3 on mobile
+  data - so a page every half minute where pages are light, every few minutes where they are heavy; each link at most every
+  10 minutes, and a page this device could buy at (the product is set to Buy and you switched that store on) comes round three
+  times as often as one it can only tell you about. A restock another Restalker reports is looked at at once, whatever the budget. It does not look there at all while
+  a PC of yours is watching, because the PC reads those stores every few seconds and this device shows the PC's readings.
+- It can buy there too - at the stores YOU switch on. Settings, Other stores: sign in to the store in the app's browser, then switch
+  that store on. From then on a product set to Buy is bought there when this device itself sees it in stock at or under your cap,
+  shipped to you (store pickup is never chosen). The checkout is the PC's own, with the PC's checks: the product page, the cart and
+  the checkout must each show this product, once, at or under your cap; tax of more than 12 %, shipping over $20, extra fees, or
+  a total that does not match stop it and you are told. One order per product, as at Amazon (the lock is written down before
+  Place order is pressed). Nothing changes by itself: every store is off until you switch it on.
+- "Is this page really this product?" - tried on the real thing. The rule was checked against the page names your PC really read
+  at the four stores and against every store link of the central list (86 links): each product's own page is taken; another
+  product's page is refused, also under the link's own number - another set's box, the Play Booster box for the Collector box,
+  the bundle for the single booster. Found and put right by it: a product you added yourself (it carries Amazon's long name) was
+  not recognised at Best Buy, whose newer links carry no number; GameStop's own spelling "Collecter"; a page that does not name
+  the set at all ("Beam Me Up Bundle Box").
+- What the app never does at a store: answer a robot check, type a password, or keep or type a card's security code - if a store
+  asks for one, you are told and finish that order yourself. A store that shows a robot check rests (30 minutes, up to 2 hours);
+  Settings, Other stores says so, and you get a message about it (once a day) only for a store you switched on for buying. Open
+  the store from there, pass its check yourself, and it is looked at again at once. While a linked PC buys, the PC does these
+  stores and this device only tells you.
+- When a checkout at a store does not finish: a page that did not answer is tried again after 30 and after 60 seconds (three
+  tries for one restock, then the next restock starts afresh); a store that wants you - a sign-in, its word about the payment -
+  is left alone until you looked into it in the app's browser; Place order that was pressed without an answer coming back
+  counts as "maybe ordered" (you are asked to look in your orders there) and is never pressed a second time.
+- The app's screens know the stores: a purchase is listed under the store it was made at (Bought, by store) with what that store
+  said ("Order confirmed by Target"); Activity shows a store restock as one entry ("In stock at Target $89.99 -> checkout ->
+  bought"); a message about a store has a button that opens that store in the app's browser (its sign-in, your orders there);
+  and Settings has "Other stores" as a part of its own.
+- Activity no longer says "you were sent a message" when the phone could not show one (notifications switched off): it says so.
+- A restock another Restalker saw at one of those stores now makes this device look there at once (until now only Amazon
+  sightings were used), and this device's own sightings at those stores go to the crowd too - the product, the store, the price
+  and the time, nothing else.
+- Full pace while charging on Wi-Fi. Plugged in and on Wi-Fi, this device looks at its full pace whatever the PC or your other
+  devices do - the two saving paces (every 10 minutes while the PC watches, every 30 while it stands by) exist for the battery and
+  the data plan, and cost nothing there. Your devices look at the same time, each at its own moment; none waits for another.
+- The same standing offer is no longer told to the crowd again and again: an offer over your cap once per price (6 hours), Amazon's
+  own offer in the seller list when it appears and when its price changes.
+- A page that arrives without its product name is waited for (up to 5 seconds) instead of ending the checkout at once with "the
+  product name could not be read".
+- Free, without adverts - and how it stays that way. Two things are prepared and switched OFF: links to a store's page that pay
+  the owner a commission (each will be marked "paid link"; your price is the same; never Amazon's, never a page the app itself
+  opens to watch or buy), and a support page with a thank-you code that shows a star beside the app's name - nothing else in the
+  app will ever depend on it. Neither is on in this version; both are switched from the release home, so no new version is needed.
+- A report that goes to the Restalker team carries no order number of any store (until now Amazon's were taken out; the other
+  stores' numbers have other shapes and are taken out too).
+- Proven by a test that runs the PC's own code against the relay's own code: a device that is linked to nothing receives a
+  sighting the PC shares, pushed within a second, and the app's own reader turns that very line into a look.
+- When your PC stops, the phones take over at once. Until now a phone took the PC for running until nothing had been heard of it for
+  45 minutes. The relay now tells your own devices the moment the PC's program closes, crashes, or Windows shuts down or restarts;
+  if it has not come back 90 seconds later (it tries again after 5, 10, 20 and 40 seconds when its line merely dropped) the phones
+  watch at full pace and buy (as far as you allowed them to). When the PC is back they step back by themselves. A PC whose power or
+  internet is cut is noticed more slowly; the old 45-minute rule still stands behind all of it.
+- The "PC is not being heard" message no longer cries wolf. In 1.1.9 it had its own 30-minute clock and listened to only one of the
+  PC's signs of life, so it fired whenever that one was a moment late. It now goes by the same answer as the rest of the app, and
+  tells you only when the phones have really taken over for 15 minutes - and once when the PC is back.
+- Far fewer whole-page looks while the PC is watching. The check-up look at a product's whole page is now every 10th look of that
+  product (it went by the clock, which made every second look a whole page at the slow pace: 130 of 151 MB on one phone).
+- The report says where the time goes: every look from start to finish and each part of it, with the screen on and off; what the
+  app's own watching spends its time on; every change of the PC's connection; and the phone itself in numbers (memory, processor
+  cores, Android's standing of the app). Nothing about any other app is looked at.
+- Much quicker, much lighter looks. Until now every look opened a product's whole Amazon page: about 15 seconds and 600 KB each, one
+  after the other, so a product was really seen only every few minutes. Now a look asks Amazon for its list of all offers of the
+  product - one small answer, no page opened, nothing drawn. The page is opened only when the list shows an offer you could buy
+  (and every 15 minutes as a check). If the list cannot be read, the page looks go on as before and the list is tried again later.
+- Amazon's own offer is found also when a reseller holds the buy box. A product page shows ONE offer; Amazon's own, cheaper one can
+  stand underneath (the Hobbit box: a reseller at $698 on the page, Amazon at $455.88 in the list). The phone now sees it in the
+  list, opens the page with Amazon as the seller, and buys there - the same checks as always, your cap, one order.
+- Trackers are on from the start. Allow Restalker to hear notifications once (a new step in Getting started) and every tracker app
+  on the phone is heard - TrackaLacker, Discord, any other - no choosing first. Each app has a switch to turn it off (Settings,
+  Trackers on this phone). An alert makes the phone look at once, whatever "Who buys" says, and then watch that product's offers
+  list closely for 3 minutes (a look every 6 seconds), because restocks come and go in bursts.
+- Everything is pooled. A tracker alert heard on one device reaches your own linked devices at once (sealed, private), and - if you
+  share with the crowd - every Restalker watching that product: only the product, the tracker's name and the price are passed on.
+  Each device still looks itself and buys only what it sees itself at or under its own cap.
+- Your own phones take turns. Two linked phones look at each product half a round apart, three a third: together they see it two or
+  three times as often, with the same work for each. Nothing extra is sent for this.
+- A product with a sign of a restock in the last 6 hours is looked at twice as often.
+- The safeguards are unchanged: never more than one look every 6 seconds, your look interval, the battery steps (50 % / 25 %), Wi-Fi
+  only, watch hours, "the PC is watching" and stand-by all hold as before; a robot check is never answered.
+- The report now says how long looks really take, how much data each kind uses, how the turns are shared, what was watched closely,
+  and for every checkout the time from seeing it to the order - also that it was done by the phone alone, without a PC.
+- Stopping cannot happen by accident any more: "Stop watching" asks once more. While watching is stopped a notice says so
+  ("Restalker is NOT watching") with a Start watching button, and Activity shows when it was stopped and started.
+- A linked PC that goes silent is said: after 30 minutes without a word from the PC's Restalker (off, asleep, offline or stuck) you get
+  one message and a line in Activity, once more each day it stays silent, and one when it is back.
+- Another Restalker's sighting at a price over YOUR cap is no longer looked at (other people's price limits are not yours): fewer
+  pointless looks, less data.
+- Less data again: "for sale over your cap" ends a look the moment the price and the buy box are in the page, like "buyable" does.
+- Settings says it right when your devices buy together ("This phone and your other phone / tablet buy together").
+
 ### 1.1.8 (2026-11-25)
 
 - Trackers on this phone (Settings): if you already get restock alerts from another app - a Discord server, a tracker app, a channel -
