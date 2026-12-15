@@ -823,15 +823,20 @@ object CoreTests {
             a == d && b == "" && c == d }
         // ---------------- 1.7: the app updates itself (owner: "Why do i have to manually download everything still?")
         val SHA = "a".repeat(64)
-        fun note(code: Any?, apk: String = "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/restalker-mobile-1.8.apk", sha: String? = SHA, v: String? = "1.8") =
+        fun note(code: Any?, apk: String = "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/restalker-mobile-1.8.apk", sha: String? = SHA, v: String? = "1.8") =
             MiniJson.write(linkedMapOf("version" to v, "code" to code, "apk" to apk, "sha256" to sha))
         t("90_update_newer_taken") { UpdatePlan.parse(note(9), 8)?.let { it.code == 9L && it.version == "1.8" && it.sha256 == SHA } == true }
         t("91_update_same_or_older_ignored") { UpdatePlan.parse(note(8), 8) == null && UpdatePlan.parse(note(6), 8) == null }
-        t("92_update_only_from_the_programs_own_releases") { listOf("https://evil.example/restalker.apk", "http://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/x.apk",
-            "https://github.com/someoneelse/Restalker/releases/download/mobile-v1.8/x.apk", "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/../../x.apk",
-            "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/x.apk?u=1", "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/x.zip",
-            "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8.evil.example/x.apk".replace("download/mobile-v", "download/mobile-v")
-        ).all { UpdatePlan.parse(note(9, apk = it), 8) == null || it.contains("mobile-v1.8.evil") } }
+        t("92_update_only_from_the_programs_own_releases") { listOf("https://evil.example/restalker.apk", "http://github.com/Restalker-app/app/releases/download/mobile-v1.8/restalker-mobile-1.8.apk",
+            "https://github.com/someoneelse/app/releases/download/mobile-v1.8/restalker-mobile-1.8.apk", "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/../../restalker-mobile-1.8.apk",
+            "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/restalker-mobile-1.8.apk?u=1", "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/restalker-mobile-1.8.zip",
+            "https://github.com/Restalker-app/app/releases/download/mobile-v1.8.evil.example/restalker-mobile-1.8.apk", "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/x.apk",
+            "https://github.com/Restalker-app.evil.example/app/releases/download/mobile-v1.8/restalker-mobile-1.8.apk", "https://github.com/Restalker-app/a/b/releases/download/mobile-v1.8/restalker-mobile-1.8.apk",
+            "https://github.com/Restalker-app/app/releases/download/mobile-v1.8/restalker-mobile-1.9.apk",
+            "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v1.8/restalker-mobile-1.8.apk"
+        ).all { UpdatePlan.parse(note(9, apk = it), 8) == null } &&
+            // (the project may be renamed inside Restalker's own organisation: its releases are still the program's own)
+            UpdatePlan.parse(note(9, apk = "https://github.com/Restalker-app/Restalker/releases/download/mobile-v1.8/restalker-mobile-1.8.apk"), 8) != null }
         t("93_update_needs_a_real_fingerprint") { listOf(null, "", "abc", "g".repeat(64), "a".repeat(63)).all { UpdatePlan.parse(note(9, sha = it), 8) == null } &&
             UpdatePlan.parse(note(9, sha = "A".repeat(64)), 8)?.sha256 == SHA }
         t("94_update_odd_notes_ignored") { listOf(null, "", "not json", "[]", note(null), note("9x"), note(9, v = null), note(9, v = "1.8; rm"), note(5000), note(9, apk = "")).all { UpdatePlan.parse(it, 8) == null } }
@@ -4975,6 +4980,163 @@ object CoreTests {
             val enough = titles.size >= 8
             println("    320: cut=$cut titles=${titles.size} tooLong=$long | $titles")
             cut && enough && long.isEmpty()
+        }
+        // ---------------- 1.1.20: the project's home, the central settings, links for everyone
+        t("321_every_file_of_the_home_has_two_addresses_and_the_second_is_used_when_the_first_fails") {
+            val ways = Home.ways("mobile/catalog.json")
+            val two = ways.size == 2 && ways[0] == Home.RAW + "mobile/catalog.json" && ways[1] == Home.FORWARD + "mobile/catalog.json" && ways.all { it.startsWith("https://") } &&
+                !ways.any { it.contains("stevenmanuel") } && java.net.URI(ways[0]).host != java.net.URI(ways[1]).host
+            val asked = ArrayList<String>()
+            val first = Home.fetch("mobile/catalog.json", { u -> asked.add(u); "{\"products\": []}" }) == "{\"products\": []}" && asked.size == 1
+            asked.clear()
+            val second = Home.fetch("mobile/catalog.json", { u -> asked.add(u); if (u.startsWith(Home.RAW)) throw java.io.IOException("answer 404") else "{\"ok\": 1}" }) == "{\"ok\": 1}" && asked.size == 2
+            // (an error page or a sign-in page that answers "200" is not the file either)
+            val notPage = Home.fetch("mobile/catalog.json", { u -> if (u.startsWith(Home.RAW)) "<html>Not found</html>" else "{\"ok\": 2}" }) == "{\"ok\": 2}"
+            val both = try { Home.fetch("mobile/catalog.json", { throw java.io.IOException("no internet") }); false } catch (e: java.io.IOException) { true }
+            val bothPages = try { Home.fetch("mobile/catalog.json", { "<html></html>" }); false } catch (e: java.io.IOException) { true }
+            println("    321: two=$two first=$first second=$second notPage=$notPage both=$both bothPages=$bothPages")
+            two && first && second && notPage && both && bothPages
+        }
+        fun ecPair(): java.security.KeyPair = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        fun signedFile(kp: java.security.KeyPair, settings: String): String {
+            val sig = java.security.Signature.getInstance("SHA256withECDSA").run { initSign(kp.private); update(settings.toByteArray(Charsets.UTF_8)); sign() }
+            return MiniJson.write(linkedMapOf("d" to settings, "s" to java.util.Base64.getEncoder().encodeToString(sig)))
+        }
+        fun pubOf(kp: java.security.KeyPair) = java.util.Base64.getEncoder().encodeToString(kp.public.encoded)
+        t("322_central_settings_only_a_file_signed_by_restalkers_key_counts_and_every_value_stays_inside_its_limits") {
+            Central.reset()
+            val kp = ecPair(); val pub = pubOf(kp); val other = ecPair()
+            val st = Store(kotlin.io.path.createTempDirectory("rkc").toFile()) { 1_800_000_000_000L }
+            val builtIn = Central.num("alert_len", 40, 30, 80) == 40L && !Central.off("buy_target") && Central.trackerApps().isEmpty() && Central.addr("target", "signin", "target.com") == null
+            val body = """{"v":1,"n":5,"num":{"alert_len":60,"list_quiet_min":100000,"page_kb":-3,"price_out_x10":2.5,"amz_way_back_min":"soon"},"off":["buy_target","trackers"],
+                "stores":{"target":{"signin":"https://www.target.com/login/new","cart":"https://evil.example/cart","orders":"http://www.target.com/orders"},
+                          "walmart":{"signin":"https://walmart.com.evil.example/login","cart":"https://www.walmart.com@evil.example/cart","orders":"https://www.walmart.com:8443/orders"}},
+                "trackers":[{"p":"com.example.restocks","n":"Restock <b>Pro</b>"},{"p":"Not A Package"},{"p":"com.restalker.mobile","n":"x"}],"tracker_words":["stock informer","x","drop(.*)"],
+                "master":{"off":["buy_amazon"]}}"""
+            val good = signedFile(kp, body)
+            // not signed by Restalker's key, changed after signing, not the file at all: nothing changes
+            val refused = !Central.take(st, signedFile(other, body), false, 10L, pub) && !Central.take(st, good.replace("buy_target", "buy_amazon"), false, 10L, pub) &&
+                !Central.take(st, "<html>Not found</html>", false, 10L, pub) && !Central.take(st, null, false, 10L, pub) && !Central.take(st, "{}", false, 10L, pub) &&
+                !Central.take(st, signedFile(kp, """{"v":2,"n":9,"off":["buy_target"]}"""), false, 10L, pub) && !Central.off("buy_target") && Central.serial == 0L && st.readFile(Central.FILE) == null
+            val taken = Central.take(st, good, false, 20L, pub) && Central.serial == 5L
+            // numbers: inside the limits only (a whole number); everything else keeps the built-in value
+            val nums = Central.num("alert_len", 40, 30, 80) == 60L && Central.num("list_quiet_min", 30, 5, 240) == 30L && Central.num("page_kb", 360, 60, 2000) == 360L &&
+                Central.num("price_out_x10", 30, 15, 100) == 30L && Central.num("amz_way_back_min", 360, 30, 1440) == 360L && Central.num("never_named", 7, 1, 9) == 7L &&
+                Brief.MAX == 60 && ListLadder.REF_START_MS == 30 * 60_000L && PriceSense.TIMES == 3.0
+            val offs = Central.off("buy_target") && Central.off("trackers") && !Central.off("buy_amazon") && !Central.off("watch_target")
+            // a store's address: https and that store's own address only
+            val addrs = Stores.byKey("target")!!.signin == "https://www.target.com/login/new" && Stores.byKey("target")!!.cart == "https://www.target.com/cart" &&
+                Stores.byKey("target")!!.orders == "https://www.target.com/orders" && Stores.byKey("walmart")!!.signin == "https://www.walmart.com/account/login" &&
+                Stores.byKey("walmart")!!.cart == "https://www.walmart.com/cart" && Stores.byKey("walmart")!!.orders == "https://www.walmart.com/orders"
+            val apps = Central.trackerApps() == listOf("com.example.restocks" to "Restock bPro/b".replace("/", "")) || Central.trackerApps().map { it.first } == listOf("com.example.restocks")
+            val trk = TrackerApps.known("com.example.restocks") && TrackerApps.known("com.trackalacker.app") && !TrackerApps.known("com.whatsapp") && TrackerApps.ALL.size == 3 &&
+                TrackerApps.byName("Stock Informer UK") && !TrackerApps.byName("Xylophone") && !TrackerApps.byName("drop it") && Central.trackerWords() == listOf("stock informer")
+            // the owner's devices first: their part of the file counts only there
+            val notMaster = !Central.off("buy_amazon")
+            Central.reset(); Central.load(st, true, pub)
+            val master = Central.off("buy_amazon") && !Central.off("buy_target") && Central.serial == 5L
+            // kept across a restart; an older file than the one in force is not taken (no going back); a newer one is
+            Central.reset(); Central.load(st, false, pub)
+            val kept = Central.off("buy_target") && Central.serial == 5L
+            val noBack = !Central.take(st, signedFile(kp, """{"v":1,"n":4}"""), false, 30L, pub) && Central.off("buy_target")
+            val newer = Central.take(st, signedFile(kp, """{"v":1,"n":6}"""), false, 40L, pub) && !Central.off("buy_target") && Brief.MAX == 40 && Stores.byKey("target")!!.signin == "https://www.target.com/account"
+            // the app's own built-in key is a real key, and a file signed by another key is nothing to it
+            val realKey = try { java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(Central.PUB))); true } catch (e: Exception) { false }
+            // ... and the file the project's home serves right now IS signed by it (made by another tool than this test) and changes nothing
+            val shippedText = listOf(System.getProperty("rk.links")?.let { java.io.File(it).parentFile }, java.io.File("../../mobile"), java.io.File("../mobile"), java.io.File("mobile"))
+                .firstNotNullOfOrNull { d -> try { d?.let { java.io.File(it, "central.signed") }?.takeIf { it.isFile }?.readText() } catch (e: Exception) { null } }
+            val shipped = Central.open(shippedText)?.let { (it["n"].asLong() ?: 0L) >= 1L } == true
+            Central.reset()
+            val ownKeyOnly = !Central.take(st, good, false, 50L) && !Central.off("buy_target")
+            Central.reset()
+            println("    322: builtIn=$builtIn refused=$refused taken=$taken nums=$nums offs=$offs addrs=$addrs apps=$apps trk=$trk notMaster=$notMaster master=$master kept=$kept noBack=$noBack newer=$newer realKey=$realKey ownKeyOnly=$ownKeyOnly")
+            println("    322: shipped=$shipped")
+            builtIn && refused && taken && nums && offs && addrs && apps && trk && notMaster && master && kept && noBack && newer && realKey && ownKeyOnly && shipped
+        }
+        t("323_a_central_off_switch_stops_exactly_that_one_thing_and_says_so_once") {
+            Central.reset()
+            val A = "B0TEST0001"; val kp = ecPair(); val pub = pubOf(kp)
+            fun world(off: String?): Pair<World, FakeShop> {
+                val w = World(); w.batt = 80 to true
+                if (off != null) Central.take(w.store, signedFile(kp, """{"v":1,"n":1,"off":["$off"]}"""), false, w.clock.t, pub) else Central.reset()
+                val sh = w.atStore(A, "target", 100.0, true, price = 89.99); w.runFor(12 * 60_000L); return w to sh }
+            val (a, sa) = world(null)
+            val base = sa.places == 1 && a.p(A).purchased
+            val (b, sb) = world("buy_target")
+            val noBuy = sb.places == 0 && sb.cart.isEmpty() && !b.p(A).purchased && b.said.storeRestocks.size == 1 && b.amz.storeOpens.isNotEmpty() &&
+                b.store.log().count { it.contains("paused buying at Target for everyone") } == 1
+            val (c, sc) = world("buy_walmart")                                  // another store's switch changes nothing here
+            val otherStore = sc.places == 1
+            val (d, sd) = world("watch_target")
+            val noWatch = sd.places == 0 && d.amz.storeOpens.isEmpty() && d.said.storeRestocks.isEmpty() && d.store.log().count { it.contains("paused watching at Target") } == 1
+            Central.reset()
+            val (e, se) = world(null)                                           // the switch is gone again: everything as before
+            val back = se.places == 1
+            println("    323: base=$base noBuy=$noBuy otherStore=$otherStore noWatch=$noWatch back=$back")
+            base && noBuy && otherStore && noWatch && back
+        }
+        t("324_a_page_approved_for_everyone_replaces_the_list's_and_a_link_you_set_before_it_but_not_one_you_set_after") {
+            Central.reset()
+            val A = "B0TEST0001"; val B = "B0TEST0002"
+            val x = World(); x.batt = 80 to true; val shop = x.atStore(A, "target", 100.0, buy = false, price = 89.99, stock = false)
+            val t0 = x.clock.t
+            val list = Stores.links(x.p(A)).single().url
+            val mine = "https://www.target.com/p/mine/-/A-1001111111"; val appr = "https://www.target.com/p/approved/-/A-1002222222"; val appr2 = "https://www.target.com/p/approved-two/-/A-1003333333"
+            shop.items[appr] = FakeShop.Item("Magic: The Gathering The Hobbit Collector Booster Box (12 Packs)", "1002222222", 79.99, false)
+            // nothing of yours: the approved page is used (bad rows are nothing)
+            val wid = Warnings.add(x.store, A, "Box", Warnings.words(Warnings.GONE, "target"), x.clock.t, Warnings.GONE, "target")
+            val n1 = Stores.takeCentral(x.store, listOf(listOf(A, "target", appr, t0 - 1000), listOf(A, "target", "https://evil.example/p", t0), listOf(A, "target", "http://www.target.com/p/x", t0),
+                listOf(A, "walmart", appr, t0), listOf("bad", "target", appr, t0), listOf(A, "target", appr2, t0 + 86_400_000L * 30), listOf(A, "target"), "junk", null), x.clock.t)
+            val used = n1 == 1 && Stores.links(x.p(A)).single().url == appr && list != appr && Warnings.kept(x.store).none { it.id == wid } && Stores.centralAt == t0 - 1000
+            x.runFor(30 * 60_000L)
+            val looked = x.amz.storeOpens.any { it.first == appr }
+            // you set your own AFTER the approval: yours stays
+            x.clock.t += 60_000L
+            val own = x.engine.storeLinkSet(A, "target", mine) && Stores.links(x.p(A)).single().url == mine
+            val same = Stores.takeCentral(x.store, listOf(listOf(A, "target", appr, t0 - 1000)), x.clock.t) == 0 && Stores.links(x.p(A)).single().url == mine
+            // a NEWER approval than your own setting replaces yours (owner, 2026-12-14: the central change "overrides the user's manually changed link")
+            x.clock.t += 60_000L
+            val n2 = Stores.takeCentral(x.store, listOf(listOf(A, "target", appr2, x.clock.t)), x.clock.t)
+            val over = n2 == 1 && Stores.links(x.p(A)).single().url == appr2 && "$A|target" !in Stores.linkOver
+            // an approval OLDER than your own setting is kept for later but yours stays in force
+            x.clock.t += 60_000L
+            x.engine.storeLinkSet(A, "target", mine)
+            Stores.takeCentral(x.store, listOf(listOf(A, "target", appr, x.clock.t - 30_000L)), x.clock.t)
+            val older = Stores.links(x.p(A)).single().url == mine && Stores.central["$A|target"]?.first == appr
+            // a link from before 1.1.20 has no time: any approval replaces it
+            Stores.linkOver = mapOf("$A|target" to mine); Stores.linkOverAt = emptyMap()
+            val legacy = Stores.takeCentral(x.store, listOf(listOf(A, "target", appr, x.clock.t)), x.clock.t) == 1 && Stores.links(x.p(A)).single().url == appr
+            // kept across a restart; and the relay's start-up answer carries them
+            val x2 = World(dir0 = x.dir); val kept = Stores.links(x2.p(A)).single().url == appr && Stores.central.size == 1
+            val y = World(); y.atStore(B, "walmart", 100.0, buy = false, stock = false)
+            Catalog.takeLatest(y.store, mapOf("ok" to true, "seen" to emptyList<Any>(), "add" to emptyList<Any>(), "links" to listOf(listOf(B, "walmart", "https://www.walmart.com/ip/Approved/777", y.clock.t - 5))), y.clock.t)
+            val viaRelay = Stores.links(y.p(B)).single().url == "https://www.walmart.com/ip/Approved/777"
+            Stores.linkOver = emptyMap(); Stores.linkOverAt = emptyMap(); Stores.central = emptyMap()
+            println("    324: used=$used looked=$looked own=$own same=$same over=$over older=$older legacy=$legacy kept=$kept viaRelay=$viaRelay")
+            used && looked && own && same && over && older && legacy && kept && viaRelay
+        }
+        t("325_a_link_you_set_reaches_your_other_linked_devices_and_the_later_setting_wins") {
+            val A = "B0TEST0001"
+            val x = World(); x.batt = 80 to true; x.atStore(A, "target", 100.0, buy = false, stock = false)
+            val now = x.clock.t
+            val u1 = "https://www.target.com/p/one/-/A-1001111111"; val u2 = "https://www.target.com/p/two/-/A-1002222222"
+            x.engine.storeLinkSet(A, "target", u1)
+            val post = Stores.ownPost()
+            val posted = post.size == 1 && (post["$A|target"] as List<*>)[0] == u1 && ((post["$A|target"] as List<*>)[1] as Double) == now / 1000.0
+            // the other device: takes a later one, not an older one, not the same again, not a bad one
+            val sameAgain = Stores.takeOwn(x.store, post, now) == 0
+            val later = Stores.takeOwn(x.store, mapOf("$A|target" to listOf(u2, (now + 5000) / 1000.0)), now + 6000) == 1 && Stores.links(x.p(A)).single().url == u2
+            val olderNo = Stores.takeOwn(x.store, mapOf("$A|target" to listOf(u1, (now + 1000) / 1000.0)), now + 7000) == 0 && Stores.links(x.p(A)).single().url == u2
+            val bad = Stores.takeOwn(x.store, mapOf("$A|target" to listOf("https://evil.example/x", (now + 9000) / 1000.0), "$A|nostore" to listOf(u1, (now + 9000) / 1000.0),
+                "junk" to listOf(u1, (now + 9000) / 1000.0), "$A|walmart" to listOf(u1, (now + 9000) / 1000.0), "$A|target " to "x", "B0TEST0009|target" to listOf(u1)), now + 10_000) == 0
+            val future = Stores.takeOwn(x.store, mapOf("$A|target" to listOf(u1, (now + 86_400_000L) / 1000.0)), now + 10_000) == 0
+            // a page approved for everyone later than that setting is not undone by it
+            Stores.takeCentral(x.store, listOf(listOf(A, "target", "https://www.target.com/p/approved/-/A-1003333333", now + 20_000)), now + 20_000)
+            val notUndone = Stores.takeOwn(x.store, mapOf("$A|target" to listOf(u1, (now + 15_000) / 1000.0)), now + 21_000) == 0 && Stores.links(x.p(A)).single().url.contains("approved")
+            val x2 = World(dir0 = x.dir); val kept = Stores.links(x2.p(A)).single().url.contains("approved")
+            Stores.linkOver = emptyMap(); Stores.linkOverAt = emptyMap(); Stores.central = emptyMap()
+            println("    325: posted=$posted sameAgain=$sameAgain later=$later olderNo=$olderNo bad=$bad future=$future notUndone=$notUndone kept=$kept")
+            posted && sameAgain && later && olderNo && bad && future && notUndone && kept
         }
         t("304_a_store_page_with_another_version_selected_is_not_this_product_nothing_read_as_stock_nothing_bought") {
             val A = "B0TEST0001"

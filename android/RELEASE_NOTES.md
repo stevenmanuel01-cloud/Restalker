@@ -1,3 +1,15 @@
+# Restalker Mobile 1.1.20 (2026-12-15)
+- Restalker has a new home on the web (github.com/Restalker-app). Every file the app reads from it has a second address -
+  Restalker's own permanent one - that is used by itself when the first does not answer. The home can move again without
+  a new version.
+- Change link: a page you set for a product at a store now goes to your other linked phones and tablets at once. It is
+  also sent to Restalker's staff; when they approve it, it becomes that product's link for everyone - and replaces a link a
+  user set before the approval.
+- Central settings: which apps count as tracker apps, a store's sign-in / cart / orders address, a few fixed numbers, and
+  switches that pause one thing for everyone (buying or watching at one store, hearing tracker apps) can now be changed
+  without a new version. Only a file with Restalker's signature counts, every number has limits, and without the file
+  everything works as built.
+
 # Restalker Mobile 1.1.19 (2026-12-14)
 - Target sign-in: Continue works. Target's page asks every browser a passkey question first and the app's window could not
   answer. It answers now (you still sign in with your password), by three ways - if a press changes nothing, the window

@@ -6,7 +6,7 @@ package com.restalker.mobile.core
  *  The list is mobile/catalog.json in the release home (made from the PC's product list: names, Amazon codes, kinds, release year and set,
  *  the published MSRP and the other stores' links - never a cap, a purchase or anyone's switches). Pure: CoreTests. */
 object Catalog {
-    const val URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/catalog.json"
+    const val PATH = "mobile/catalog.json"            // (1.1.20: where it is read from - core/Home.kt)
     private val ASIN = Regex("[A-Z0-9]{10}")
 
     data class Result(val added: Int, val already: Int, val bad: Int)
@@ -39,6 +39,8 @@ object Catalog {
         val adds = r["add"].asList().take(200).mapNotNull { it.asMap() }.filter { m -> m["a"].asStr()?.let { ASIN.matches(it) } == true }
             .map { m -> linkedMapOf<String, Any?>("a" to m["a"].asStr(), "n" to (m["n"].asStr() ?: "").take(160), "k" to (m["k"].asStr() ?: "other"), "gy" to "", "gs" to "", "sx" to emptyList<Any>()) }
         try { store.writeFile(ADDS_FILE, MiniJson.write(mapOf("p" to adds))) } catch (e: Exception) { }
+        // 1.1.20: ... and the store pages approved for everyone (core/Stores.kt, takeCentral)
+        try { if (r.containsKey("links")) Stores.takeCentral(store, r["links"].asList(), now) } catch (e: Exception) { }
         return n
     }
     /** The central list's file with the approved products the relay handed out added to it (the ones the file does not have). */

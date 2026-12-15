@@ -870,6 +870,34 @@ class PhoneTests {
         others = listOf(linkedMapOf<String, Any?>("s" to "Target", "st" to "", "pr" to null, "at" to 0L, "u" to shop.url)))
     private fun tail() = RkApp.store().log().takeLast(14).joinToString(" | ")
 
+    /** 1.1.20 (the project's new home; the central settings): on a real phone - the home's files are reached by one of their two
+     *  addresses, and by Restalker's own permanent address alone; the settings file the home serves carries Restalker's signature
+     *  as THIS Android checks it; a changed copy of it is refused. */
+    @Test fun t25_theHome_isReached_andItsSignedSettings_areTakenOnThisPhone() {
+        fun get(u: String): String {
+            val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection; c.connectTimeout = 15_000; c.readTimeout = 25_000
+            try { if (c.responseCode != 200) throw java.io.IOException("answer ${c.responseCode}"); return c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+        }
+        val home = com.restalker.mobile.core.Home; val central = com.restalker.mobile.core.Central
+        var cat: String? = null; var signed: String? = null; var fwd: String? = null; var why = ""
+        for (i in 1..4) {
+            try {
+                cat = home.fetch("mobile/catalog.json", ::get); signed = home.fetch(central.PATH, ::get)
+                fwd = get(home.FORWARD + "mobile/catalog.json"); break
+            } catch (e: Exception) { why = "${e.javaClass.simpleName}: ${e.message}"; Thread.sleep(6_000) }
+        }
+        assertTrue("the central list is reached ($why)", cat != null && home.isJson(cat!!) && cat!!.contains("\"products\""))
+        assertTrue("Restalker's own permanent address alone reaches it too ($why)", fwd != null && home.isJson(fwd!!) && fwd!!.contains("\"products\""))
+        assertTrue("the settings file is reached ($why)", signed != null)
+        central.reset()
+        try {
+            assertTrue("its signature is Restalker's, as this Android checks it", central.open(signed) != null)
+            assertTrue("a changed copy is refused", !central.take(RkApp.store(), signed!!.replace("\\\"n\\\"", "\\\"n\\\" "), false, System.currentTimeMillis()) && central.serial == 0L)
+            assertTrue("a copy signed by another key is refused", central.open(signed, "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDVhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NQ==") == null)
+            assertTrue("the real file is taken", central.take(RkApp.store(), signed, false, System.currentTimeMillis()) && central.serial >= 1L)
+        } finally { central.reset() }
+    }
+
     /** 1.1.18 (the owner, 2026-12-13: "Verify that the buying browsers will stay signed in and not be required to sign in right at
      *  checkout time"): a store that is switched on for buying is checked AHEAD - the greeting on its home page, read in the
      *  browser you signed in with. Not signed in: said once, before any restock. Signed in again: seen at the next check. */

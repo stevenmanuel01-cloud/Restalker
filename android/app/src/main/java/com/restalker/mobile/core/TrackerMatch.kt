@@ -72,11 +72,13 @@ object TrackerMatch {
  * Every one has a switch. Pure: CoreTests.
  */
 object TrackerApps {
-    val ALL: List<Pair<String, String>> = listOf("com.trackalacker.app" to "TrackaLacker", "com.pricklyfish.hotstock" to "HotStock")
-    private val NAMED = ALL.map { it.first }.toSet()
+    val BUILT_IN: List<Pair<String, String>> = listOf("com.trackalacker.app" to "TrackaLacker", "com.pricklyfish.hotstock" to "HotStock")
+    /** 1.1.20: ... and the ones the central settings name (a tracker app can be added for everyone without a new version). */
+    val ALL: List<Pair<String, String>> get() = (BUILT_IN + Central.trackerApps()).distinctBy { it.first }
+    private fun more(t: String): Boolean = Central.trackerWords().any { t.lowercase().contains(it) }
     private val WORDS = Regex("re-?stock|in-?stock|trackalacker|hotstock|\\btypa\\b|pokewatcher|inventory ?bot|nowinstock", RegexOption.IGNORE_CASE)
     /** [pkg] is a tracker app by its package name alone. */
-    fun known(pkg: String): Boolean = pkg in NAMED || (WORDS.containsMatchIn(pkg) && !pkg.startsWith("com.restalker"))
+    fun known(pkg: String): Boolean = ALL.any { it.first == pkg } || ((WORDS.containsMatchIn(pkg) || more(pkg)) && !pkg.startsWith("com.restalker"))
     /** ... or by the name the phone shows for it. */
-    fun byName(label: String): Boolean = WORDS.containsMatchIn(label)
+    fun byName(label: String): Boolean = WORDS.containsMatchIn(label) || more(label)
 }

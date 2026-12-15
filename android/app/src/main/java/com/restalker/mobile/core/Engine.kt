@@ -681,16 +681,34 @@ class Engine(private val store: Store, private val page: Page, private val alert
     }
     /** 1.1.19: you gave another page for [asin] at that store ("Change link"). -> false when it is not a page of that store. */
     fun storeLinkSet(asin: String, key: String, url: String): Boolean {
-        if (!Stores.setLink(store, asin, key, url)) return false
+        if (!Stores.setLink(store, asin, key, url, now())) return false
+        storeLinkNew(asin, key, "was changed by you on this device")
+        return true
+    }
+    /** A product's link at a store is another page now (you, another of your devices, or a page approved for everyone): its
+     *  "page not found" warning is answered, it is watched there again, and the old page's reading is dropped. */
+    private fun storeLinkNew(asin: String, key: String, how: String) {
         try { Warnings.kept(store).filter { it.asin == asin && it.kind == Warnings.GONE && it.arg == key }.forEach { Warnings.decide(store, it.id, "link") } } catch (e: Exception) { }
         storeOff(asin, key, false)
         store.products().firstOrNull { it.asin == asin }?.let { p -> goneTold.remove("${p.id}|$key"); store.update(p.id) { Stores.seen(it, key, "", null, 0L) }
-            log("${p.label}: its ${Stores.byKey(key)?.name ?: key} link was changed by you on this device.") }
+            log("${p.label}: its ${Stores.byKey(key)?.name ?: key} link $how.") }
+    }
+    init {
+        Stores.loadLinks(store)
+        // 1.1.20: a page approved for everyone, or one set on another of your devices, arrived
+        Stores.onChange = { asin, key -> try { storeLinkNew(asin, key, if ("$asin|$key" in Stores.linkOver) "was changed on another of your devices" else "was changed for everyone by Restalker") } catch (e: Exception) { } }
+        try { Central.load(store, master()) } catch (e: Exception) { }
+    }
+    /** The product's store links this device watches. */
+    private fun linksOf(p: Product): List<Stores.Link> = Stores.links(p).filter { "${p.asin}|${it.store.key}" !in offLinks && !centralOff("watch_${it.store.key}", "watching at ${it.store.name}") }
+    /** 1.1.20: something the central settings switched off for everyone (Central) - said in the activity once a day, never as an alert. */
+    private val offSaid = HashMap<String, Long>()
+    private fun centralOff(what: String, words: String): Boolean {
+        if (!Central.off(what)) return false
+        val t = now()
+        synchronized(offSaid) { if (t - (offSaid[what] ?: 0L) > 24 * 3_600_000L || (offSaid[what] ?: 0L) > t) { offSaid[what] = t; log("Restalker has paused $words for everyone for now - nothing to do on your side.") } }
         return true
     }
-    init { Stores.loadLinks(store) }
-    /** The product's store links this device watches. */
-    private fun linksOf(p: Product): List<Stores.Link> = Stores.links(p).filter { "${p.asin}|${it.store.key}" !in offLinks }
 
     /** Opens the product's page and reads it (the desktop's REVALIDATE_QUEUED check). Updates the product. false = could not read it. */
     private fun openAndRead(p: Product): Boolean {
@@ -1295,6 +1313,8 @@ class Engine(private val store: Store, private val page: Page, private val alert
         "The last checkouts at the other stores, step by step (1.1.15; seconds since the checkout began): " + stepRunsText(),
         "Lines to take out of a store's cart at the next checkout there (1.1.15): " + leftText(),
         storesText(),
+        Central.text(now()),
+        "Store links (1.1.20): ${Stores.linkOver.size} set by you (shared with your linked devices), ${Stores.central.size} approved for everyone; the project's home: ${Home.SITE}",
         "How each store is shown this device (1.1.14: \"tablet\" = what it is; \"desktop\" = a Windows PC, as until 1.1.13; changed by itself after $FACE_FAILS looks in a row that could not be read): " + facesText(),
         "Quick checks of the other stores (1.1.14: one small request for all of a store's products - the page is opened only when it shows one in stock): " + storeLightText(),
         firstText(),
@@ -1352,6 +1372,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         if (!Limit.mayBuy(boughtOf(p), master())) return false
         if (!(st.buying && p.buy && !p.attempted && !p.purchased && p.cap > 0)) return false
         if (key !in st.storeBuy) return false
+        if (centralOff("buy_$key", "buying at ${Stores.byKey(key)?.name ?: key}")) return false      // (1.1.20: you are told of the restock as for a product you buy yourself)
         if (desktopBuys() || !(overrideDesk == p.id || mayBuyHere())) return false
         if (now() < (storeFail["${p.id}|$key"]?.second ?: 0L)) return false
         val si = st.storeSigninAt[key] ?: 0L
@@ -1756,6 +1777,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
     /** One checkout at another store (StoreRun) and its bookkeeping - the same one-order rules as at Amazon. */
     private fun storeBuy(p: Product, link: Stores.Link, price: Double?) = meter.run("checkouts") {
         val key = link.store.key; val k = "${p.id}|$key"; val name = link.store.name
+        if (centralOff("buy_$key", "buying at $name")) return@run
         var lockHeld = false
         // one of your devices at a time for a product at a store - they share that store's ONE cart - so it is claimed before anything
         // is added (at Amazon every device has its own Buy now, and the claim is made right before Place your order)
@@ -2140,7 +2162,7 @@ class Engine(private val store: Store, private val page: Page, private val alert
         val st = s()
         if (!Limit.mayBuy(boughtOf(p), master())) return false          // 2.7: at most Limit.MAX purchases of a product (not the owner's)
         return st.buying && p.buy && !p.attempted && !p.purchased && p.cap > 0 && now() >= p.lockedUntil && !signinHold() &&
-            (overrideDesk == p.id || mayBuyHere())
+            (overrideDesk == p.id || mayBuyHere()) && !centralOff("buy_amazon", "buying at Amazon by itself")
     }
 
     /** 2.3 (each device its own choice): may THIS device buy now? "both" / "phone": yes; "pc": only when the PC has stopped (not when it
@@ -2623,8 +2645,9 @@ class Engine(private val store: Store, private val page: Page, private val alert
             val one = if (n >= 3 && bytes > 0) (bytes / n).coerceIn(60L * 1024, 2_000L * 1024) else PAGE_KB * 1024
             return (one * 3_600_000.0 / DataBudget.perHour(tier)).toLong().coerceIn(30_000L, 30 * 60_000L)
         }
-        const val PAGE_KB = 360L
-        const val AMZ_WAY_BACK_MS = 6 * 3_600_000L
+        /** (1.1.20: central settings may set both - 60 to 2000 KB; 30 min to 24 h) */
+        val PAGE_KB: Long get() = Central.num("page_kb", 360, 60, 2000)
+        val AMZ_WAY_BACK_MS: Long get() = Central.num("amz_way_back_min", 360, 30, 1440) * 60_000L
         const val CHECKOUT_MS = 150_000L
         const val LOCK_AFTER = 3
         const val LOCK_MS = 300_000L             // (1.1.7: the longest wait after failed checkouts - see REST_STEPS)

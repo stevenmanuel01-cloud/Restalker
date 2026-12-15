@@ -118,7 +118,8 @@ object Warnings {
  *  app. The PROBLEM is one line of at most MAX letters; a product's NAME, when the alert is about one, stands on its own line (a
  *  name is not wording); and there is one button that opens the place to fix it. No history, no version, no explanation. */
 object Brief {
-    const val MAX = 40
+    /** (1.1.20: central settings may set it, 30 to 80) */
+    val MAX: Int get() = Central.num("alert_len", 40, 30, 80).toInt()
     /** [t] as one line of at most MAX letters (cut at a word where it can be). */
     fun line(t: String): String {
         val s = t.replace(Regex("\\s+"), " ").trim().trimEnd('.')

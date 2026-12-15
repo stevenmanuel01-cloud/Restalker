@@ -88,9 +88,9 @@ object Updater {
 
     private fun run(ctx: Context, explicit: Boolean) {
         nextCheck = System.currentTimeMillis() + UpdatePlan.CHECK_EVERY_MS
-        val note = try { get(UpdatePlan.NOTE_URL) } catch (e: Exception) { state = "could not check for updates (no internet?)"; nextCheck = System.currentTimeMillis() + 30 * 60_000L; return }
+        val note = try { com.restalker.mobile.core.Home.fetch(UpdatePlan.NOTE_PATH, ::get) } catch (e: Exception) { state = "could not check for updates (no internet?)"; nextCheck = System.currentTimeMillis() + 30 * 60_000L; return }
         try { UpdatePlan.publicCode(note)?.let { prefs(ctx).edit().putLong("publicCode", it).apply() } } catch (e: Exception) { }     // 1.0: for the BETA mark
-        val beta = if (DeskLink.master()) try { UpdatePlan.parse(get(UpdatePlan.BETA_URL), BuildConfig.VERSION_CODE) } catch (e: Exception) { null } else null
+        val beta = if (DeskLink.master()) try { UpdatePlan.parse(com.restalker.mobile.core.Home.fetch(UpdatePlan.BETA_PATH, ::get), BuildConfig.VERSION_CODE) } catch (e: Exception) { null } else null
         val offer = UpdatePlan.pick(UpdatePlan.parse(note, BuildConfig.VERSION_CODE), beta)
         available = offer
         if (offer == null) { state = "up to date (v${BuildConfig.VERSION_NAME})"; failed = null; return }

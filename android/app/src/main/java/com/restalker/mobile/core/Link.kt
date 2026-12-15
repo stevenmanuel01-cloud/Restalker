@@ -496,6 +496,9 @@ class Link(private val store: Store, private val net: LinkNet,
             msg["set"].asMap()?.let { st -> if (st["d"].asStr() == s.dev) takeSet(st, (msg["nm"].asStr() ?: d).take(40)) }
             // 1.1.17 (the owner, 2026-12-09: a device removed "over a week ago" still stood in the other phones' lists): what another
             // phone removed is left out here too - by itself
+            // 1.1.20 (owner, 2026-12-14: why would "Change link" not share the information with the linked devices): a store page set on
+            // another of your phones is this one's too - the later setting wins
+            try { if (Stores.takeOwn(store, msg["ol"].asMap(), clockMs()) > 0) s.dirty = true } catch (e: Exception) { }
             val g = msg["gone"].asList().mapNotNull { (it as? String)?.take(40) }.filter { it.isNotBlank() && it != s.dev }.take(20)
             if (g.isNotEmpty()) { val have = goneLocal(); if (!have.containsAll(g)) try { store.writeFile("link_gone.json", MiniJson.write(mapOf("d" to (have + g).toList().takeLast(20)))) } catch (e: Exception) { }
                 g.forEach { s.phones.remove(it) } }
@@ -632,6 +635,7 @@ class Link(private val store: Store, private val net: LinkNet,
             // ... and a device that reads only ntfy is on this link (heard there by this one): the others then look there with every round
             "nf" to (if (ntfyOnly(s, now)) 1 else 0))
         goneLocal().let { g -> if (g.isNotEmpty()) o["gone"] = g.toList().takeLast(20) }      // 1.1.17 (older versions and the PC ignore it)
+        try { Stores.ownPost().let { if (it.isNotEmpty()) o["ol"] = it } } catch (e: Exception) { }   // 1.1.20: the store pages you set yourself (older versions and the PC ignore it)
         val set = pendingSet
         set?.let { o["set"] = it }
         if (bye) o["bye"] = true

@@ -211,7 +211,8 @@ class ListLadder(private val now: () -> Long, saved: String? = null) {
         const val WRONG_AFTER = 3
         const val OFF_MS = 10 * 60_000L
         const val OFF_MAX_MS = 2 * 3_600_000L
-        const val REF_START_MS = 30 * 60_000L      // 1.1.19: the first quiet after a refusal; it finds its own length from there
+        // 1.1.19: the first quiet after a refusal; it finds its own length from there (1.1.20: central settings may set it, 5 min to 4 h)
+        val REF_START_MS: Long get() = Central.num("list_quiet_min", 30, 5, 240) * 60_000L
         const val REF_MAX_MS = 24 * 3_600_000L     // ... up to a day
         const val REF_FORGET_MS = 48 * 3_600_000L  // no refusal for this long: the count starts anew
     }

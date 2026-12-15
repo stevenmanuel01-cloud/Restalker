@@ -66,7 +66,8 @@ object CapStep {
  * With nothing else known for a product there is nothing to judge by: the price counts. Pure: CoreTests.
  */
 object PriceSense {
-    const val TIMES = 3.0
+    /** (1.1.20: central settings may set both - in tenths: 1.5 to 10 times, and 3 to 50 times) */
+    val TIMES: Double get() = Central.num("price_out_x10", 30, 15, 100) / 10.0
     private fun ok(v: Double?) = v != null && v.isFinite() && v > 0 && v < 100000
     fun middle(v: List<Double>): Double? { val s = v.filter { ok(it) }.sorted(); return if (s.isEmpty()) null else if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2 }
     /** [price] against everything [else_] known for the product. */
@@ -75,7 +76,7 @@ object PriceSense {
         // (one other figure alone is thin ground - a low cap, an old price: then only a price ALONE_TIMES over it is out of range)
         return ok(price) && price!! > m * (if (else_.count { ok(it) } >= 2) TIMES else ALONE_TIMES)
     }
-    const val ALONE_TIMES = 10.0
+    val ALONE_TIMES: Double get() = Central.num("price_alone_x10", 100, 30, 500) / 10.0
     /** Of [prices], the ones in range - each judged against [anchors] and the other prices. */
     fun sane(prices: List<Double>, anchors: List<Double>): List<Double> =
         prices.filterIndexed { i, x -> ok(x) && !out(x, anchors + prices.filterIndexed { j, _ -> j != i }) }

@@ -641,7 +641,15 @@ class MainActivity : ComponentActivity() {
                                         } },
                                         confirmButton = { TextButton(onClick = {
                                             val ok = try { WatchService.instance?.engine?.storeLinkSet(w.asin, w.arg, typed) ?: com.restalker.mobile.core.Stores.setLink(store, w.asin, w.arg, typed).also { if (it) com.restalker.mobile.core.Warnings.decide(store, w.id, "link") } } catch (e: Exception) { false }
-                                            if (ok) { linkFor.value = null; RkApp.changed() } else bad = true
+                                            if (ok) {
+                                                linkFor.value = null; RkApp.changed()
+                                                // 1.1.20: your other linked devices get it at once; and (sharing on) it is sent to be looked at - approved, it becomes everyone's
+                                                val a = w.asin; val k = w.arg; val u = com.restalker.mobile.core.Stores.ownLink(k, typed)
+                                                Thread({
+                                                    try { DeskLink.get().touched() } catch (e: Exception) { }
+                                                    try { if (u != null && store.settings().crowd) Relay.suggestLink(a, k, u) } catch (e: Exception) { }
+                                                }, "link-share").start()
+                                            } else bad = true
                                         }, modifier = Modifier.testTag("link-save")) { Text("Save") } },
                                         dismissButton = { TextButton(onClick = { linkFor.value = null }) { Text("Cancel") } })
                                 }
@@ -1259,7 +1267,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 2.2: another store's own product page, in your browser (you buy it there yourself). */
-    private val GUIDE_URL = "https://github.com/stevenmanuel01-cloud/Restalker/blob/main/GUIDE.md"
+    private val GUIDE_URL = com.restalker.mobile.core.Home.SITE + "/blob/main/GUIDE.md"
     private fun openOutside(u: String) = try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { }
     /** 1.1.11: a store's page opened in YOUR browser - with the owner's partner tag where the release home switched that store on
      *  (core/Extras.kt: off for every store until its programme accepted the owner; never Amazon). [paid] tells the screen to mark it. */
@@ -2241,10 +2249,13 @@ class MainActivity : ComponentActivity() {
                     // 1.1.15 (owner, 2026-12-05: "remove the brief description under the header, and add a second button. The first one
                     // should be used for initial app setup - add all mtg products - and the second should be add newest mtg products")
                     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("catalog")) {
+                        // (1.1.20: from the project's home, and by Restalker's own permanent address when the home does not answer - core/Home.kt)
                         fun fetchList(): String? = try {
-                            val c = java.net.URL(com.restalker.mobile.core.Catalog.URL + "?t=" + System.currentTimeMillis() / 60_000).openConnection() as java.net.HttpURLConnection
-                            c.connectTimeout = 15_000; c.readTimeout = 20_000; c.setRequestProperty("User-Agent", "RestalkerMobile")
-                            try { c.inputStream.bufferedReader().use { it.readText().take(2_000_000) } } finally { c.disconnect() }
+                            com.restalker.mobile.core.Home.fetch(com.restalker.mobile.core.Catalog.PATH, { u ->
+                                val c = java.net.URL(u + "?t=" + System.currentTimeMillis() / 60_000).openConnection() as java.net.HttpURLConnection
+                                c.connectTimeout = 15_000; c.readTimeout = 20_000; c.setRequestProperty("User-Agent", "RestalkerMobile")
+                                try { if (c.responseCode != 200) throw java.io.IOException("answer ${c.responseCode}"); c.inputStream.bufferedReader().use { it.readText().take(2_000_000) } } finally { c.disconnect() }
+                            })
                         } catch (e: Exception) { null }
                         fun go(newest: Boolean) {
                             catBusy = true; catMsg = "Getting the list..."
@@ -2741,16 +2752,16 @@ class MainActivity : ComponentActivity() {
         /** 1.7: the app's screen is in front (an update's "Install" question can then be shown at once). */
         @Volatile var shown = false
         // (1.0.7: the Google Play edition shares its page in the store)
-        val SHARE_URL = if (BuildConfig.PLAY) "https://play.google.com/store/apps/details?id=com.restalker.mobile" else "https://github.com/stevenmanuel01-cloud/Restalker/releases/latest"
+        val SHARE_URL = if (BuildConfig.PLAY) "https://play.google.com/store/apps/details?id=com.restalker.mobile" else com.restalker.mobile.core.Home.SITE + "/releases/latest"
         /** 1.0.7: what is sent, to whom, and what stays on the device - also asked for by Google Play. */
-        const val PRIVACY_URL = "https://github.com/stevenmanuel01-cloud/Restalker/blob/main/PRIVACY.md"
-        const val VERSIONS_URL = "https://github.com/stevenmanuel01-cloud/Restalker/blob/main/WHATS_NEW.md"
+        const val PRIVACY_URL = com.restalker.mobile.core.Home.SITE + "/blob/main/PRIVACY.md"
+        const val VERSIONS_URL = com.restalker.mobile.core.Home.SITE + "/blob/main/WHATS_NEW.md"
         const val BATTERY_HOW = "In the list that opens: choose \"All apps\" at the top, tap Restalker, then \"Don't optimize\" (or \"Unrestricted\")."
         const val REPORT_WHAT = "the app's log, your product list and what this app bought (no order numbers), and the phone's model - no name, address, password or card"
-        const val UPDATE_URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/latest.json"
-        const val RELEASES = "https://github.com/stevenmanuel01-cloud/Restalker/releases"
+        const val UPDATE_URL = com.restalker.mobile.core.Home.RAW + "mobile/latest.json"
+        const val RELEASES = com.restalker.mobile.core.Home.SITE + "/releases"
         /** 1.0.4: where the PC program is downloaded (the README's part for it) - "Send me the link" sends this. */
-        const val PC_URL = "https://github.com/stevenmanuel01-cloud/Restalker#get-the-pc-program-windows"
+        const val PC_URL = com.restalker.mobile.core.Home.SITE + "#get-the-pc-program-windows"
     }
 }
 

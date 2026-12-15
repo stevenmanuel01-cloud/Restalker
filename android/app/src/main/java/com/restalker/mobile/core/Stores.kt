@@ -5,12 +5,16 @@ package com.restalker.mobile.core
  *  pages count as the cart, the checkout and the sign-in on a phone. A link to any other site is only shown, never read or bought at.
  *  Pure: CoreTests. */
 object Stores {
-    class S(val key: String, val name: String, val host: String, val cart: String, val signin: String, val orders: String,
+    class S(val key: String, val name: String, val host: String, private val cart0: String, private val signin0: String, private val orders0: String,
             checkout: String, signinRx: String,
             /** The checkout shows its steps (address, payment) before the Place order button (the desktop's steps_first). */
             val stepsFirst: Boolean,
             /** Which of the desktop's page parts reads and presses on this store's pages (assets/engine). */
             val part: String) {
+        // 1.1.20: the store's own addresses - the built-in ones, or the central settings' (only an https address of this store: Central.addr)
+        val cart: String get() = Central.addr(key, "cart", host) ?: cart0
+        val signin: String get() = Central.addr(key, "signin", host) ?: signin0
+        val orders: String get() = Central.addr(key, "orders", host) ?: orders0
         val origin: String get() = "https://www.$host"
         private val co = Regex(checkout, RegexOption.IGNORE_CASE)
         private val si = Regex(signinRx, RegexOption.IGNORE_CASE)
@@ -103,12 +107,69 @@ object Stores {
 
     /** 1.1.19: "<product number>|<store>" -> the page you gave for it on this device (store_links.json; the engine loads and keeps it). */
     @Volatile var linkOver: Map<String, String> = emptyMap()
+    /** 1.1.20: ... and when you gave it (store_links_at.json; a link from before 1.1.20 has no time). */
+    @Volatile var linkOverAt: Map<String, Long> = emptyMap()
+    /** 1.1.20 (owner, 2026-12-14: "If there is a global change to a product web address, that shouldn't have to be changed manually
+     *  by thousands of users" - and it "overrides the user's manually changed link"): the pages the staff approved for everyone,
+     *  "<product number>|<store>" -> (page, when approved). A page of your own gives way to one approved AFTER you set yours. */
+    @Volatile var central: Map<String, Pair<String, Long>> = emptyMap()
+    /** The newest approval this device has taken (the relay says its newest with every sign of life). */
+    val centralAt: Long get() = central.values.maxOfOrNull { it.second } ?: 0L
+    /** A link of a product changed by itself (an approved page arrived, or another of your devices set one): product number, store. */
+    @Volatile var onChange: ((String, String) -> Unit)? = null
     const val LINKS_FILE = "store_links.json"
-    fun loadLinks(store: Store) { try { linkOver = (MiniJson.obj(store.readFile(LINKS_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap() } catch (e: Exception) { } }
-    fun setLink(store: Store, asin: String, key: String, url: String): Boolean {
+    const val LINKS_AT_FILE = "store_links_at.json"
+    const val CENTRAL_FILE = "central_links.json"
+    fun loadLinks(store: Store) {
+        try { linkOver = (MiniJson.obj(store.readFile(LINKS_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap() } catch (e: Exception) { }
+        try { linkOverAt = (MiniJson.obj(store.readFile(LINKS_AT_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> v.asLong()?.let { k to it } }.toMap() } catch (e: Exception) { }
+        try { central = (MiniJson.obj(store.readFile(CENTRAL_FILE) ?: "") ?: emptyMap()).mapNotNull { (k, v) -> val l = v.asList(); val u = l.getOrNull(0).asStr(); val t = l.getOrNull(1).asLong()
+            if (u != null && t != null) k to (u to t) else null }.toMap() } catch (e: Exception) { }
+    }
+    private fun saveOwn(store: Store): Boolean = try { store.writeFile(LINKS_FILE, MiniJson.write(linkOver)); store.writeFile(LINKS_AT_FILE, MiniJson.write(linkOverAt)); true } catch (e: Exception) { false }
+    fun setLink(store: Store, asin: String, key: String, url: String, at: Long = System.currentTimeMillis()): Boolean {
         val u = ownLink(key, url) ?: return false
-        linkOver = linkOver + ("$asin|$key" to u)
-        return try { store.writeFile(LINKS_FILE, MiniJson.write(linkOver)); true } catch (e: Exception) { false }
+        linkOver = linkOver + ("$asin|$key" to u); linkOverAt = linkOverAt + ("$asin|$key" to at)
+        return saveOwn(store)
+    }
+    /** Your own links, as your other linked devices get them: "<product number>|<store>" -> [page, when in seconds] (the newest 40). */
+    fun ownPost(): Map<String, Any?> = linkOver.entries.sortedByDescending { linkOverAt[it.key] ?: 0L }.take(40).associate { (k, u) -> k to listOf(u, (linkOverAt[k] ?: 0L) / 1000.0) }
+    /** ... and what another of your devices posted: a page set there later than here is taken. -> how many changed. */
+    fun takeOwn(store: Store, posted: Map<String, Any?>?, now: Long = System.currentTimeMillis()): Int {
+        var n = 0
+        for ((k, v) in (posted ?: return 0).entries.take(60)) {
+            val asin = k.substringBefore('|'); val key = k.substringAfter('|', "")
+            if (!Regex("[A-Z0-9]{10}").matches(asin) || byKey(key) == null) continue
+            val l = v.asList(); val u = l.getOrNull(0).asStr() ?: continue
+            val at = ((l.getOrNull(1).asDouble() ?: continue) * 1000).toLong()
+            if (at <= 0 || at > now + 600_000L || at <= (linkOverAt[k] ?: 0L) || linkOver[k] == u) continue
+            if (at <= (central[k]?.second ?: 0L)) continue                     // (an approved page is newer than that one)
+            if (setLink(store, asin, key, u, at)) { n++; try { onChange?.invoke(asin, key) } catch (e: Exception) { } }
+        }
+        return n
+    }
+    /** The approved pages as the relay hands them out: rows of [product number, store, page, when]. -> how many changed here. */
+    fun takeCentral(store: Store, rows: List<Any?>?, now: Long = System.currentTimeMillis()): Int {
+        var n = 0; var own = false
+        var c = central
+        for (row in (rows ?: return 0).take(600)) {
+            val l = row.asList(); if (l.size < 4) continue
+            val asin = l[0].asStr()?.takeIf { Regex("[A-Z0-9]{10}").matches(it) } ?: continue
+            val key = l[1].asStr() ?: continue
+            val u = ownLink(key, l[2].asStr() ?: continue) ?: continue
+            val at = l[3].asLong()?.takeIf { it > 0 && it <= now + 600_000L } ?: continue
+            val k = "$asin|$key"; val had = c[k]
+            if (had != null && had.second >= at) continue
+            c = c + (k to (u to at)); n++
+            // (the page you set yourself BEFORE this approval gives way to it; one you set after it stays yours)
+            val mineStays = k in linkOver && (linkOverAt[k] ?: 0L) >= at
+            if (k in linkOver && !mineStays) { linkOver = linkOver - k; linkOverAt = linkOverAt - k; own = true }
+            central = c
+            if (!mineStays) try { onChange?.invoke(asin, key) } catch (e: Exception) { }
+        }
+        if (n > 0) { central = c; try { store.writeFile(CENTRAL_FILE, MiniJson.write(c.mapValues { listOf(it.value.first, it.value.second) })) } catch (e: Exception) { } }
+        if (own) saveOwn(store)
+        return n
     }
     /** [url] as a link of that store that can be kept: https, that store's own address, not its sign-in / cart. null = not one. */
     fun ownLink(key: String, url: String): String? {
@@ -126,6 +187,8 @@ object Stores {
             val a0 = o["at"].asDouble() ?: 0.0
             // (1.1.19: the page YOU gave for this product at that store - "Change link" on its warning - comes before the list's)
             val mine = linkOver["${p.asin}|${s.key}"]?.takeIf { it.startsWith("https://") && it.length <= 400 && ofUrl(it)?.key == s.key }
+                // (1.1.20: ... then the page approved for everyone, then the list's own)
+                ?: central["${p.asin}|${s.key}"]?.first?.takeIf { it.startsWith("https://") && it.length <= 400 && ofUrl(it)?.key == s.key }
             out[s.key] = Link(s, mine ?: u, o["st"].asStr() ?: "", o["pr"].asDouble(), if (a0 in 1.0..1e11) (a0 * 1000).toLong() else a0.toLong())   // (the PC sends seconds)
         }
         return out.values.toList()

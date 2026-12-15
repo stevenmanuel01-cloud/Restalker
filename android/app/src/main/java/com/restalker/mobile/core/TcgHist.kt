@@ -7,7 +7,7 @@ package com.restalker.mobile.core
  *  a day at ~2 AM Pacific (GitHub, tools/tcg_history.py) into mobile/tcg_history.json; this phone reads that one small file at most once a
  *  day and keeps it (tcg_history.json). Every phone has the chart - linked to a PC or not. Pure: CoreTests. */
 object TcgHist {
-    const val URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/tcg_history.json"
+    const val PATH = "mobile/tcg_history.json"
     const val FILE = "tcg_history.json"
     const val EVERY_MS = 24 * 3_600_000L
     private val ASIN = Regex("^[A-Z0-9]{10}$")

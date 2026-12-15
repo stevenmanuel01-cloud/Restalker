@@ -59,7 +59,7 @@ object Trackers {
     private val otherApps = LinkedHashMap<String, String>()            // 1.1.19: other apps that showed a notification (their names only - to add one as a tracker)
     @Volatile var otherN = 0L; private set
     /** Is that app's notification opened at all? Only a built-in tracker app you did not switch off, or an app you added. */
-    fun reads(pkg: String): Boolean { val o = offApps(); if (pkg in o) return false; return pkg in chosenApps() || com.restalker.mobile.core.TrackerApps.known(pkg) || synchronized(lock) { pkg in autoApps } }
+    fun reads(pkg: String): Boolean { if (com.restalker.mobile.core.Central.off("trackers")) return false; val o = offApps(); if (pkg in o) return false; return pkg in chosenApps() || com.restalker.mobile.core.TrackerApps.known(pkg) || synchronized(lock) { pkg in autoApps } }
     private val autoApps = LinkedHashMap<String, String>()             // apps whose own name says "restock tracker" (TrackerApps.byName)
     /** Another app showed a notification: nothing of it is read - its name is kept (in memory) so you can add it as a tracker. */
     fun other(pkg: String) {

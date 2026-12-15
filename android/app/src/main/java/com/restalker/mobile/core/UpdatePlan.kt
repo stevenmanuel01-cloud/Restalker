@@ -13,11 +13,11 @@ object UpdatePlan {
         sdk < 29 || overlays -> "open"
         else -> "notify"
     }
-    const val NOTE_URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/latest.json"
+    const val NOTE_PATH = "mobile/latest.json"          // (1.1.20: read from the project's home - core/Home.kt)
     /** 2.15 (owner, 2026-11-19: "my linked devices need to be considered the master/beta/administrator versions. When future changes are
      *  made, this should be pushed to my linked devices only ... rolled into a single wider update for all other users"): the owner's
      *  devices also read this one - every new version goes here first; latest.json (everyone) only when the owner says so. */
-    const val BETA_URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/beta.json"
+    const val BETA_PATH = "mobile/beta.json"
 
     /** The newer of the two offers (the owner's devices: the test version when it is newer than the one for everyone). */
     fun pick(stable: Offer?, beta: Offer?): Offer? = listOfNotNull(stable, beta).maxByOrNull { it.code }
@@ -28,7 +28,7 @@ object UpdatePlan {
      *  to everyone"). Once released to everyone the same copy is standard - on every device, the owner's too. Before the first look at
      *  the release note (no internet yet): the owner's devices only. */
     fun isBeta(myCode: Int, publicCode: Long?, master: Boolean): Boolean = if (publicCode != null) myCode > publicCode else master
-    const val APK_PREFIX = "https://github.com/stevenmanuel01-cloud/Restalker/releases/download/mobile-v"
+    const val APK_PREFIX = Home.SITE + "/releases/download/mobile-v"
     const val CHECK_EVERY_MS = 3 * 3_600_000L
     const val RETRY_SOON_MS = 2 * 60_000L
 
@@ -42,7 +42,7 @@ object UpdatePlan {
         val apk = m["apk"].asStr() ?: return null
         val sha = m["sha256"].asStr()?.lowercase()?.takeIf { Regex("^[0-9a-f]{64}$").matches(it) } ?: return null
         if (code <= currentCode || code > currentCode + 1000) return null
-        if (!apk.startsWith(APK_PREFIX) || apk.length > 300 || !apk.endsWith(".apk") || apk.contains("..") || apk.substring(APK_PREFIX.length).contains("?")) return null
+        if (!Home.apkOk(apk)) return null          // (1.1.20: a release of the project itself, wherever its home is - Home.apkOk)
         return Offer(v, code, apk, sha)
     }
 

@@ -13,7 +13,7 @@ package com.restalker.mobile.core
  *   - waiting for later (read and kept here, shown nowhere yet): a merchandise page, other card shops.
  *  Pure: CoreTests. */
 object Extras {
-    const val URL = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/links.json"
+    const val PATH = "mobile/links.json"
     const val FILE = "links.json"
     /** The stores a paid link may be made for in the app, by the site of the link (Amazon is not among them, on purpose). */
     private val SITES = mapOf("target" to "target.com", "walmart" to "walmart.com", "bestbuy" to "bestbuy.com", "gamestop" to "gamestop.com", "tcgplayer" to "tcgplayer.com")

@@ -37,11 +37,13 @@ object CrowdNet {
         if (busy) return
         val now0 = System.currentTimeMillis()
         // (2.8: the central list - its pictures too - is read every 6 hours whether sharing is on or off)
-        if (!st.crowd && now0 - catAt <= 6 * 3_600_000L && catalog.isNotEmpty()) return
+        val centralDue = now0 - com.restalker.mobile.core.Central.askedAt >= com.restalker.mobile.core.Central.EVERY_MS || com.restalker.mobile.core.Central.askedAt > now0
+        if (!st.crowd && now0 - catAt <= 6 * 3_600_000L && catalog.isNotEmpty() && !centralDue) return
         busy = true
         Thread({
             try {
                 val now = System.currentTimeMillis()
+                if (centralDue) refreshCentral(now)
                 if (now - catAt > 6 * 3_600_000L || catalog.isEmpty()) refreshCatalog()
                 try { refreshHistory() } catch (e: Exception) { }
                 if (!st.crowd) return@Thread
@@ -65,17 +67,28 @@ object CrowdNet {
         val now = System.currentTimeMillis()
         if (now - at < com.restalker.mobile.core.TcgHist.EVERY_MS && s.readFile(com.restalker.mobile.core.TcgHist.FILE) != null) return
         s.writeFile("tcg_history_at.txt", (now - com.restalker.mobile.core.TcgHist.EVERY_MS + 3_600_000L).toString())   // (a failure: again in an hour)
-        val body = try { get(com.restalker.mobile.core.TcgHist.URL) } catch (e: Exception) { return }
+        val body = try { com.restalker.mobile.core.Home.fetch(com.restalker.mobile.core.TcgHist.PATH, ::get) } catch (e: Exception) { return }
         if (!com.restalker.mobile.core.TcgHist.ok(body)) return
         s.writeFile(com.restalker.mobile.core.TcgHist.FILE, body); s.writeFile("tcg_history_at.txt", now.toString())
         com.restalker.mobile.core.TcgHist.apply(s, com.restalker.mobile.core.TcgHist.parse(body), DeskLink.get().linked())
+    }
+
+    /** 1.1.20: the central settings (core/Central.kt) - at start and every half hour; a miss changes nothing (the last good file stays). */
+    private fun refreshCentral(now: Long) {
+        com.restalker.mobile.core.Central.askedAt = now
+        try {
+            val body = com.restalker.mobile.core.Home.fetch(com.restalker.mobile.core.Central.PATH, ::get)
+            val was = com.restalker.mobile.core.Central.serial
+            if (com.restalker.mobile.core.Central.take(RkApp.store(), body, DeskLink.master(), now) && com.restalker.mobile.core.Central.serial != was)
+                RkApp.store().log("Restalker's central settings were updated (number ${com.restalker.mobile.core.Central.serial}).")
+        } catch (e: Exception) { }
     }
 
     private fun refreshCatalog() {
         try {
             // 1.1.16: with the products the staff approved in Discord (the relay's one answer - Relay.startup)
             try { Relay.startup(RkApp.store()) } catch (e: Exception) { }
-            val body = Catalog.withAdds(get(Catalog.URL), RkApp.store()) ?: return
+            val body = Catalog.withAdds(com.restalker.mobile.core.Home.fetch(Catalog.PATH, ::get), RkApp.store()) ?: return
             val root = MiniJson.obj(body) ?: return
             val n = Catalog.pictures(body, RkApp.store())                   // 2.8: the central list's pictures
             if (n > 0) RkApp.store().log("Pictures: $n product(s) got their picture from the central list.")
@@ -89,7 +102,7 @@ object CrowdNet {
             if (a.isNotEmpty()) { catalog = a; catAt = System.currentTimeMillis() }
         } catch (e: Exception) { catAt = System.currentTimeMillis() - 6 * 3_600_000L + 10 * 60_000L }
         // 1.1.11: what the release home switches on (paid links, the support page - core/Extras.kt); a miss changes nothing
-        try { RkApp.extrasGot(get(com.restalker.mobile.core.Extras.URL)) } catch (e: Exception) { }
+        try { RkApp.extrasGot(com.restalker.mobile.core.Home.fetch(com.restalker.mobile.core.Extras.PATH, ::get)) } catch (e: Exception) { }
     }
 
     private fun poll() {

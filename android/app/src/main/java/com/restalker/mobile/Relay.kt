@@ -86,6 +86,7 @@ object Relay {
             val r = call("POST", "/v1/h", body)
             r?.get("active").asLong()?.let { active = it.toInt(); activeAt = System.currentTimeMillis() }
             try { takeNotice(r?.get("notice").asMap()) } catch (e: Exception) { }
+            try { linksNewer(r?.get("lk").asLong()) } catch (e: Exception) { }
             try {
                 val peers = r?.get("peers").asList().mapNotNull { x ->
                     val m = x.asMap() ?: return@mapNotNull null
@@ -280,8 +281,11 @@ object Relay {
         when (o["t"].asStr()) {
             "m" -> wsLine(o)
             "notice" -> try { takeNotice(o["notice"].asMap()) } catch (e: Exception) { }
+            // 1.1.20: a store page was just approved for everyone (core/Stores.kt takeCentral) - said down the open connection at once
+            "lk" -> try { if (com.restalker.mobile.core.Stores.takeCentral(RkApp.store(), o["links"].asList()) > 0) RkApp.changed() } catch (e: Exception) { }
             "hello" -> { wsHello = now; wsSafetyS = (o["next"].asLong() ?: 21_600L).toInt().coerceIn(600, 86_400)
                          try { takeNotice(o["notice"].asMap()) } catch (e: Exception) { }
+                         try { linksNewer(o["lk"].asLong()) } catch (e: Exception) { }
                          o["active"].asLong()?.let { active = it.toInt(); activeAt = now }
                          wsHttpAt = 0L                                  // (one full round the old way follows: nothing sent meanwhile is missed)
                          try { if (DeskLink.get().linked()) wsRound() else Thread({ try { sync(emptyMap()) } catch (e: Exception) { } }, "relay-round").start() } catch (e: Exception) { }
@@ -434,6 +438,14 @@ object Relay {
     }
     val lastErr: String get() = lastError
 
+    /** 1.1.20: the relay's newest approved store page is newer than what this device has - the one small start-up question is asked again. */
+    private fun linksNewer(lk: Long?) {
+        if (lk == null || lk <= com.restalker.mobile.core.Stores.centralAt) return
+        Thread({ try { if (startup(RkApp.store(), force = true) >= 0) RkApp.changed() } catch (e: Exception) { } }, "relay-links").start()
+    }
+    /** 1.1.20: "Change link" - the page you gave is also sent to be looked at by the staff; approved, it becomes everyone's. */
+    fun suggestLink(asin: String, key: String, url: String): Boolean =
+        call("POST", "/v1/suggest", mapOf("c" to device(), "a" to asin, "s" to key, "url" to url))?.get("ok") == true
     fun suggest(asin: String, name: String): Boolean =
         call("POST", "/v1/suggest", mapOf("c" to device(), "a" to asin, "name" to name.take(150)))?.get("ok") == true
 
