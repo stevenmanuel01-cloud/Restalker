@@ -12,7 +12,7 @@ import json, os, sys, time, urllib.request, urllib.error
 API = "https://discord.com/api/v10"
 TOKEN = os.environ["DISCORD_BOT_TOKEN"].strip()
 APP = os.environ["DISCORD_APP_ID"].strip()
-UA = "DiscordBot (https://github.com/stevenmanuel01-cloud/Restalker, 1)"
+UA = "DiscordBot (https://github.com/Restalker-app/app, 1)"
 
 VIEW, SEND, HISTORY, THREADS_PUB, SEND_IN_THREADS, REACT = 1 << 10, 1 << 11, 1 << 16, 1 << 35, 1 << 38, 1 << 6
 MANAGE_MESSAGES, KICK, MODERATE = 1 << 13, 1 << 1, 1 << 40
@@ -165,8 +165,8 @@ def main():
             except RuntimeError: pass
         say("intro posted:", cid)
 
-    ph = json.load(urllib.request.urlopen("https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/latest.json", timeout=20))
-    pc = json.load(urllib.request.urlopen("https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/latest.json", timeout=20))
+    ph = json.load(urllib.request.urlopen("https://raw.githubusercontent.com/Restalker-app/app/main/mobile/latest.json", timeout=20))
+    pc = json.load(urllib.request.urlopen("https://raw.githubusercontent.com/Restalker-app/app/main/latest.json", timeout=20))
     intro(ch["welcome"], {"content":
         "**Welcome to Restalker.** Sought-after Magic products sell out in minutes and scalpers get there first. Restalker watches the "
         "stores for you on your PC and your phone - and every Restalker that spots a restock tells all the others at once.\n\n"
@@ -182,7 +182,7 @@ def main():
         "Moderators may remove posts and people who break these.\n5. Trades in #fair-trades at or under MSRP only."})
     intro(ch["install"], {"content":
         f"**Restalker for Android** (v{ph.get('version')}): open this on your phone and install the APK - after that it updates itself.\n"
-        "https://github.com/stevenmanuel01-cloud/Restalker/releases/latest\n\n"
+        "https://github.com/Restalker-app/app/releases/latest\n\n"
         f"**Restalker for Windows** ({pc.get('version')}): the PC program that watches Amazon, Best Buy, Walmart, GameStop and Target "
         "and buys under your cap. It is not public yet - ask in the help forum.\n\n"
         "Link your phone to the PC (Settings, Scan the desktop's QR code) and they share products and never buy the same thing twice."})

@@ -11,9 +11,9 @@ import CFG from "./discord.json";
 import { OWNER_SPKI_B64, READER_SPKI_B64 } from "./owner_key.js";
 
 const CROWD = "restalker-crowd-5e1f0c7a92b4";
-const RAW = "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/";
+const RAW = "https://raw.githubusercontent.com/Restalker-app/app/main/";
 const API = "https://discord.com/api/v10";
-const UA = "DiscordBot (https://github.com/stevenmanuel01-cloud/Restalker, 1)";
+const UA = "DiscordBot (https://github.com/Restalker-app/app, 1)";
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), {
   status, headers: { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" } });
