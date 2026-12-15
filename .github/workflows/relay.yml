@@ -68,17 +68,22 @@ jobs:
           echo "$r" | grep -q '"discord":true'
       - name: The permanent download address forwards to the current file
         run: |
-          r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/pc"); echo "$BASE/dl/pc -> $r"
-          echo "$r" | grep -q '^302 https://raw.githubusercontent.com/.*/releases/Restalker-PC.zip$'
+          # (the address this version of the relay names as the project's home: the new version must be the one that answers)
+          RAW=$(grep -o '^const RAW = "[^"]*"' src/index.js | cut -d'"' -f2); echo "the home this relay forwards to: $RAW"
+          for i in $(seq 1 20); do r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/pc"); [ "$r" = "302 ${RAW}releases/Restalker-PC.zip" ] && break; sleep 6; done
+          echo "$BASE/dl/pc -> $r"
+          [ "$r" = "302 ${RAW}releases/Restalker-PC.zip" ]
           n=$(curl -s -m 60 -L -o /tmp/pc.zip -w "%{http_code} %{size_download}" "$BASE/dl/pc"); echo "followed: $n"
           echo "$n" | grep -q '^200 ' && [ "$(stat -c %s /tmp/pc.zip)" -gt 500000 ]
           r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/pc/update"); echo "$BASE/dl/pc/update -> $r"
-          echo "$r" | grep -q '^302 https://raw.githubusercontent.com/.*_update.zip$'
+          echo "$r" | grep -q "^302 ${RAW}releases/restalker_v[0-9a-z]*_update.zip\$"
           [ "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$BASE/dl/nothing")" = "404" ]
           # 1.1.20 / v173: the home's files by the relay's own address (the apps' second way to them)
           n=$(curl -s -m 60 -L -o /tmp/cat.json -w "%{http_code}" "$BASE/dl/data/mobile/catalog.json"); echo "$BASE/dl/data/mobile/catalog.json followed: $n"
           [ "$n" = "200" ] && python3 -c "import json; assert len(json.load(open('/tmp/cat.json'))['products']) > 10"
           [ "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$BASE/dl/data/README.md")" = "404" ]
+          r=$(curl -s -m 15 -o /dev/null -w "%{http_code} %{redirect_url}" "$BASE/dl/data/mobile/central.signed"); echo "$BASE/dl/data/mobile/central.signed -> $r"
+          [ "$r" = "302 ${RAW}mobile/central.signed" ]
       - name: The held-open connection works on the live relay
         run: node ../tools/relay_live_check.mjs "$BASE"
       - name: Slash commands and the interactions address
