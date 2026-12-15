@@ -71,7 +71,8 @@ jobs:
         env:
           KS: ${{ secrets.RKM_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > $RUNNER_TEMP/rk.jks; echo "RKM_KEYSTORE=$RUNNER_TEMP/rk.jks" >> $GITHUB_ENV; fi
+          # (probe on this branch only: build WITHOUT the key, as a home that has none does)
+          echo "probe: the signing key is left out on purpose"
       - name: Core rule tests + build
         id: b
         continue-on-error: true

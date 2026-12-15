@@ -256,6 +256,8 @@ if [ "$EDITION" = "play" ] && [ -f apk/outputs/apk/play/app-play.apk ]; then
       #  it - the last screens started, the taps the test refused to let leave the app, and the phone's own window-focus record)
       echo "--- what led to it: the test's last switches and refusals"; grep -n "Rejecting start\|:Switch:\|NOT RESPONDING" monkey_packed.txt | tail -8 | cut -c1-220
       echo "--- the phone's record of screens and focus before it"; grep -a "ActivityTaskManager: START\|Displayed \|Changing focus\|Input dispatching timed out\|ANR in \|Skipped [0-9]* frames\|Davey" packed_logcat.txt | tail -30 | cut -c1-220
+      echo "--- probe: focus, the status bar, other apps' windows in the last 40 s before it"
+      grep -a -i "focus\|NotificationShade\|StatusBar\|vending\|protect\|PackageInstaller\|verif\|deskclock\|SHOW_ALARMS\|Displayed \|START u0\|InputDispatcher" packed_logcat.txt | grep -a -v "chromium\|cr_" | tail -60 | cut -c1-230
       echo "--- the app's own share of the processor in the report: $(grep -m1 -o '[0-9.]*% [0-9]*/'"$P" monkey_packed.txt || echo 'not among the listed')"
     elif grep -q "Monkey finished" monkey_packed.txt; then echo "packed app: 2500 random taps, no crash, no freeze"
     else echo "(the random taps on the packed app did not finish - the virtual phone dropped off; it had started and no crash of the app was seen)"; fi
