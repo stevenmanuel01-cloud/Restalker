@@ -1,0 +1,40 @@
+# One-time: copies this project's keys into the new home (Restalker-app/app) - the values are never shown - and makes the
+# signing key of the central settings file there (only its public half is printed).
+name: move-keys
+on:
+  workflow_dispatch:
+    inputs:
+      newkey: { description: "1 = make the central settings key again", required: false, default: "" }
+permissions:
+  contents: read
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy the keys (values never shown)
+        env:
+          GH_TOKEN: ${{ secrets.MOVE_TOKEN }}
+          S1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          S2: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          S3: ${{ secrets.DISCORD_APP_ID }}
+          S4: ${{ secrets.DISCORD_BOT_TOKEN }}
+          S5: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          S6: ${{ secrets.RKM_KEYSTORE_B64 }}
+          S7: ${{ secrets.RKM_KEYSTORE_PASSWORD }}
+          S8: ${{ secrets.CLAUDE_DIGEST_TOPIC }}
+          NEWKEY: ${{ inputs.newkey }}
+        run: |
+          R=Restalker-app/app
+          [ -n "$GH_TOKEN" ] || { echo "MOVE_TOKEN is missing"; exit 1; }
+          bad=0
+          put() { if [ -n "$2" ]; then if printf '%s' "$2" | gh secret set "$1" --repo "$R" >/dev/null 2>/tmp/e.txt; then echo "moved $1"; else echo "FAILED $1: $(head -c 200 /tmp/e.txt)"; bad=1; fi; else echo "MISSING HERE $1"; bad=1; fi; }
+          put CLOUDFLARE_ACCOUNT_ID "$S1"; put CLOUDFLARE_API_TOKEN "$S2"; put DISCORD_APP_ID "$S3"; put DISCORD_BOT_TOKEN "$S4"
+          put DISCORD_PUBLIC_KEY "$S5"; put RKM_KEYSTORE_B64 "$S6"; put RKM_KEYSTORE_PASSWORD "$S7"; put DIGEST_TOPIC "$S8"
+          if [ "$NEWKEY" != "1" ] && gh secret list --repo "$R" | grep -q '^CENTRAL_KEY'; then echo "CENTRAL_KEY is already there (not made again)"
+          else
+            openssl ecparam -name prime256v1 -genkey -noout -out /tmp/k.pem
+            if gh secret set CENTRAL_KEY --repo "$R" < /tmp/k.pem >/dev/null 2>/tmp/e.txt; then echo "CENTRAL_PUB=$(openssl ec -in /tmp/k.pem -pubout -outform DER 2>/dev/null | base64 -w0)"; else echo "FAILED CENTRAL_KEY: $(head -c 200 /tmp/e.txt)"; bad=1; fi
+            rm -f /tmp/k.pem
+          fi
+          gh secret list --repo "$R" | awk '{print "NEW HOME HAS", $1}'
+          exit $bad
