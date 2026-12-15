@@ -42,7 +42,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.ref }}" = "refs/heads/main" ]; then base=$(git rev-parse HEAD^1); else base=$(git merge-base origin/main HEAD); fi
+          # (1.1.20: a home's very first version has nothing before it - then everything counts as changed)
+          EMPTY=$(git hash-object -t tree /dev/null)
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then base=$(git rev-parse -q --verify HEAD^1 || echo $EMPTY); else base=$(git merge-base origin/main HEAD 2>/dev/null || echo $EMPTY); fi
           out=$(python3 android/ci/scope.py "$base" "$(git log -1 --format=%B)")
           sc=$(echo "$out" | sed -n 1p); ph=$(echo "$out" | sed -n 2p); tested=""
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
