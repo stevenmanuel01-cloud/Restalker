@@ -14,7 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # (always the main line: a timed run starts from the project's default line, whatever that is named)
       - uses: actions/checkout@v4
+        with: { ref: main }
       - name: Read the price histories
         run: python3 tools/tcg_history.py
       # v171 / 1.1.16: once a week (Mondays) the products approved in Discord are copied into the central list's own file
@@ -24,7 +26,7 @@ jobs:
           python3 tools/catalog_adds.py test
           if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then python3 tools/catalog_adds.py; else echo "not Monday - nothing to copy today"; fi
       - name: Publish (only on main, only when it changed)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.event_name == 'schedule'
         run: |
           git ls-files --error-unmatch mobile/tcg_history.json >/dev/null 2>&1 || git add mobile/tcg_history.json
           git diff --quiet HEAD -- mobile/tcg_history.json mobile/catalog.json && { echo "no change"; exit 0; }
