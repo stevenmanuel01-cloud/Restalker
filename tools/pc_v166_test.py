@@ -71,7 +71,7 @@ okd, md = app._mx_apply("addlist", {}) if False else (True, "")
 src = open(os.path.join(P, "matrix_ui.py"), encoding="utf-8").read()
 _app_src = open(os.path.join(P, "app.py"), encoding="utf-8").read()
 check("D1 the button is on the page and wired to the program", (('data-act="addlist"' in src and "mxPost('addlist', {})" in src) or ('id="preBtn"' in _app_src and "/api/matrix/addlist" in _app_src)) and 'if op == "addlist"' in _app_src)
-check("D2 the list is the one the phone app uses", app.CENTRAL_LIST_URL == "https://raw.githubusercontent.com/stevenmanuel01-cloud/Restalker/main/mobile/catalog.json")
+check("D2 the list is the one the phone app uses", app.CENTRAL_LIST_PATH == "mobile/catalog.json")
 # ---- the real list, as shipped in the repository (when this test runs from it)
 real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mobile", "catalog.json")
 if os.path.isfile(real):

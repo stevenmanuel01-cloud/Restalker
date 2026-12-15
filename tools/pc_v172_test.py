@@ -199,13 +199,14 @@ ok("E1 Amazon's error page is said at once by the checkout part, handed on, and 
 
 # ---- every file says v172
 bad = []
+NOWV = app.KIT_VERSION            # (v173: these checks run against every later release too)
 for f in sorted(os.listdir(PC)):
     if f.endswith(".py"):
         mm = re.findall(r'^(?:VERSION|KIT_VERSION) = "(v\d+)"', open(os.path.join(PC, f), encoding="utf-8").read(), re.M)
-        if mm != ["v172"]:
+        if mm != [NOWV]:
             bad.append((f, mm))
 eng = [(f, re.findall(r"CODE(?::| =) ['\"](v\d+)['\"]", open(os.path.join(PC, d, f), encoding="utf-8").read())) for d in ("buyer_engine", "reader_engine") for f in os.listdir(os.path.join(PC, d)) if f.endswith(".js")]
-ok("V1 every file and every engine mark says v172", not bad and app.KIT_VERSION == "v172" and all(v == "v172" for _, vs in eng for v in vs) and sum(len(vs) for _, vs in eng) >= 7, (bad, [e for e in eng if e[1] and e[1] != ["v172"]]))
+ok("V1 every file and every engine mark says the same version", not bad and all(v == NOWV for _, vs in eng for v in vs) and sum(len(vs) for _, vs in eng) >= 7, (bad, [e for e in eng if e[1] and e[1] != [NOWV]]))
 allsrc = "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read() for dp, _, fs in os.walk(PC) if "__pycache__" not in dp for f in fs if f.endswith((".py", ".js", ".json", ".bat", ".yaml", ".html")))
 ok("V2 no assistant's name anywhere in the program", "claude" not in allsrc.lower() and "anthropic" not in allsrc.lower())
 
