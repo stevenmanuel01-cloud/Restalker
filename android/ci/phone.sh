@@ -139,6 +139,10 @@ if [ ! -f apk/next/next1.apk ] || [ ! -f apk/next/next2.apk ]; then echo "NO NEW
   adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
   # (for D below: Android's "hear notifications" switch on for Restalker, one watched product in the app, watching on)
   adb shell cmd notification allow_listener $P/$P.TrackerListener >/dev/null 2>&1
+  # 1.1.19: only tracker apps are read. The test's alert is posted by the phone's own shell, which is no tracker app - so it is
+  # named as one here, the way a user adds an app in Settings (before the updates: the app reads this file when it starts)
+  adb shell "run-as $P sh -c 'mkdir -p files/rk && echo {\\\"com.android.shell\\\":\\\"Shell\\\"} > files/rk/tracker_apps.json'" >/dev/null 2>&1
+  echo "the test's poster is named as a tracker app: $(adb shell run-as $P cat files/rk/tracker_apps.json 2>/dev/null | head -c 80)"
   adb shell am instrument -w -r -e debug false -e class $P.PrepTests $P.test/androidx.test.runner.AndroidJUnitRunner > instrument_prep.txt 2>&1 || true
   grep -q "OK (1 test)" instrument_prep.txt || { echo "(the tracker product could not be put in)"; tail -5 instrument_prep.txt; }
   # A) a file that is not the released one: refused
